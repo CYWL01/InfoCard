@@ -48,7 +48,7 @@ html[data-theme][data-glass="clear"] .chip:not(.active) {
    早期实现把 .card-list-item 设成"透明 + 零描边"，结果是卡片在通透档里直接消失，
    与规范冲突；这里改为：外壳透明、材质由卡片自己承担。 */
 html[data-theme][data-glass="clear"] .list-slot .card {
-  border-radius: 24px !important;
+  border-radius: var(--ds-radius-panel) !important;
   background-color: var(--ds-fill-content) !important;
   background-image: linear-gradient(var(--ds-veil), var(--ds-veil)) !important;
   border: 1px solid var(--ds-edge) !important;
@@ -58,7 +58,7 @@ html[data-theme][data-glass="clear"] .list-slot .card {
 }
 html[data-theme][data-glass="clear"] .cardpage .card,
 html[data-theme][data-glass="clear"] .cardpage .card-list-item {
-  border-radius: 24px !important;
+  border-radius: var(--ds-radius-panel) !important;
   background-image: linear-gradient(var(--ds-veil), var(--ds-veil)) !important;
   border: 1px solid var(--ds-edge) !important;
   box-shadow: inset 0 1px 0 var(--ds-highlight), var(--ds-shadow) !important;
@@ -68,7 +68,7 @@ html[data-theme][data-glass="clear"] .cardpage .card-list-item {
 
 /* ---------- 5. 通透档：标题栏 / 底栏 / 工具栏（同一圆角、同一薄边） ---------- */
 html[data-theme][data-glass="clear"] :is(.titlebar, .clipboard-footer, .cardpage-toolbar) {
-  border-radius: 16px !important;
+  border-radius: var(--ds-radius-nav) !important;
   box-shadow: inset 0 1px 0 var(--ds-highlight), 0 6px 18px -14px rgba(8, 20, 38, .26) !important;
 }
 

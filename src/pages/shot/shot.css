@@ -21,8 +21,6 @@ html[data-window="shot"] {
   --shot-glass-blur: 28px;
   --shot-edge: rgba(255, 255, 255, 0.58);
   --shot-saturate: 1.32;
-  --shot-radius-panel: 24px;
-  --shot-radius-control: 12px;
 }
 html[data-theme="light"][data-window="shot"] {
   /* 淡冷白玻璃：在浅色底图上也能靠冷色调 + 高光边读出边界，避免灰白塑料条 */
@@ -43,10 +41,7 @@ html[data-theme="light"][data-window="shot"] {
   --shot-glass-blur: 28px;
   --shot-edge: rgba(255, 255, 255, 0.58);
 
-  /* 圆角规范档位：面板 24 / 卡片 24 / 控件 12 */
-  --shot-radius-panel: 24px;
-  --shot-radius-card: 24px;
-  --shot-radius-ctl: 12px;
+  /* 圆角统一走窗口级 token：html[data-window="shot"] 的 --ds-radius-*（见文件末尾实色收口） */
 
   /* 深色主题默认值；浅色主题在下方覆盖 */
   --shot-text: var(--text-1, #eaf2ff);
@@ -486,7 +481,7 @@ html[data-theme="dark"] .shot-long-preview {
   background-color: var(--ds-fill-content, var(--shot-glass));
   background-image: linear-gradient(var(--ds-veil, transparent), var(--ds-veil, transparent));
   border: 1px solid var(--ds-edge, var(--shot-edge));
-  border-radius: var(--ds-radius-panel, var(--shot-radius-panel));
+  border-radius: var(--ds-radius-panel);
   box-shadow:
     inset 0 1px 0 var(--ds-highlight, rgba(255, 255, 255, 0.62)),
     0 0 0 1px var(--shot-edge-outer),
@@ -500,7 +495,7 @@ html[data-theme="dark"] .shot-long-preview {
   align-items: center;
   gap: 4px;
   padding: 6px;
-  border-radius: var(--ds-radius-panel, var(--shot-radius-card));
+  border-radius: var(--ds-radius-panel);
 }
 
 .shot-bar-settings {
@@ -508,7 +503,7 @@ html[data-theme="dark"] .shot-long-preview {
   align-items: center;
   gap: 12px;
   padding: 8px 12px;
-  border-radius: var(--ds-radius-panel, var(--shot-radius-card));
+  border-radius: var(--ds-radius-panel);
 }
 
 .shot-set-group {
@@ -798,7 +793,7 @@ html[data-theme="dark"] .shot-long-preview {
   /* 面板本身不滚：标题固定、属性区独立滚动 */
   overflow: hidden;
   padding: 12px;
-  border-radius: var(--shot-radius-panel);
+  border-radius: var(--ds-radius-panel);
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -1003,7 +998,7 @@ html[data-theme="dark"] .shot-long-preview {
   overflow-y: auto;
   z-index: 32;
   padding: 8px 12px;
-  border-radius: var(--shot-radius-card);
+  border-radius: var(--ds-radius-panel);
   scrollbar-width: thin;
   scrollbar-color: rgba(255, 255, 255, 0.28) transparent;
 }
@@ -1836,13 +1831,14 @@ html[data-theme="light"] .shot-ctx-title {
    截图窗口实色材质收口（2026-11-24）：去玻璃，亮/暗两套。
    覆盖本文件顶部 html[data-window="shot"] 与 .shot-root 的玻璃配方。
    ========================================================= */
+/* 实色收口：把窗口级 --ds-radius-* 重映射为截图窗的紧凑档位（面板 10 / 控件 8）。
+   shot.css 懒加载晚于 glass-system.css，此处覆盖其 24/24/12 默认值。 */
 html[data-window="shot"] {
   --shot-glass-blur: 0px;
   --shot-saturate: 1;
-  --shot-radius-panel: 10px;
-  --shot-radius-card: 10px;
-  --shot-radius-control: 8px;
-  --shot-radius-ctl: 8px;
+  --ds-radius-panel: 10px;
+  --ds-radius-nav: 10px;
+  --ds-radius-control: 8px;
 }
 html[data-theme="light"][data-window="shot"] {
   --shot-glass: #FFFFFF;
@@ -1855,9 +1851,6 @@ html[data-theme="dark"][data-window="shot"] {
 .shot-root {
   --shot-glass-blur: 0px;
   --shot-saturate: 1;
-  --shot-radius-panel: 10px;
-  --shot-radius-card: 10px;
-  --shot-radius-ctl: 8px;
 }
 html[data-theme="light"] .shot-root {
   --shot-glass: #FFFFFF;

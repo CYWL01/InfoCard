@@ -231,7 +231,7 @@
   max-height: 280px;
   object-fit: contain;
   display: block;
-  border-radius: 10px;
+  border-radius: var(--ds-radius-control);
   background: var(--surface-hover);
 }
 .entry-body {
@@ -550,7 +550,7 @@
   min-width: 148px;
   background: var(--surface);
   border: 1px solid var(--border-strong);
-  border-radius: 10px;
+  border-radius: var(--ds-radius-panel);
   box-shadow: var(--shadow-lift);
   padding: 4px;
   display: flex;
@@ -683,7 +683,7 @@
   background: transparent;
   border: none;
   padding: 9px 10px;
-  border-radius: 10px;
+  border-radius: var(--ds-radius-control);
   cursor: pointer;
   text-align: left;
   transition: background var(--dur-fast) ease;
@@ -884,7 +884,7 @@
     var(--glass-content, rgba(255, 252, 246, 0.88))
   );
   border: 1px solid var(--border-strong, var(--glass-border));
-  border-radius: 24px;
+  border-radius: var(--ds-radius-panel);
   box-shadow: var(--shadow-lift), var(--shadow-inset);
 }
 
@@ -1106,7 +1106,7 @@
   width: 100%;
 }
 
-.card-editor-window { height: 100vh; display:flex; flex-direction:column; overflow:hidden; background:var(--bg-0); color:var(--text-1); border:1px solid var(--border-subtle); border-radius:18px; }
+.card-editor-window { height: 100vh; display:flex; flex-direction:column; overflow:hidden; background:var(--bg-0); color:var(--text-1); border:1px solid var(--border-subtle); border-radius:var(--ds-radius-window); }
 .card-editor-titlebar { height:42px; flex:none; display:flex; align-items:center; justify-content:space-between; padding:0 12px 0 16px; border-bottom:1px solid var(--border-subtle); user-select:none; }
 .card-editor-window > .editor-page { flex:1; min-height:0; }
 .card-editor-window .editor-tabs,
@@ -1748,7 +1748,7 @@
   padding: 9px 10px 8px 12px;
   background: var(--glass);
   border: 1px solid var(--glass-border);
-  border-radius: 18px;
+  border-radius: var(--ds-radius-nav);
   backdrop-filter: blur(var(--glass-blur, 14px)) saturate(var(--glass-saturate, 1.2));
   -webkit-backdrop-filter: blur(var(--glass-blur, 14px)) saturate(var(--glass-saturate, 1.2));
   box-shadow: var(--shadow-inset), var(--panel-shadow);
@@ -1778,7 +1778,7 @@
 .list-slot .card {
   background: var(--glass);
   border: 1px solid var(--glass-border);
-  border-radius: 20px;
+  border-radius: var(--ds-radius-panel);
   backdrop-filter: blur(var(--glass-blur, 14px)) saturate(var(--glass-saturate, 1.2));
   -webkit-backdrop-filter: blur(var(--glass-blur, 14px)) saturate(var(--glass-saturate, 1.2));
   box-shadow: var(--panel-shadow);
@@ -1790,7 +1790,7 @@
   margin: 0 8px 8px;
   background: var(--glass);
   border: 1px solid var(--glass-border);
-  border-radius: 0 0 16px 16px;
+  border-radius: 0 0 var(--ds-radius-nav) var(--ds-radius-nav);
   backdrop-filter: blur(var(--glass-blur, 14px)) saturate(var(--glass-saturate, 1.2));
   -webkit-backdrop-filter: blur(var(--glass-blur, 14px)) saturate(var(--glass-saturate, 1.2));
 }
@@ -1834,7 +1834,7 @@
   min-height: 44px;
   padding: 6px 10px;
   border: 1px solid var(--glass-border);
-  border-radius: 16px;
+  border-radius: var(--ds-radius-nav);
   background: var(--glass);
   backdrop-filter: blur(var(--glass-blur, 14px)) saturate(var(--glass-saturate, 1.2));
   -webkit-backdrop-filter: blur(var(--glass-blur, 14px)) saturate(var(--glass-saturate, 1.2));
@@ -1905,7 +1905,7 @@
   margin: 8px 8px 0;
   padding: 10px 12px;
   border: 1px solid var(--glass-border);
-  border-radius: 16px;
+  border-radius: var(--ds-radius-nav);
   background: var(--glass);
   box-shadow: var(--shadow-inset), var(--panel-shadow);
 }
@@ -1935,7 +1935,7 @@
   backdrop-filter: blur(var(--glass-blur, 14px)) saturate(var(--glass-saturate, 1.2));
   -webkit-backdrop-filter: blur(var(--glass-blur, 14px)) saturate(var(--glass-saturate, 1.2));
   border: 1px solid var(--glass-border);
-  border-radius: 16px;
+  border-radius: var(--ds-radius-panel);
 }
 .card-editor-pane {
   border-left: 1px solid var(--glass-border);
@@ -2013,7 +2013,7 @@ html[data-palette="liquid"] .cardpage .card-editor-pane {
   background-color: transparent !important;
   background-image: none !important;
   border: 0 !important;
-  border-radius: 30px !important;
+  border-radius: var(--ds-radius-panel) !important;
   box-shadow: none !important;
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
@@ -2034,7 +2034,7 @@ html[data-palette="liquid"] .cardpage .card-editor-pane {
 .detail-filter-card {
   flex: none;
   padding: 10px 14px 8px;
-  border-radius: 30px;
+  border-radius: var(--ds-radius-panel);
   background: transparent;
   border: 1px solid var(--glass-border);
   box-shadow: var(--shadow-inset), 0 12px 30px -24px rgba(20,43,83,.28);
@@ -2046,7 +2046,7 @@ html[data-palette="liquid"] .cardpage .card-editor-pane {
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: 4px 14px 16px;
-  border-radius: 30px;
+  border-radius: var(--ds-radius-panel);
   background: transparent;
   border: 1px solid var(--glass-border);
   box-shadow: var(--shadow-inset), 0 12px 30px -24px rgba(20,43,83,.28);
@@ -2168,16 +2168,16 @@ html.editor-transparent .editor-titlebar {
   -webkit-backdrop-filter: blur(var(--glass-blur, 14px)) saturate(var(--glass-saturate, 1.2));
 }
 
-/* InfoCard 编辑器：整个编辑器四角保持 30px 圆角；标题栏自身不使用圆角 */
+/* InfoCard 编辑器：整个编辑器四角保持窗口外框圆角；标题栏自身不使用圆角 */
 html.editor-transparent .editor-app-shell {
-  border-radius: 30px !important;
+  border-radius: var(--ds-radius-window) !important;
 }
 html.editor-transparent .editor-titlebar {
   border-radius: 0 !important;
 }
-/* 编辑器窗口外弧与 InfoCard 主窗一致（Windows 默认窗口圆角） */
+/* 编辑器窗口外弧与 InfoCard 主窗一致（统一走窗口外框 token） */
 html.editor-transparent .editor-app-shell {
-  border-radius: var(--ds-radius-control) !important;
+  border-radius: var(--ds-radius-window) !important;
 }
 /* 网盘链接归入 primary tone（§11.5），不再单独写色。 */
 
@@ -2201,8 +2201,8 @@ html.editor-transparent .editor-app-shell {
 html.editor-transparent .editor-app-shell {
   position: relative;
   border: 0 !important;
-  /* R1：与设置面板一致 30px 圆角 + 外阴影；最大化/全屏由 html.editor-max 去掉 */
-  border-radius: 30px !important;
+  /* R1：与设置面板一致的窗口外框圆角 + 外阴影；最大化/全屏由 html.editor-max 去掉 */
+  border-radius: var(--ds-radius-window) !important;
   box-shadow:
     0 24px 60px rgba(6, 14, 28, 0.34),
     0 2px 10px rgba(6, 14, 28, 0.18) !important;
@@ -2249,7 +2249,7 @@ html.editor-transparent #root {
 .cmd-palette {
   background-image: linear-gradient(var(--glass-content, rgba(var(--bg-rgb, 20, 28, 22), 0.62)), var(--glass-content, rgba(var(--bg-rgb, 20, 28, 22), 0.62)));
   border: 1px solid var(--glass-border);
-  border-radius: var(--radius-card, 20px);
+  border-radius: var(--ds-radius-panel);
   box-shadow: var(--shadow-lift), inset 0 1px 0 rgba(255, 255, 255, 0.55);
   backdrop-filter: blur(var(--glass-blur, 14px)) saturate(var(--glass-saturate, 1.2));
   -webkit-backdrop-filter: blur(var(--glass-blur, 14px)) saturate(var(--glass-saturate, 1.2));
@@ -2269,7 +2269,7 @@ html.editor-transparent #root {
   padding: 8px;
 }
 .cmd-palette-list button {
-  border-radius: 10px;
+  border-radius: var(--ds-radius-control);
   font-weight: 500;
 }
 .cmd-palette-list button.active {
@@ -2305,7 +2305,7 @@ html.editor-transparent #root {
   flex-direction: column;
   background-image: linear-gradient(var(--glass-content, rgba(var(--bg-rgb, 20, 28, 22), 0.62)), var(--glass-content, rgba(var(--bg-rgb, 20, 28, 22), 0.62)));
   border: 1px solid var(--glass-border);
-  border-radius: var(--radius-card, 20px);
+  border-radius: var(--ds-radius-panel);
   box-shadow: var(--shadow-lift), inset 0 1px 0 rgba(255, 255, 255, 0.55);
   backdrop-filter: blur(var(--glass-blur, 14px)) saturate(var(--glass-saturate, 1.2));
   -webkit-backdrop-filter: blur(var(--glass-blur, 14px)) saturate(var(--glass-saturate, 1.2));
@@ -2385,7 +2385,7 @@ html.editor-transparent #root {
   background: var(--bg);
   color: var(--text-1);
   border: 1px solid var(--glass-border);
-  border-radius: 10px;
+  border-radius: var(--ds-radius-control);
   padding: 7px 10px;
   min-width: 0;
   max-width: 240px;
@@ -2521,7 +2521,7 @@ html.editor-transparent #root {
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: 14px;
-  border-radius: 30px;
+  border-radius: var(--ds-radius-panel);
   background: var(--glass-content, var(--glass));
   border: 1px solid var(--glass-border);
   box-shadow: var(--shadow-lift), inset 0 1px 0 rgba(255, 255, 255, 0.32);
@@ -2630,7 +2630,7 @@ html.editor-transparent #root {
 .date-cell.in-range {
   background: rgba(var(--accent-rgb), 0.2);
   color: var(--text-1);
-  border-radius: 10px;
+  border-radius: var(--ds-radius-control);
 }
 .date-cell.edge {
   background: var(--accent-grad);

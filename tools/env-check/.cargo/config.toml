@@ -1,0 +1,3 @@
+[build]
+# 静态链接 C 运行时，生成的 exe 不依赖 VC++ 运行库，任何一台 Windows 都能直接双击
+rustflags = ["-C", "target-feature=+crt-static"]

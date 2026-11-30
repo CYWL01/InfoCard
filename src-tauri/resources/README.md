@@ -53,3 +53,24 @@ VLM OCR 以 `llama-server.exe` 作为 sidecar（见 `src-tauri/src/ocr_vlm.rs`�
 
 `tauri.conf.json` 会把 `resources/ocr` 和 `resources/vlm` 整体打进安装包，
 放进去的模型越多，安装包越大。只需要基础文字识别时，可以只填 `ocr/` 而留空 `vlm/`。
+
+## 升级 / 替换模型
+
+程序**按固定文件名查找**模型，不记录版本号，所以升级就是同名覆盖，不需要改配置或代码。
+
+**ocr**
+
+- 换某个语言：把新模型改名成 `rec_<语言>.onnx` 覆盖即可。
+- 加新语言：放一个 `rec_<语言>.onnx` 进来，应用会自动扫描目录，新语言出现在设置页的语言列表里。
+- 精简：用不到的语言可直接删掉；**`det.onnx` 与 `cls.onnx` 不能删**，缺一个则整个 OCR 不可用。
+- `cls.onnx` 必须是 v4 版分类模型，v5 的输入尺寸与本项目使用的推理库不兼容。
+
+**vlm**
+
+- 只换模型：新的主模型/视觉层分别改名为 `Xiaomi-OCR-0.Q4_K_M.gguf` 与 `Xiaomi-OCR-0.mmproj-bf16.gguf`，两者必须同属一套。
+- 换推理运行时：整个 `bin/` 替换为新版本编译好的 Windows x64 包，`llama-server.exe` 与其依赖 DLL 必须是同一版本整套。
+- gguf 格式与 llama.cpp 版本配套，新模型若用了更新的 gguf 特性，需要同步升级 `bin/`。
+- 应用只用 `llama-server`，`bin/` 里的 `llama-cli.exe`、`llama-bench.exe` 等命令行工具可删。
+
+两处替换后重启应用即可生效。安装版对应目录是 `C:\InfoCard\ocr` 与 `C:\InfoCard\vlm`。
+

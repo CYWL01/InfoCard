@@ -1,0 +1,65 @@
+[package]
+name = "infocard"
+version = "2.0.0"
+description = "企业信息卡片 + 剪贴板管理器"
+authors = ["InfoCard"]
+edition = "2021"
+
+[lib]
+name = "infocard_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["protocol-asset", "tray-icon", "image-ico"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rusqlite = { version = "0.40", default-features = false, features = ["bundled", "chrono"] }
+chrono = { version = "0.4", features = ["serde"] }
+sha2 = "0.10"
+hex = "0.4"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
+xcap = "0.9"
+base64 = "0.22"
+tantivy = { version = "0.26", default-features = true }
+cang-jie = "0.20"
+jieba-rs = "0.10"
+windows = { version = "0.62", features = [
+  "Win32_Foundation",
+  "Win32_System_DataExchange",
+  "Win32_System_Ole",
+  "Win32_System_LibraryLoader",
+  "Win32_System_Threading",
+  "Win32_UI_WindowsAndMessaging",
+  "Win32_UI_Input_KeyboardAndMouse",
+  "Win32_Graphics_Gdi",
+  "Win32_Graphics_Dwm",
+  "Win32_UI_Shell",
+  "Win32_UI_Shell_Common",
+  "Win32_Storage_FileSystem",
+  "Win32_System_Memory",
+  "Win32_System_Registry",
+  "Win32_Security",
+  # Windows Graphics Capture：覆盖层可见时抓真实桌面（WDA 排除覆盖层）
+  "Foundation",
+  "Graphics_Capture",
+  "Graphics_DirectX_Direct3D11",
+  "Win32_Graphics_Direct3D",
+  "Win32_Graphics_Direct3D11",
+  "Win32_Graphics_Dxgi",
+  "Win32_Graphics_Dxgi_Common",
+  "Win32_System_WinRT_Direct3D11",
+  "Win32_System_WinRT_Graphics_Capture",
+] }
+window-vibrancy = "0.6"
+urlencoding = "2"
+paddle-ocr-rs = "0.6"
+tauri-plugin-dialog = "2.8.4"
+
+[features]
+custom-protocol = ["tauri/custom-protocol"]
+
+[dev-dependencies]
+tempfile = "3"

@@ -1,0 +1,54 @@
+/* =========================================================
+   InfoCard · 内置字体（2026-11-26 第三轮 / 等距版）
+   ---------------------------------------------------------
+   JetBrains Mono —— 英文字母 / 数字（latin 子集，用户指定，保留）
+   Sarasa Mono SC（等距更纱黑体 SC）—— 中文 / 标点 / 全角符号
+     · SIL Open Font License 1.1，可商用、可嵌入、可随软件分发
+     · 等距（mono）字形：汉字固定占 2 个半角，与等宽拉丁同栅格，
+       代码视图、行号、对齐的中英混排不会窜位
+     · 由 Iosevka + 思源黑体汉字合成，100% 缩放下渲染清晰
+     · 只打包 400 / 600 两档真字面（旧版文楷只有 400，标题靠合成粗才会发虚）
+     · 已用 fonttools 按 GB2312 + ASCII + CJK 标点 + 全角子集化，单档约 1.5 MB
+     · 来源：腾讯云 npm 镜像 @fontpkg/sarasa-mono-sc@0.36.0（npmmirror 上该包 404）
+
+   字体文件位于 src/assets/fonts/，授权文本位于
+   src/assets/fonts/licenses/，来源见根目录 THIRD_PARTY_LICENSES.md。
+
+   这里的 @font-face 注册「整体覆盖」用的基础 family；
+   按字符混合的 ICTextMixed 由 src/lib/shotFonts.ts 的 setMixedFonts()
+   动态注入。所有 @font-face 使用 font-display: swap，避免阻塞首屏。
+   ========================================================= */
+
+/* ---------- JetBrains Mono · 西文等宽（常规 / 半粗） ---------- */
+@font-face {
+  font-family: "ICJetBrainsMono";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("../assets/fonts/JetBrainsMono-Regular.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "ICJetBrainsMono";
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url("../assets/fonts/JetBrainsMono-SemiBold.woff2") format("woff2");
+}
+
+/* ---------- 等距更纱黑体 SC · 中文（常规 / 半粗，均为真字面） ---------- */
+@font-face {
+  font-family: "ICSarasaMono";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("../assets/fonts/ICSarasaMono-Regular.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "ICSarasaMono";
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url("../assets/fonts/ICSarasaMono-SemiBold.woff2") format("woff2");
+}

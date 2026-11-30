@@ -1,0 +1,149 @@
+/* Shared application dropdowns and control size tiers. */
+.select-field-trigger {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+  height: var(--control-height);
+  padding: 0 11px;
+  border: 1px solid var(--ds-edge, var(--border-strong, rgba(127, 140, 150, 0.36)));
+  border-radius: var(--ds-radius-control, var(--control-radius));
+  background: var(--ds-fill-control, var(--surface-content-raised, rgba(255,255,255,.12)));
+  color: var(--ds-text-on-glass, var(--text-1, inherit));
+  font: 500 var(--control-font-size)/1.2 var(--font-body, inherit);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 140ms ease, box-shadow 140ms ease, background 140ms ease;
+}
+.select-field-trigger:hover { border-color: var(--gold, #8aa58c); }
+.select-field-trigger:focus-visible {
+  outline: none;
+  border-color: var(--gold, #8aa58c);
+  box-shadow: 0 0 0 3px rgba(var(--gold-rgb, 120, 160, 130), 0.2);
+}
+.select-field-trigger:disabled { opacity: .55; cursor: not-allowed; }
+.select-field-value { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.select-field-chevron { flex: 0 0 14px; width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.6; opacity: .68; }
+.select-field-menu {
+  z-index: var(--ds-z-select, 10000);
+  box-sizing: border-box;
+  overflow: auto;
+  padding: 5px;
+  border: 1px solid var(--ds-edge, var(--border-strong, rgba(127, 140, 150, 0.36)));
+  border-radius: var(--ds-radius-panel, 12px);
+  background: var(--ds-fill-transient, var(--surface-content-raised, #fff));
+  color: var(--ds-text-on-glass, var(--text-1, #202820));
+  box-shadow: inset 0 1px 0 var(--ds-highlight, rgba(255,255,255,.45)), 0 18px 44px -22px rgba(8, 20, 38, .48);
+  backdrop-filter: blur(var(--ds-blur-transient, 22px)) saturate(var(--ds-saturate, 1.3));
+  -webkit-backdrop-filter: blur(var(--ds-blur-transient, 22px)) saturate(var(--ds-saturate, 1.3));
+  scrollbar-width: thin;
+}
+.select-field-option {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 32px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 9px;
+  border: 0;
+  border-radius: var(--ds-radius-control);
+  background: transparent;
+  color: inherit;
+  font: 400 13px/1.35 var(--font-body, inherit);
+  text-align: left;
+  cursor: pointer;
+}
+.select-field-option:hover,
+.select-field-option:focus-visible { outline: none; background: var(--surface-hover, rgba(80, 100, 90, .1)); }
+.select-field-option.is-selected { color: var(--jade, var(--gold, #47785c)); font-weight: 600; }
+.select-field-check { flex: 0 0 auto; font-size: 12px; }
+
+/* Compact shot and pin tool panels share a 28px trigger tier. */
+.shot-font-select,
+.shot-font-grid-select,
+.pin-wm-select {
+  height: var(--control-height-compact);
+  min-height: var(--control-height-compact);
+  font-size: 12px;
+}
+.shot-font-select { width: 100%; }
+.shot-font-grid-select { flex: 1; min-width: 0; }
+.pin-wm-select { flex: 0 0 auto; width: 82px; padding: 0 6px; border-radius: var(--ds-radius-control); font-size: 11px; }
+
+.select-field-menu--shot {
+  background: rgba(10, 20, 38, .94);
+  border-color: rgba(255,255,255,.28);
+  color: #eef4ff;
+  box-shadow: 0 16px 38px rgba(0,0,0,.34), inset 0 1px rgba(255,255,255,.18);
+}
+.select-field-menu--shot .select-field-option { min-height: 30px; font-size: 12px; }
+.select-field-menu--shot .select-field-option:hover,
+.select-field-menu--shot .select-field-option:focus-visible { background: rgba(255,255,255,.14); }
+.select-field-menu--shot .select-field-option.is-selected { color: #a9d0ff; }
+html[data-theme="light"] .select-field-menu--shot {
+  background: rgba(245,249,255,.97);
+  border-color: rgba(20,43,83,.2);
+  color: #142b53;
+}
+html[data-theme="light"] .select-field-menu--shot .select-field-option:hover,
+html[data-theme="light"] .select-field-menu--shot .select-field-option:focus-visible { background: rgba(20,43,83,.08); }
+
+/* 玻璃参数滑块：轨道走控件档材质，thumb 用当前强调色。 */
+.glass-range {
+  appearance: none;
+  height: 20px;
+  background: transparent;
+  accent-color: var(--accent);
+}
+.glass-range::-webkit-slider-runnable-track {
+  height: 7px;
+  border: 1px solid var(--ds-edge, rgba(255, 255, 255, .4));
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ds-edge, rgba(255, 255, 255, .4)) 22%, transparent);
+  box-shadow: inset 0 1px 2px rgba(12, 24, 42, .12);
+}
+.glass-range::-webkit-slider-thumb {
+  appearance: none;
+  width: 17px;
+  height: 17px;
+  margin-top: -6px;
+  border: 1px solid rgba(255, 255, 255, .78);
+  border-radius: 50%;
+  background: var(--active-bg, var(--accent));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .48), 0 2px 6px rgba(12, 24, 42, .28);
+}
+.glass-range::-moz-range-track {
+  height: 7px;
+  border: 1px solid var(--ds-edge, rgba(255, 255, 255, .4));
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ds-edge, rgba(255, 255, 255, .4)) 22%, transparent);
+}
+.glass-range::-moz-range-thumb {
+  width: 15px;
+  height: 15px;
+  border: 1px solid rgba(255, 255, 255, .78);
+  border-radius: 50%;
+  background: var(--active-bg, var(--accent));
+}
+
+/* =========================================================
+   全局去玻璃兜底（2026-11-24）：清掉所有硬编码 blur 残留在
+   base/pages/controls/pin/settings/shot 里的浮层；壁纸背景模糊层
+   body::before 与冻结帧画布不在此列（它们是背景，不是浮层材质）。
+   走 token 的规则在 tokens.css 已归零，这里是兜住硬编码 px 值。
+   ========================================================= */
+html[data-theme] :is(.card, .list-slot .card, .card-list-item, .detail-content-card,
+  .detail-filter-card, .card-editor-pane, .detail-sticky, .card-detail, .info-card-detail,
+  .titlebar, .clipboard-footer, .cardpage-toolbar, .search-input, .st-input, .st-color-hex,
+  .select-field-trigger, .select-field-menu, .st-seg, .btn-secondary, .btn-ghost,
+  .st-palette-card, .st-bg-card, .ds-choice-card, .st-filter-chip, .st-section, .st-titlebar,
+  .ctx-menu, .paste-menu, .skin-pop, .date-panel, .cmd-palette, .prefs-box, .st-popover,
+  .modal, .toast, .modal-mask, dialog, [role="dialog"],
+  .modal-backdrop, .cmd-palette-backdrop, .prefs-modal) {
+  /* 2026-11-25 真玻璃：面板模糊由 glass-surfaces.css 按层注入（!important），
+     遮罩层由各自 base/controls 规则保持透明无模糊。此处不再强制 none。 */
+}

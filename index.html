@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/png" href="/favicon.png" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="dark light" />
+    <title>InfoCard</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <!-- MathJax es5（DOCX 公式转换用）：同步加载挂到 window.MathJax，
+         不进 Vite 打包图以避开 Windows esbuild 大文件临时文件访问失败。 -->
+    <script src="/mathjax/tex-mml-chtml.js"></script>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

@@ -1,0 +1,121 @@
+html.toast-window,
+html.toast-window body,
+html.toast-window #root {
+  background: transparent !important;
+  margin: 0;
+  overflow: hidden;
+}
+
+/* 无消息时 ToastWindow 返回 null，#root 为空。
+   必须屏蔽 base.css 的首屏兜底伪元素，否则会渲染出「不透明米色面板 + 青绿 spinner」，
+   在置顶的 toast 窗口上看起来像一个永久转圈、无提示的加载弹窗（V5 修复）。 */
+html.toast-window #root:empty::before,
+html.toast-window #root:empty::after {
+  content: none !important;
+  display: none !important;
+  background: none !important;
+  animation: none !important;
+}
+
+/* 真玻璃提示条：底图来自后端在显示前抓取的真实屏幕，模糊后当玻璃背板。
+   没有底图时退化为一层中性深色玻璃（仍比原来的蓝粉渐变实心卡干净）。 */
+.float-toast {
+  position: relative;
+  height: 100vh;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 0 24px;
+  border-radius: var(--ds-radius-panel, var(--radius-window, 16px));
+  border: 1px solid var(--ds-edge, rgba(255, 255, 255, 0.22));
+  background: var(--ds-fill-content, rgba(14, 20, 32, 0.42));
+  box-shadow:
+    inset 0 1px 0 var(--ds-highlight, rgba(255, 255, 255, 0.28)),
+    var(--ds-shadow, 0 10px 30px rgba(0, 0, 0, 0.28));
+  color: #fff;
+  font-size: 15px;
+  font-weight: 650;
+  letter-spacing: 0.01em;
+  box-sizing: border-box;
+  overflow: hidden;
+  isolation: isolate;
+  animation: toast-in 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* 模糊背板：inset 负值 + scale 让模糊边缘不会在圆角处露出灰边 */
+.float-toast.has-bg::before {
+  content: "";
+  position: absolute;
+  inset: -24px;
+  z-index: -1;
+  background-image: var(--toast-bg);
+  background-size: cover;
+  background-position: center;
+  filter: blur(22px) saturate(1.15) brightness(0.98);
+  transform: scale(1.06);
+}
+
+/* 中性遮罩：保证任何底图（白文档 / 彩色照片）上文字都够对比 */
+.float-toast.has-bg::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: rgba(10, 15, 26, 0.30);
+}
+
+.float-toast-dot {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: var(--accent-grad, linear-gradient(135deg, #86bbff, #4f7dc8));
+  box-shadow:
+    0 0 22px rgba(134, 187, 255, 0.45),
+    inset 0 1px 0 rgba(255, 255, 255, 0.7);
+  flex: none;
+  position: relative;
+}
+.float-toast-dot::after {
+  content: "";
+  position: absolute;
+  left: 11px;
+  top: 9px;
+  width: 8px;
+  height: 14px;
+  border-right: 2px solid #fff;
+  border-bottom: 2px solid #fff;
+  transform: rotate(42deg);
+}
+.float-toast.err .float-toast-dot {
+  background: var(--err);
+}
+.float-toast-msg {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.45);
+}
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+/* Toast 同样使用 CSS 抗锯齿圆角，移除硬 Region 锯齿 */
+html.toast-window,
+html.toast-window body,
+html.toast-window #root {
+  clip-path: inset(0 round var(--radius-window, 16px));
+}
+
+/* Toast 真玻璃（2026-11-24 恢复）：保留上面的抓屏底图模糊背板，
+   不再用实色遮罩盖住；仅用轻量中性遮罩保证白底/彩图上文字仍清晰。 */
+.float-toast {
+  border-radius: var(--ds-radius-panel, 14px);
+  color: #fff;
+}
+.float-toast.has-bg::after { background: rgba(10, 15, 26, 0.30); }

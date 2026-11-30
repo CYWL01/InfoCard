@@ -1,0 +1,184 @@
+/* ==========================================================
+   InfoCard · 玻璃质感双档 + 实色窗口玻璃化（2026-11-26）
+   ----------------------------------------------------------
+   规则（施工纪律，改本文件前先读 docs/UI_REBUILD_PLAN.md §3）：
+   1. heavy 档在本文件里一条规则都不写 —— 老样式像素零变化。
+   2. clear 档只覆盖"组件级差异"，数值一律复用 --ds-* token；
+      透明度/模糊的具体数值由 store/glass.ts 的档位预设写进 CSS 变量，
+      本文件不出现任何硬编码 rgba/px 材质值（除阴影与圆角这类结构性数值）。
+   3. 所有选择器都带 html[data-theme][data-glass]，特异性高于
+      glass-surfaces.css 的 html[data-theme]，可以稳压 !important 层。
+   4. 编辑器（entry-editor）/ OCR 窗原本用实色 --bg/--surface，
+      这里统一接入玻璃体系（两档都接入，因为它们不属于"老样式"）。
+   ========================================================== */
+
+/* ---------- 1. 通透档：结构性 token（阴影更轻、圆角统一） ---------- */
+html[data-theme][data-glass="clear"] {
+  --ds-shadow: 0 10px 26px -20px rgba(8, 20, 38, .30);
+}
+html[data-theme="dark"][data-glass="clear"] {
+  --ds-shadow: 0 12px 30px -22px rgba(0, 0, 0, .50);
+}
+
+/* ---------- 2. 通透档：搜索框（去掉模糊，只留一条薄边） ---------- */
+html[data-theme][data-glass="clear"] .search-input {
+  height: 40px !important;
+  border-radius: var(--ds-radius-control) !important;
+  background-color: var(--ds-fill-control) !important;
+  border: 1px solid var(--ds-edge) !important;
+  box-shadow: inset 0 1px 0 var(--ds-highlight) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+html[data-theme][data-glass="clear"] .search-input:focus {
+  border-color: var(--accent) !important;
+  box-shadow: 0 0 0 3px rgba(var(--accent-rgb), .14) !important;
+}
+
+/* ---------- 3. 通透档：筛选 chip（比 heavy 再实一档，保证亮壁纸上也立得住） ----------
+   未选中与选中态的基础材质在 glass-surfaces.css 统一给（fill-control / active-bg），
+   这里只把底填充抬一档：通透档窗口更透，fill-control 会糊进壁纸。
+   注意：绝不能在 chip 上再写 backdrop-filter —— 父级窗口已有玻璃，双层会变白雾。 */
+html[data-theme][data-glass="clear"] .chip:not(.active) {
+  background-color: var(--ds-fill-content) !important;
+}
+
+/* ---------- 4. 通透档：卡片保留 L2 材质，只去掉"外壳 + 内层"的双层玻璃 ----------
+   规范 §4：卡片是唯一 L2 内容面（fill-content + 1px edge + 24 圆角 + 外投影）。
+   早期实现把 .card-list-item 设成"透明 + 零描边"，结果是卡片在通透档里直接消失，
+   与规范冲突；这里改为：外壳透明、材质由卡片自己承担。 */
+html[data-theme][data-glass="clear"] .list-slot .card {
+  border-radius: 24px !important;
+  background-color: var(--ds-fill-content) !important;
+  background-image: linear-gradient(var(--ds-veil), var(--ds-veil)) !important;
+  border: 1px solid var(--ds-edge) !important;
+  box-shadow: inset 0 1px 0 var(--ds-highlight), var(--ds-shadow) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+html[data-theme][data-glass="clear"] .cardpage .card,
+html[data-theme][data-glass="clear"] .cardpage .card-list-item {
+  border-radius: 24px !important;
+  background-image: linear-gradient(var(--ds-veil), var(--ds-veil)) !important;
+  border: 1px solid var(--ds-edge) !important;
+  box-shadow: inset 0 1px 0 var(--ds-highlight), var(--ds-shadow) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+/* ---------- 5. 通透档：标题栏 / 底栏 / 工具栏（同一圆角、同一薄边） ---------- */
+html[data-theme][data-glass="clear"] :is(.titlebar, .clipboard-footer, .cardpage-toolbar) {
+  border-radius: 16px !important;
+  box-shadow: inset 0 1px 0 var(--ds-highlight), 0 6px 18px -14px rgba(8, 20, 38, .26) !important;
+}
+
+/* ---------- 6. 编辑器（entry-editor）玻璃化：两档通用 ---------- */
+html[data-theme][data-window="main"] .ee-root {
+  background: transparent !important;
+}
+html[data-theme] .ee-titlebar {
+  background-color: var(--ds-fill-nav) !important;
+  background-image: linear-gradient(var(--ds-veil), var(--ds-veil)) !important;
+  border-bottom: 1px solid var(--ds-edge) !important;
+  color: var(--ds-text-on-glass) !important;
+  backdrop-filter: blur(var(--ds-blur-nav, 14px)) saturate(var(--ds-saturate, 1.3)) !important;
+  -webkit-backdrop-filter: blur(var(--ds-blur-nav, 14px)) saturate(var(--ds-saturate, 1.3)) !important;
+}
+/* 三视图切换与格式工具栏共用同一条导航层材质：用户要求"同一个颜色" */
+html[data-theme] :is(.ee-toolbar, .ee-view-switch) {
+  background-color: var(--ds-fill-nav) !important;
+  background-image: linear-gradient(var(--ds-veil), var(--ds-veil)) !important;
+  border-bottom: 1px solid var(--ds-edge) !important;
+  color: var(--ds-text-on-glass) !important;
+  backdrop-filter: blur(var(--ds-blur-nav, 14px)) saturate(var(--ds-saturate, 1.3)) !important;
+  -webkit-backdrop-filter: blur(var(--ds-blur-nav, 14px)) saturate(var(--ds-saturate, 1.3)) !important;
+}
+html[data-theme] .ee-footer {
+  background-color: var(--ds-fill-nav) !important;
+  background-image: linear-gradient(var(--ds-veil), var(--ds-veil)) !important;
+  border-top: 1px solid var(--ds-edge) !important;
+  color: var(--ds-text-on-glass) !important;
+  backdrop-filter: blur(var(--ds-blur-nav, 14px)) saturate(var(--ds-saturate, 1.3)) !important;
+  -webkit-backdrop-filter: blur(var(--ds-blur-nav, 14px)) saturate(var(--ds-saturate, 1.3)) !important;
+}
+/* 正文承载面：内容层玻璃（比导航层厚一档，保证长文阅读不费眼） */
+html[data-theme] .ee-body {
+  background-color: var(--ds-fill-content) !important;
+  background-image: linear-gradient(var(--ds-veil), var(--ds-veil)) !important;
+  color: var(--ds-text-on-glass) !important;
+  backdrop-filter: blur(var(--ds-blur-content, 20px)) saturate(var(--ds-saturate, 1.3)) !important;
+  -webkit-backdrop-filter: blur(var(--ds-blur-content, 20px)) saturate(var(--ds-saturate, 1.3)) !important;
+}
+/* 富文本纸面本身保持无底，避免与 .ee-body 叠加成实色 */
+html[data-theme] .ee-rich-scroll,
+html[data-theme] .ee-rich-wrap,
+html[data-theme] .ee-code-host {
+  background: transparent !important;
+}
+/* ee-dark（代码条目）原本整窗换实色 token，玻璃化后取消这块实色底 */
+html[data-theme] .ee-root.ee-dark {
+  background: transparent !important;
+}
+html[data-theme] .ee-dark .ee-titlebar,
+html[data-theme] .ee-dark .ee-toolbar,
+html[data-theme] .ee-dark .ee-footer,
+html[data-theme] .ee-dark .ee-body {
+  color: var(--ds-text-on-glass) !important;
+}
+/* 代码窗标题栏按钮：与玻璃前景同色，避免落在浅色玻璃上隐形 */
+html[data-theme] .ee-dark .ee-titlebar .ee-win-btn,
+html[data-theme] .ee-dark .ee-titlebar .ee-kind {
+  color: var(--ds-text-on-glass) !important;
+}
+html[data-theme] .ee-dark .ee-titlebar .ee-win-btn:hover {
+  background: var(--ds-fill-transient, rgba(127,127,127,.16)) !important;
+  color: var(--ds-text-on-glass) !important;
+}
+html[data-theme] .ee-dark .ee-titlebar .ee-win-btn.on,
+html[data-theme] .ee-dark .ee-titlebar .ee-win-btn.ee-win-close:hover {
+  color: var(--accent) !important;
+}
+
+/* ---------- 7. OCR 结果窗玻璃化（与条目编辑器共用同一套配方） ----------
+   OCR 页与编辑条目不是同一个页面，但共用 RichTextEditor 内核；
+   这里按"导航层 + 内容层"两级把它接进同一套玻璃体系。 */
+html[data-theme] .ocr-result-window {
+  background: transparent !important;
+}
+html[data-theme] .ocr-titlebar {
+  background-color: var(--ds-fill-nav) !important;
+  background-image: linear-gradient(var(--ds-veil), var(--ds-veil)) !important;
+  border-bottom: 1px solid var(--ds-edge) !important;
+  color: var(--ds-text-on-glass) !important;
+  backdrop-filter: blur(var(--ds-blur-nav, 14px)) saturate(var(--ds-saturate, 1.3)) !important;
+  -webkit-backdrop-filter: blur(var(--ds-blur-nav, 14px)) saturate(var(--ds-saturate, 1.3)) !important;
+}
+html[data-theme] .ocr-toolbar {
+  background-color: var(--ds-fill-nav) !important;
+  background-image: linear-gradient(var(--ds-veil), var(--ds-veil)) !important;
+  border-bottom: 1px solid var(--ds-edge) !important;
+  color: var(--ds-text-on-glass) !important;
+  backdrop-filter: blur(var(--ds-blur-nav, 14px)) saturate(var(--ds-saturate, 1.3)) !important;
+  -webkit-backdrop-filter: blur(var(--ds-blur-nav, 14px)) saturate(var(--ds-saturate, 1.3)) !important;
+}
+html[data-theme] .ocr-footer {
+  background-color: var(--ds-fill-nav) !important;
+  background-image: linear-gradient(var(--ds-veil), var(--ds-veil)) !important;
+  border-top: 1px solid var(--ds-edge) !important;
+  color: var(--ds-text-on-glass) !important;
+  backdrop-filter: blur(var(--ds-blur-nav, 14px)) saturate(var(--ds-saturate, 1.3)) !important;
+  -webkit-backdrop-filter: blur(var(--ds-blur-nav, 14px)) saturate(var(--ds-saturate, 1.3)) !important;
+}
+html[data-theme] .ocr-editor {
+  background-color: var(--ds-fill-content) !important;
+  background-image: linear-gradient(var(--ds-veil), var(--ds-veil)) !important;
+  border: 1px solid var(--ds-edge) !important;
+  color: var(--ds-text-on-glass) !important;
+  backdrop-filter: blur(var(--ds-blur-content, 20px)) saturate(var(--ds-saturate, 1.3)) !important;
+  -webkit-backdrop-filter: blur(var(--ds-blur-content, 20px)) saturate(var(--ds-saturate, 1.3)) !important;
+}
+/* 源码/纯文本视图复用 .ocr-editor 的内容层玻璃底，只补文字色 */
+html[data-theme] .ocr-source-editor,
+html[data-theme] .ocr-plain-editor {
+  color: var(--ds-text-on-glass) !important;
+}

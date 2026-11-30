@@ -1,0 +1,96 @@
+/* ==========================================================
+   InfoCard · 可读性渲染层（2026-11-26）
+   ----------------------------------------------------------
+   约束（用户已明确）：字体不换，只调渲染。因此这里不改
+   --font-body/--font-display/--font-mono，只做六件事：
+     1. 小字上浮一档（caption 11→12，micro 10→11）
+     2. 正文行高 1.55→1.65
+     3. 字距 -0.01em（等宽字体略收紧，字缘更实）
+     4. 抗锯齿 + 几何精度渲染
+     5. 半像素投影，让字从玻璃上"抬"起来
+     6. 元信息灰阶从 --text-3 提到 --text-2
+   本文件对 heavy / clear 两档同时生效（老样式的文字也要看清）。
+   优先级：html[data-theme][data-glass] 高于 tokens.css 的 html[data-theme]。
+   ========================================================== */
+
+html[data-theme][data-glass] {
+  --ds-lh-body: 1.72;
+  --ds-fs-body: 14px;
+  --ds-fs-title: 16px;
+  --ds-fs-caption: 12px;
+  --ds-lh-caption: 1.5;
+  --ds-fs-micro: 11px;
+}
+
+html[data-theme][data-glass] body {
+  letter-spacing: -0.01em;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: geometricPrecision;
+}
+
+/* 亮色：极轻的黑投影，只压字缘，不糊笔画 */
+html[data-theme="light"][data-glass] body {
+  text-shadow: 0 0.5px 0 rgba(8, 20, 38, .10);
+}
+/* 暗色：黑底投影加深，白字从玻璃里"立"出来 */
+html[data-theme="dark"][data-glass] body {
+  text-shadow: 0 0.5px 1px rgba(0, 0, 0, .45);
+}
+
+/* 微信息不再用最浅的三级灰（时间、计数、来源、副标题） */
+html[data-theme][data-glass] :is(
+  .entry-meta,
+  .entry-source-tag,
+  .clipboard-count,
+  .card-list-item .sub,
+  .st-row-sub,
+  .st-hint,
+  .ee-footer,
+  .ee-gutter
+) {
+  color: var(--text-2);
+}
+
+/* ---------- 可操作元素：图标不能淡成背景 ---------- */
+/* 卡片右侧的三个透明图标按钮，静止态 0.75 透明度在玻璃上会"消失" */
+html[data-theme][data-glass] .entry-actions {
+  opacity: .92;
+}
+html[data-theme][data-glass] .entry-actions .icon-btn,
+html[data-theme][data-glass] .clipboard-footer .icon-btn {
+  color: var(--text-2);
+}
+html[data-theme][data-glass] .entry-actions .icon-btn:hover,
+html[data-theme][data-glass] .clipboard-footer .icon-btn:hover {
+  color: var(--text-1);
+}
+
+/* 来源标签：12% 金调底在玻璃上近乎不可见，抬到 18% 并提一档文字色 */
+html[data-theme][data-glass] .entry-source-tag {
+  background: rgba(var(--gold-rgb), .18);
+  color: var(--text-1);
+}
+
+/* ---------- 编辑器 / OCR 工具栏（两个窗口共用一套图标语义） ---------- */
+/* .ee-toolbar-btn 原先不写 color，靠继承在玻璃上会淡成背景 */
+html[data-theme][data-glass] .ee-toolbar-btn,
+html[data-theme][data-glass] .ocr-tool-btn {
+  color: var(--text-2);
+}
+html[data-theme][data-glass] .ee-toolbar-btn:hover:not(:disabled),
+html[data-theme][data-glass] .ocr-tool-btn:hover:not(:disabled) {
+  color: var(--text-1);
+}
+/* 纯文本/源码视图下格式按钮整体禁用，0.4 在玻璃底上几乎看不见，抬到 0.55：
+   仍能看出"当前不可用"，但图标轮廓不丢 */
+html[data-theme][data-glass] .ee-toolbar-btn:disabled,
+html[data-theme][data-glass] .ocr-tool-btn:disabled {
+  opacity: .55;
+  color: var(--text-2);
+}
+
+/* OCR 空态提示（原 --text-3） */
+html[data-theme][data-glass] .ocr-empty {
+  color: var(--text-2);
+}

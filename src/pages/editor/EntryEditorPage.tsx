@@ -1,0 +1,1124 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { Editor } from "@tiptap/react";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { listen } from "@tauri-apps/api/event";
+import { api } from "../../lib/api";
+import { useI18nStore } from "../../store/i18n";
+import { isCodeKind, codeLang } from "../../types";
+import {
+  Save, X, Check, FileCode2,
+  AlignLeft, Code as CodeIcon, FileText,
+  Maximize as MaximizeIcon, Minimize2 as RestoreIcon,
+  Copy, Download,
+} from "../../lib/phosphor-icons";
+import RichTextEditor from "../../components/rich/RichTextEditor";
+import MathField, { type MathFieldHandle } from "../../components/rich/MathField";
+import HandwriteMath from "../../components/rich/HandwriteMath";
+import { RICH_TOOLBAR, TABLE_TOOLBAR } from "../../components/rich/rich-toolbar";
+import {
+  htmlToMarkdown, htmlToPlainText, markdownToHtml,
+  blocksToClipboardHtml, blocksToClipboardText, blocksToPlainText, parseOcrMarkdown, hasSuspiciousMath,
+} from "../../lib/ocr-richtext";
+import { exportDocument, formatAvailable, htmlToExportDoc, codeToExportDoc, docToMarkdown, hydrateExportImages } from "../../lib/export";
+import type { ExportDoc, ExportFormat } from "../../lib/export/types";
+import { useToastStore } from "../../store/toast";
+import { useEditorPrefsStore } from "../../store/editorPrefs";
+import katex from "katex";
+import "katex/dist/katex.min.css";
+import "./editor.css";
+
+/** 统一编辑器来源：条目编辑 / OCR 识别结果（同一窗口，仅标题与按钮不同） */
+type Source = "entry" | "ocr";
+type Progress = { phase: string; stage: string; progress: number; elapsedMs: number };
+
+/** 公式弹窗常用模板：点击即插入光标处，完整多行对齐也可一键生成 */
+const MATH_TEMPLATES = [
+  { label: "分式", latex: "\\frac{a}{b}" },
+  { label: "根号", latex: "\\sqrt{x}" },
+  { label: "求和", latex: "\\sum_{i=1}^{n} i" },
+  { label: "多行对齐", latex: "\\begin{aligned}\na &= b + c \\\\\nd &= e - f\n\\end{aligned}" },
+];
+
+/* ---------------- Monaco worker 配置（代码编辑器） ---------------- */
+// 用相对路径绕过 monaco-editor 的 exports 限制（子路径默认不导出）。
+// 四个 worker 按 label 分发：JSON/CSS/HTML 才能做断网校验；TS 只保留语法高亮，
+// 不引入 vs/language/typescript，因此不产出 6.7MB 的 ts.worker。
+import EditorWorker from "../../../node_modules/monaco-editor/esm/vs/editor/editor.worker.js?worker";
+import JsonWorker from "../../../node_modules/monaco-editor/esm/vs/language/json/json.worker.js?worker";
+import CssWorker from "../../../node_modules/monaco-editor/esm/vs/language/css/css.worker.js?worker";
+import HtmlWorker from "../../../node_modules/monaco-editor/esm/vs/language/html/html.worker.js?worker";
+
+type MonacoNs = typeof import("monaco-editor");
+let monacoPromise: Promise<MonacoNs> | null = null;
+
+function getMonaco(): Promise<MonacoNs> {
+  if (!monacoPromise) {
+    (self as unknown as { MonacoEnvironment: { getWorker: (_id: string, label: string) => Worker } }).MonacoEnvironment = {
+      getWorker: (_id: string, label: string) => {
+        const l = (label || "").toLowerCase();
+        if (l === "json") return new JsonWorker();
+        if (l === "css" || l === "scss" || l === "less") return new CssWorker();
+        if (l === "html" || l === "handlebars" || l === "razor") return new HtmlWorker();
+        return new EditorWorker();
+      },
+    };
+    // 必须在 monaco-editor 之前注入官方简体中文语言包，查找/替换等控件才会显示中文。
+    // zh-cn.js 是自执行脚本，导入即写入 globalThis._VSCODE_NLS_MESSAGES。
+    monacoPromise = (async () => {
+      try {
+        // @ts-ignore —— 用相对路径绕过 monaco-editor 的 exports 限制
+        await import("../../../node_modules/monaco-editor/esm/vs/nls/lang/zh-cn.js");
+        (globalThis as unknown as { _VSCODE_NLS_LANGUAGE: string })._VSCODE_NLS_LANGUAGE = "zh-cn";
+      } catch {
+        // 语言包缺失时回退英文，不影响编辑功能
+      }
+      // 按需引入：核心 API + 基础语法高亮 tokenizer + JSON/CSS/HTML 语言服务。
+      // 用 Promise.all 并行加载，避免串行等待。
+      const contributions = [
+        // @ts-ignore 纯副作用模块（注册语言 tokenizer / 校验服务），无类型声明
+        import("../../../node_modules/monaco-editor/esm/vs/basic-languages/monaco.contribution.js"),
+        // @ts-ignore
+        import("../../../node_modules/monaco-editor/esm/vs/language/json/monaco.contribution.js"),
+        // @ts-ignore
+        import("../../../node_modules/monaco-editor/esm/vs/language/css/monaco.contribution.js"),
+        // @ts-ignore
+        import("../../../node_modules/monaco-editor/esm/vs/language/html/monaco.contribution.js"),
+      ];
+      const [api] = await Promise.all([
+        import("../../../node_modules/monaco-editor/esm/vs/editor/editor.api.js") as unknown as Promise<MonacoNs>,
+        ...contributions,
+      ]);
+      return api;
+    })();
+  }
+  return monacoPromise;
+}
+
+/* ---------------- Monaco 主题：代码页固定暗色（用户确认，恢复最初方案） ---------------- */
+const IC_CODE_THEME = "infocard-code-dark";
+// 编辑器字体：内置两款（英文/数字 JetBrains Mono，中文更纱黑体 SC）
+const IC_CODE_FONT = '"ICJetBrainsMono", "ICSarasaMono", monospace';
+
+function defineIcCodeTheme(monaco: MonacoNs) {
+  // 固定深底浅字，不随主窗明/暗主题变化；富文本页仍跟随主题。
+  monaco.editor.defineTheme(IC_CODE_THEME, {
+    base: "vs-dark",
+    inherit: true,
+    rules: [],
+    colors: {
+      "editor.background": "#171C24",
+      "editor.foreground": "#E9EFF7",
+      "editorLineNumber.foreground": "#6B7789",
+      "editorLineNumber.activeForeground": "#C9D4E3",
+      "editorCursor.foreground": "#8FD3B6",
+      "editor.selectionBackground": "#2F4A62",
+      "editor.inactiveSelectionBackground": "#28394A",
+      "editor.lineHighlightBackground": "#202732",
+      "editorIndentGuide.background1": "#313C4A",
+      "editorWidget.background": "#202732",
+      "editorWidget.border": "#3A4452",
+      "editorGutter.background": "#171C24",
+      "editorSuggestWidget.background": "#202732",
+      "editorSuggestWidget.border": "#3A4452",
+      "editorHoverWidget.background": "#202732",
+      "editorHoverWidget.border": "#3A4452",
+      "input.background": "#171C24",
+      "input.foreground": "#E9EFF7",
+      "input.border": "#3A4452",
+      "focusBorder": "#5C8F7A",
+    },
+  });
+}
+
+/* ---------------- 富文本编辑器由 components/rich/RichTextEditor 提供 ---------------- */
+
+type Content = {
+  kind: string;
+  text: string;
+  html?: string | null;
+  image_path?: string | null;
+};
+
+const LANG_MAP: Record<string, string> = {
+  javascript: "javascript",
+  js: "javascript",
+  typescript: "typescript",
+  ts: "typescript",
+  python: "python",
+  rust: "rust",
+  go: "go",
+  java: "java",
+  csharp: "csharp",
+  cpp: "cpp",
+  c: "cpp",
+  sql: "sql",
+  json: "json",
+  css: "css",
+  html: "html",
+  bash: "shell",
+  shell: "shell",
+  xml: "xml",
+  yaml: "yaml",
+  markdown: "markdown",
+  php: "php",
+};
+
+export default function EntryEditorPage() {
+  const t = useI18nStore((s) => s.t);
+  const push = useToastStore((s) => s.push);
+  const [id, setId] = useState<number | null>(null);
+  const [content, setContent] = useState<Content | null>(null);
+  const [source, setSource] = useState<Source>("entry");
+  const [ocrLang, setOcrLang] = useState("");
+  const [progress, setProgress] = useState<Progress | null>(null);
+  const [copied, setCopied] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
+  const exportWrapRef = useRef<HTMLDivElement | null>(null);
+  const [savedPath, setSavedPath] = useState("");
+  const [toolTick, setToolTick] = useState(0);
+  // 公式插入 / 编辑弹窗：mathEditPos=null 表示插入，否则为已有公式节点位置
+  const [mathOpen, setMathOpen] = useState(false);
+  const [mathLatex, setMathLatex] = useState("");
+  const [mathDisplay, setMathDisplay] = useState(false);
+  const [mathEditPos, setMathEditPos] = useState<number | null>(null);
+  // R8：源码与可视化公式同屏双向同步（syncLock 防止两边 onChange 循环触发）
+  const mathSyncLock = useRef(false);
+  // R11：手写识别状态
+  const [mathHandwritingOpen, setMathHandwritingOpen] = useState(false);
+  const mathFieldRef = useRef<MathFieldHandle | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const [exportStage, setExportStage] = useState("");
+  const [exportPercent, setExportPercent] = useState(0);
+  const mathImageFallback = useEditorPrefsStore((s) => s.mathImageFallback);
+  const [mode, setMode] = useState<"rich" | "code">("rich");
+  // 窗口状态：最大化 / 真全屏（用于工具栏按钮图标与点击切换）
+  const [maximized, setMaximized] = useState(false);
+  const [fullscreen, setFullscreen] = useState(false);
+  const winRef = useRef(getCurrentWindow());
+  // 缩放仅作用于编辑内容（不缩放窗口 UI）：富文本字号 / 代码字号
+  const [richZoom, setRichZoom] = useState(1);
+  const [codeZoom, setCodeZoom] = useState(1);
+  const codeTextRef = useRef("");
+  const monacoRef = useRef<import("monaco-editor").editor.IStandaloneCodeEditor | null>(null);
+  const codeHostRef = useRef<HTMLDivElement | null>(null);
+  const lockTokenRef = useRef(false);
+
+  // 加载目标条目：改为「长期事件驱动」。
+  // 窗口是预创建的，页面只挂载一次；旧实现 take 一次 + 3s 超时后放弃，
+  // 导致第二次双击发出的 editor-open 无人接收 → 空白/加载失败。
+  // 现在：每次 editor-open 都重新取目标并加载，监听全程不退订。
+  const loadTarget = useCallback(
+    async (hintId?: number) => {
+      // 原子拉取：事件与 focus 可能并发触发，takeTarget 取走即清空，天然幂等。
+      // 无目标时静默返回，绝不 setLoading(false) 打断正在进行的加载或已有内容。
+      let target = hintId && hintId > 0 ? hintId : 0;
+      if (!target) {
+        try {
+          target = (await api.editorTakeTarget()) ?? 0;
+        } catch {
+          target = 0;
+        }
+      }
+      if (!target || target <= 0) return;
+      setLoading(true);
+      try {
+        const c = await api.getEntryContent(target);
+        setSource("entry");
+        setId(target);
+        setContent(c);
+        setSavedPath("");
+        // 换条目：视图回到排版，并清空上一份排版 HTML，避免拿旧内容渲染新条目
+        syncedKeyRef.current = "";
+        setLayoutHtml("");
+        setRichView("layout");
+        lockTokenRef.current = c.kind === "token";
+        const code = isCodeKind(c.kind as never);
+        setMode(code ? "code" : "rich");
+        codeTextRef.current = c.text ?? "";
+      } catch (e) {
+        push(t("editorLoadFail") + ": " + String(e), "err");
+        setContent(null);
+      } finally {
+        setLoading(false);
+      }
+    },
+    [push, t],
+  );
+
+  /** 加载 OCR 识别结果（与条目编辑共用同一窗口/同一编辑器，仅来源不同） */
+  const loadOcr = useCallback(async () => {
+    let raw: string | null = null;
+    try {
+      raw = await api.ocrTakeResult();
+    } catch {
+      raw = null;
+    }
+    if (!raw) return;
+    try {
+      const parsed = JSON.parse(raw) as { text?: string; lang?: string };
+      const md = typeof parsed === "string" ? (parsed as unknown as string) : (parsed.text ?? "");
+      setSource("ocr");
+      setOcrLang(parsed.lang ?? "");
+      setId(null);
+      setContent({ kind: "ocr", text: md, html: null, image_path: null });
+      syncedKeyRef.current = "";
+      setLayoutHtml("");
+      setRichView("layout");
+      setMode("rich");
+      setSavedPath("");
+      setCopied(false);
+      setLoading(false);
+    } catch (e) {
+      void api.logLine(`[editor/ocr] parse fail: ${e}`);
+    }
+  }, []);
+
+  useEffect(() => {
+    let alive = true;
+    // 首次：窗口创建时后端可能已写入 target（先 open 再挂载的时序）
+    void (async () => {
+      let first = 0;
+      try {
+        first = (await api.editorTakeTarget()) ?? 0;
+      } catch {
+        first = 0;
+      }
+      if (alive && first > 0) await loadTarget(first);
+      else if (alive) {
+        // 无条目目标时尝试 OCR 结果（避免 OCR 投递先于监听发出的竞态）
+        await loadOcr();
+        if (alive) setLoading(false);
+      }
+    })();
+    // 长期监听两类投递信号：双击编辑（editor-open）与 OCR 结果（ocr-result）。
+    // 不依赖前端 emit 的跨窗口 payload（WebView2 下不可靠），统一走后端 take 原子拉取：
+    // 事件与 focus 可能同时触发，但 take 取走即清空，天然幂等不重复加载。
+    const pullTarget = () => { if (alive) void loadTarget(); };
+    const pullOcr = () => { if (alive) void loadOcr(); };
+    let unlistenEntry: (() => void) | undefined;
+    let unlistenOcr: (() => void) | undefined;
+    void listen("editor-open", pullTarget).then((fn) => {
+      if (alive) unlistenEntry = fn;
+      else fn();
+    });
+    void listen("ocr-result", pullOcr).then((fn) => {
+      if (alive) unlistenOcr = fn;
+      else fn();
+    });
+    // OCR 进度（识别中窗口已打开时显示进度条）
+    let unlistenProgress: (() => void) | undefined;
+    void listen<Progress>("vlm-progress", (e) => {
+      if (alive) setProgress(e.payload);
+    }).then((fn) => {
+      if (alive) unlistenProgress = fn;
+      else fn();
+    });
+    // 兜底：窗口每次获得焦点时尝试拉取（覆盖事件在页面就绪前发出的竞态）
+    const pull = () => { pullTarget(); pullOcr(); };
+    window.addEventListener("focus", pull);
+    return () => {
+      alive = false;
+      unlistenEntry?.();
+      unlistenOcr?.();
+      unlistenProgress?.();
+      window.removeEventListener("focus", pull);
+    };
+  }, [loadTarget, loadOcr]);
+
+  // 代码模式：挂载 Monaco
+  useEffect(() => {
+    if (mode !== "code" || !codeHostRef.current || !content) return;
+    let disposed = false;
+    let resizeObs: ResizeObserver | null = null;
+    void getMonaco().then((monaco) => {
+      if (disposed || !codeHostRef.current) return;
+      defineIcCodeTheme(monaco);
+      const langRaw = codeLang(content.kind as never) || "";
+      const language = LANG_MAP[langRaw.toLowerCase()] || "plaintext";
+      const editor = monaco.editor.create(codeHostRef.current, {
+        value: codeTextRef.current,
+        language,
+        theme: IC_CODE_THEME,
+        automaticLayout: true,
+        fontSize: Math.round(15 * codeZoom),
+        lineHeight: Math.round(24 * codeZoom),
+        lineNumbers: "on",
+        minimap: { enabled: false },
+        scrollBeyondLastLine: false,
+        renderLineHighlight: "all",
+        tabSize: 4,
+        wordWrap: "off",
+        fontFamily: IC_CODE_FONT,
+      });
+      monacoRef.current = editor;
+      editor.onDidChangeModelContent(() => {
+        codeTextRef.current = editor.getValue();
+      });
+      resizeObs = new ResizeObserver(() => editor.layout());
+      resizeObs.observe(codeHostRef.current);
+    });
+    return () => {
+      disposed = true;
+      resizeObs?.disconnect();
+      monacoRef.current?.dispose();
+      monacoRef.current = null;
+    };
+  }, [mode, content]);
+
+  // 富文本：与 OCR 共用同一个编辑器内核
+  const [richEditor, setRichEditor] = useState<Editor | null>(null);
+  const [richView, setRichView] = useState<"layout" | "plain" | "source">("layout");
+  const [sourceMd, setSourceMd] = useState("");
+  const [plainText, setPlainText] = useState("");
+  /** 排版视图的当前 HTML：切到纯文本/源码时编辑器会卸载，切回来靠它还原 */
+  const [layoutHtml, setLayoutHtml] = useState("");
+  /** 已灌进编辑器的内容 key（`id:mode`）。同一窗口会接连打开不同条目，
+      因此要按 key 判断"是否需要重灌"，而不是只跑一次。 */
+  const syncedKeyRef = useRef("");
+  /** 源码↔排版无损往返：未修改源码时用快照 HTML 精确还原，避免使用有损 Markdown 解析 */
+  const sourceSnapshotRef = useRef("");
+  const htmlSnapshotRef = useRef("");
+
+  // content 到达后同步进共用编辑器；Markdown 原文（无 html）时也按 Markdown 解析
+  useEffect(() => {
+    if (!richEditor || !content || mode !== "rich") return;
+    const key = `${id ?? 0}:${mode}`;
+    if (syncedKeyRef.current === key) return;
+    const html = content.html || markdownToHtml(content.text);
+    const md = content.html ? htmlToMarkdown(content.html) : content.text;
+    richEditor.commands.setContent(html, { emitUpdate: false });
+    setSourceMd(md);
+    setPlainText(htmlToPlainText(html));
+    setLayoutHtml(html);
+    sourceSnapshotRef.current = md;
+    htmlSnapshotRef.current = html;
+    syncedKeyRef.current = key;
+  }, [richEditor, content, mode, id]);
+
+  const switchRichView = useCallback((next: "layout" | "plain" | "source") => {
+    if (next === richView) return;
+    // 回排版：编辑器此时已卸载（richEditor 为 null），不能拿实例做守卫，否则按钮会"点不动"
+    if (next === "layout") {
+      if (richView === "source") {
+        // 源码未改动 → 用进入源码前的 HTML 快照精确还原（表格合并/对齐/代码块/嵌套列表不丢）
+        const html = sourceMd === sourceSnapshotRef.current && htmlSnapshotRef.current
+          ? htmlSnapshotRef.current
+          : markdownToHtml(sourceMd);
+        setLayoutHtml(html);
+        richEditor?.commands.setContent(html, { emitUpdate: false });
+      }
+      setRichView("layout");
+      return;
+    }
+    if (!richEditor) return;
+    const html = richEditor.getHTML();
+    if (next === "source") {
+      const md = htmlToMarkdown(html);
+      setSourceMd(md);
+      sourceSnapshotRef.current = md;
+      htmlSnapshotRef.current = html;
+    } else {
+      setPlainText(htmlToPlainText(html));
+    }
+    setLayoutHtml(html);
+    setRichView(next);
+  }, [richEditor, richView, sourceMd]);
+
+  const doSave = useCallback(async () => {
+    if (id === null || saving) return;
+    setSaving(true);
+    try {
+      let text: string;
+      let html: string | null;
+      if (mode === "code") {
+        text = monacoRef.current ? monacoRef.current.getValue() : codeTextRef.current;
+        html = null;
+      } else if (richView === "source") {
+        html = markdownToHtml(sourceMd);
+        text = htmlToPlainText(html);
+      } else {
+        html = richEditor ? richEditor.getHTML() : layoutHtml;
+        text = richEditor ? richEditor.getText() : htmlToPlainText(layoutHtml);
+      }
+      await api.saveEntryText(id, text, html, lockTokenRef.current);
+      push(t("editorSaved"));
+      // 后端 save_entry_text 内部已 notify_clipboard，主窗列表会自动刷新
+      void api.closeEntryEditor();
+    } catch (e) {
+      push(t("editorSaveFail") + ": " + String(e), "err");
+    } finally {
+      setSaving(false);
+    }
+  }, [id, saving, mode, richEditor, richView, sourceMd, push, t]);
+
+  /** OCR 来源：当前 Markdown 源（编辑实时同步到 sourceMd，源码视图直接绑定 textarea） */
+  const ocrMarkdown = sourceMd || content?.text || "";
+  const suspiciousOcrMath = source === "ocr" && hasSuspiciousMath(ocrMarkdown);
+
+  const doCopy = useCallback(async () => {
+    try {
+      if (mode === "code") {
+        const code = monacoRef.current?.getValue() ?? codeTextRef.current;
+        await api.ocrCopyRich(code, "");
+      } else if (richView === "layout") {
+        const blocks = parseOcrMarkdown(ocrMarkdown);
+        if (blocks.length) {
+          await api.ocrCopyRich(blocksToClipboardText(blocks), blocksToClipboardHtml(blocks));
+        } else {
+          await api.ocrCopyRich(richEditor?.getText() ?? htmlToPlainText(layoutHtml), "");
+        }
+      } else if (richView === "source") {
+        await api.ocrCopyRich(ocrMarkdown, "");
+      } else {
+        await api.ocrCopyRich(plainText, "");
+      }
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1600);
+    } catch (e) {
+      void api.logLine(`[editor] copy fail: ${e}`);
+    }
+  }, [mode, richView, ocrMarkdown, richEditor, layoutHtml, plainText]);
+
+  /** 导出真源：强制锁 layout 视图，从 TipTap getJSON() 取快照，等待最后一帧事务/IME 结束后再导出。 */
+  const getExportDoc = useCallback(async (fmt: ExportFormat): Promise<ExportDoc> => {
+    const title = (source === "ocr" ? "OCR识别结果" : (content?.kind || "InfoCard"))
+      .replace(/[\\/:*?"<>|]/g, " ").trim() || "InfoCard";
+    let doc: ExportDoc;
+    if (mode === "code") {
+      doc = codeToExportDoc(monacoRef.current?.getValue() ?? codeTextRef.current, title);
+    } else {
+      if (richView !== "layout") setRichView("layout");
+      let html: string;
+      if (richEditor) {
+        // getJSON 是结构真源；getHTML 是同一份文档的序列化，导出解析器消费 HTML。
+        const json = richEditor.getJSON();
+        void api.logLine(`[export] layout json blocks=${Array.isArray(json.content) ? json.content.length : 0}`);
+        await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+        html = richEditor.getHTML();
+      } else if (richView === "source") {
+        html = sourceMd === sourceSnapshotRef.current && htmlSnapshotRef.current
+          ? htmlSnapshotRef.current
+          : markdownToHtml(sourceMd);
+      } else {
+        html = layoutHtml || markdownToHtml(ocrMarkdown);
+      }
+      doc = htmlToExportDoc(html, title);
+    }
+    // 图片节点 / align 公式截图：把相对 key 解析成二进制后再交给各格式生成器
+    return hydrateExportImages(doc, fmt, { mathImageFallback });
+  }, [mode, richView, richEditor, layoutHtml, sourceMd, ocrMarkdown, source, content, mathImageFallback]);
+
+  const doExport = useCallback(async (fmt: ExportFormat) => {
+    if (exporting) return;
+    setExporting(true);
+    setExportPercent(2);
+    setExportStage("正在读取排版内容");
+    try {
+      const doc = await getExportDoc(fmt);
+      setExportOpen(false);
+      setExportStage("正在选择保存位置");
+      const { path, warnings } = await exportDocument(doc, fmt, {
+        mathImageFallback,
+        onProgress: (percent, label) => { setExportPercent(percent); setExportStage(label); },
+      });
+      if (!path) return; // 用户在「另存为」里取消，不写文件也不提示
+      setSavedPath(path);
+      setExportPercent(100);
+      setExportStage("导出完成");
+      push(`已保存到 ${path.split(/[\\/]/).pop()}`);
+      // 公式图片兜底提示（带序号，方便用户回去改）
+      const mathImg = warnings.filter((w) => w.kind === "math-image" && w.index);
+      if (mathImg.length) {
+        push(`有 ${mathImg.length} 个公式以图片嵌入（序号 ${mathImg.map((w) => w.index).join("、")}），可手动替换`, "err");
+      }
+    } catch (e) {
+      void api.logLine(`[editor] export fail: ${e}`);
+      push("导出失败: " + String(e), "err");
+    } finally {
+      setExporting(false);
+      setExportStage("");
+      setExportPercent(0);
+    }
+  }, [getExportDoc, push, exporting, mathImageFallback]);
+
+  /** R8：MathLive 可视化框变化时同步源码 state */
+  const onMathFieldChange = useCallback((latex: string) => {
+    if (mathSyncLock.current) return;
+    setMathLatex(latex);
+  }, []);
+
+  /** R8：源码框变化时同步到 MathLive 可视化框 */
+  const onMathSourceChange = useCallback((value: string) => {
+    setMathLatex(value);
+    mathSyncLock.current = true;
+    mathFieldRef.current?.setValue(value);
+    // MathLive 的 setValue 会同步派发 input，锁只需挡住本次同步；下一个事件循环释放
+    window.setTimeout(() => { mathSyncLock.current = false; }, 0);
+  }, []);
+
+  /** 关闭公式弹窗：收起虚拟键盘、复位手写与同步状态 */
+  const closeMathDialog = useCallback(() => {
+    mathFieldRef.current?.hideVirtualKeyboard();
+    setMathHandwritingOpen(false);
+    setMathLatex("");
+    setMathEditPos(null);
+    mathSyncLock.current = false;
+    setMathOpen(false);
+  }, []);
+
+  /** 打开公式弹窗：插入模式 */
+  const openMathInsert = useCallback(() => {
+    setMathEditPos(null);
+    setMathLatex("");
+    setMathDisplay(false);
+    setMathHandwritingOpen(false);
+    setMathOpen(true);
+  }, []);
+
+  /** 打开公式弹窗：编辑已有节点（保持行内/独立类型不变） */
+  const openMathEdit = useCallback((latex: string, pos: number, display: boolean) => {
+    setMathEditPos(pos);
+    setMathLatex(latex);
+    setMathDisplay(display);
+    setMathHandwritingOpen(false);
+    setMathOpen(true);
+  }, []);
+
+  /** 插入或更新公式：试渲染校验通过才写入 TipTap 节点 */
+  const doInsertMath = useCallback(() => {
+    if (!richEditor || !mathLatex.trim()) return;
+    const latex = mathLatex.trim();
+    try {
+      katex.renderToString(latex, { throwOnError: true, displayMode: mathDisplay });
+    } catch {
+      push("LaTeX 语法有误，请检查", "err");
+      return;
+    }
+    const chain = richEditor.chain().focus();
+    if (mathEditPos !== null) {
+      const ok = mathDisplay
+        ? chain.updateBlockMath({ latex, pos: mathEditPos }).run()
+        : chain.updateInlineMath({ latex, pos: mathEditPos }).run();
+      if (!ok) push("公式节点已变化，请重新点击公式编辑", "err");
+    } else if (mathDisplay) {
+      chain.insertBlockMath({ latex }).run();
+    } else {
+      chain.insertInlineMath({ latex }).run();
+    }
+    closeMathDialog();
+  }, [richEditor, mathLatex, mathDisplay, mathEditPos, push, closeMathDialog]);
+
+  /** 删除当前正在编辑的公式节点 */
+  const doDeleteMath = useCallback(() => {
+    if (!richEditor || mathEditPos === null) return;
+    const ok = mathDisplay
+      ? richEditor.chain().focus().deleteBlockMath({ pos: mathEditPos }).run()
+      : richEditor.chain().focus().deleteInlineMath({ pos: mathEditPos }).run();
+    if (!ok) push("公式节点已变化，请重新点击公式删除", "err");
+    closeMathDialog();
+  }, [richEditor, mathEditPos, mathDisplay, push, closeMathDialog]);
+
+  const mathPreview = (() => {
+    if (!mathLatex.trim()) return "";
+    try {
+      return katex.renderToString(mathLatex, { throwOnError: true, displayMode: mathDisplay });
+    } catch (e) {
+      return `⚠ ${String(e).slice(0, 100)}`;
+    }
+  })();
+
+  const doClose = useCallback(() => {
+    void api.closeEntryEditor();
+  }, []);
+
+  // 同步窗口最大化/全屏状态（resized 事件在最大化、还原、进出全屏时都会触发）
+  useEffect(() => {
+    const win = winRef.current;
+    const sync = () => {
+      void Promise.all([win.isMaximized(), win.isFullscreen()])
+        .then(([m, f]) => {
+          setMaximized(m);
+          setFullscreen(f);
+        })
+        .catch(() => {});
+    };
+    sync();
+    let unlisten: (() => void) | undefined;
+    let alive = true;
+    void win.onResized(() => { if (alive) sync(); }).then((fn) => {
+      if (alive) unlisten = fn;
+      else fn();
+    }).catch(() => {});
+    return () => { alive = false; unlisten?.(); };
+  }, []);
+
+  // 标题栏主动拖动：WebView2 下 data-tauri-drag-region 偶发不生效，mousedown 时兜底调用
+  const startDrag = useCallback(() => {
+    void winRef.current.startDragging().catch(() => {});
+  }, []);
+
+  // 最大化 / 还原（保留任务栏、可继续拖动）
+  const toggleMax = useCallback(() => {
+    const win = winRef.current;
+    void (async () => {
+      try {
+        if (await win.isFullscreen()) await win.setFullscreen(false);
+        await win.toggleMaximize();
+        setMaximized(await win.isMaximized());
+        setFullscreen(false);
+      } catch { /* ignore */ }
+    })();
+  }, []);
+
+  // 真全屏 F11 式（隐藏标题栏与任务栏，Esc 退出；无按钮，仅键盘 F11 触发）
+  const applyFullscreen = useCallback(() => {
+    const win = winRef.current;
+    void (async () => {
+      try {
+        const next = !(await win.isFullscreen());
+        if (next && (await win.isMaximized())) await win.unmaximize();
+        await win.setFullscreen(next);
+        setFullscreen(next);
+        setMaximized(next ? false : await win.isMaximized());
+      } catch { /* ignore */ }
+    })();
+  }, []);
+
+  // 内容缩放：仅作用于编辑内容字号，不缩放窗口 UI。
+  // 富文本 13px × richZoom；代码 13px × codeZoom（Monaco updateOptions 同步）。
+  const applyZoom = useCallback((nextRich: number, nextCode: number) => {
+    const clamp = (n: number) => Math.min(2.5, Math.max(0.6, Math.round(n * 100) / 100));
+    const r = clamp(nextRich);
+    const c = clamp(nextCode);
+    setRichZoom(r);
+    setCodeZoom(c);
+    const ed = monacoRef.current;
+    if (ed) ed.updateOptions({ fontSize: Math.round(15 * c), lineHeight: Math.round(24 * c) });
+  }, []);
+
+  useEffect(() => {
+    const body = document.querySelector(".ee-body");
+    const onWheel = (ev: Event) => {
+      const e = ev as WheelEvent;
+      if (!e.ctrlKey && !e.metaKey) return;
+      // Monaco 会在自身容器 stopPropagation 吞掉 wheel，必须在捕获阶段提前拦截，
+      // 否则代码页 Ctrl+滚轮缩放失效（富文本页无此问题）。
+      e.preventDefault();
+      e.stopPropagation();
+      const delta = e.deltaY < 0 ? 0.1 : -0.1;
+      if (mode === "code") applyZoom(richZoom, codeZoom + delta);
+      else applyZoom(richZoom + delta, codeZoom);
+    };
+    body?.addEventListener("wheel", onWheel, { passive: false, capture: true });
+    return () => body?.removeEventListener("wheel", onWheel, { capture: true });
+  }, [mode, richZoom, codeZoom, applyZoom]);
+
+  // 导出菜单：点击菜单以外任意位置即关闭（含标题栏按钮、正文、工具栏）
+  useEffect(() => {
+    if (!exportOpen) return;
+    const onDown = (e: PointerEvent) => {
+      const wrap = exportWrapRef.current;
+      if (wrap && !wrap.contains(e.target as Node)) setExportOpen(false);
+    };
+    document.addEventListener("pointerdown", onDown, true);
+    return () => document.removeEventListener("pointerdown", onDown, true);
+  }, [exportOpen]);
+
+  // 快捷键 Ctrl+S 保存 / Esc 关闭 / Ctrl+± 缩放 / Ctrl+0 复位
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
+        e.preventDefault();
+        void doSave();
+      } else if (e.key === "F11") {
+        // F11 切换真全屏（阻止浏览器/WebView 默认全屏）
+        e.preventDefault();
+        applyFullscreen();
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        // 导出菜单打开时 Esc 只关菜单；否则真全屏下退出全屏，再否则关闭窗口
+        if (exportOpen) setExportOpen(false);
+        else if (fullscreen) void winRef.current.setFullscreen(false).then(() => setFullscreen(false)).catch(() => {});
+        else doClose();
+      } else if (e.ctrlKey || e.metaKey) {
+        if (e.key === "+" || e.key === "=") {
+          e.preventDefault();
+          if (mode === "code") applyZoom(richZoom, codeZoom + 0.1);
+          else applyZoom(richZoom + 0.1, codeZoom);
+        } else if (e.key === "-" || e.key === "_") {
+          e.preventDefault();
+          if (mode === "code") applyZoom(richZoom, codeZoom - 0.1);
+          else applyZoom(richZoom - 0.1, codeZoom);
+        } else if (e.key === "0") {
+          e.preventDefault();
+          applyZoom(1, 1);
+        }
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [doSave, doClose, mode, richZoom, codeZoom, applyZoom, fullscreen, applyFullscreen, exportOpen]);
+
+  // Ctrl/⌘ 按住状态：仅此状态下链接才显示手指光标，其余时候保持正常文本光标。
+  // 键盘松开 / 窗口失焦都要清除，避免「粘住」导致光标一直是手型。
+  const [ctrlHeld, setCtrlHeld] = useState(false);
+  useEffect(() => {
+    const sync = (e: KeyboardEvent | Event) => {
+      if (e instanceof KeyboardEvent) setCtrlHeld(e.ctrlKey || e.metaKey);
+      else setCtrlHeld(false);
+    };
+    const onKey = (e: KeyboardEvent) => sync(e);
+    const onBlur = () => setCtrlHeld(false);
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("keyup", onKey);
+    window.addEventListener("blur", onBlur);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("keyup", onKey);
+      window.removeEventListener("blur", onBlur);
+    };
+  }, []);
+
+  const kindLabelText = content ? content.kind : "";
+  const busy = !!progress && progress.phase !== "done" && progress.phase !== "fail";
+
+  // 代码条目整窗暗色（富文本保持跟随主题）
+  const darkWindow = mode === "code" && content !== null;
+
+  return (
+    <div className={`ee-root${darkWindow ? " ee-dark" : ""}${maximized ? " ee-maximized" : ""}${fullscreen ? " ee-fullscreen" : ""}${ctrlHeld ? " ee-ctrl-down" : ""}`}>
+      <header
+        className="ee-titlebar"
+        data-tauri-drag-region
+        onMouseDown={(e) => {
+          // 点在按钮上时不触发窗口拖动
+          if ((e.target as HTMLElement).closest("button")) return;
+          startDrag();
+        }}
+      >
+        <div className="ee-title" data-tauri-drag-region>
+          {source === "ocr" ? <FileText size={15} /> : <FileCode2 size={15} />}
+          <span data-tauri-drag-region>{source === "ocr" ? "OCR 识别结果" : t("entryEditorTitle")}</span>
+          {source === "ocr" ? (
+            <span className="ee-kind" data-tauri-drag-region>{ocrLang === "vlm" ? "大模型" : ocrLang}</span>
+          ) : (
+            kindLabelText && <span className="ee-kind" data-tauri-drag-region>{kindLabelText}</span>
+          )}
+        </div>
+        <div className="ee-actions">
+          {source === "entry" && (
+            <button type="button" className="ee-save" onClick={() => void doSave()} disabled={loading || saving}>
+              {saving ? <Check size={14} /> : <Save size={14} />}
+              <span>{saving ? t("editorSaving") : t("save")}</span>
+            </button>
+          )}
+          <button type="button" className={`ee-win-btn${copied ? " on" : ""}`} onClick={() => void doCopy()} title="复制全部" aria-label="复制全部">
+            {copied ? <Check size={15} /> : <Copy size={15} />}
+          </button>
+          <div className="ee-export-wrap" ref={exportWrapRef}>
+            <button
+              type="button"
+              className={`ee-win-btn${exportOpen ? " on" : ""}`}
+              onClick={() => setExportOpen((v) => !v)}
+              title="导出"
+              aria-label="导出"
+            >
+              <Download size={15} />
+            </button>
+            {exportOpen && (
+              <div className="ee-export-menu">
+                <div className="ee-export-hint" title="所有公式（含多行对齐）均导出为可编辑的 Word 公式（OMML）">公式均为可编辑 Word 公式</div>
+                <button onClick={() => void doExport("txt")}>TXT 纯文本</button>
+                <button onClick={() => void doExport("md")}>Markdown</button>
+                {mode !== "code" && <button onClick={() => void doExport("csv")}>CSV 表格</button>}
+                {mode !== "code" && <button onClick={() => void doExport("xlsx")}>Excel 表格 (.xlsx)</button>}
+                {mode !== "code" && <button onClick={() => void doExport("docx")}>Word 文档 (.docx)</button>}
+                <button onClick={() => void doExport("html")}>HTML 网页</button>
+                <button onClick={() => void doExport("png")}>PNG 图片</button>
+                <button onClick={() => void doExport("pdf")}>PDF（图片式）</button>
+              </div>
+            )}
+          </div>
+          <button
+            type="button"
+            className="ee-win-btn"
+            onClick={toggleMax}
+            title={maximized ? "还原" : "最大化"}
+            aria-label={maximized ? "还原" : "最大化"}
+          >
+            {maximized ? <RestoreIcon size={14} /> : <MaximizeIcon size={14} />}
+          </button>
+          <button type="button" className="ee-win-btn ee-win-close" onClick={doClose} title={t("close")} aria-label={t("close")}>
+            <X size={16} />
+          </button>
+        </div>
+      </header>
+
+      {source === "ocr" && busy && (
+        <div className="ee-progress">
+          <div className="ee-progress-bar" style={{ width: `${Math.max(4, progress.progress)}%` }} />
+          <span className="ee-progress-label">{progress.stage} · {progress.progress}%</span>
+        </div>
+      )}
+      {exporting && (
+        <div className="ee-export-progress" role="status" aria-live="polite">
+          <div className="ee-export-progress-bar" style={{ width: `${Math.max(4, exportPercent)}%` }} />
+          <span className="ee-export-progress-label">{exportStage} · {exportPercent}%</span>
+        </div>
+      )}
+
+      <div className="ee-body">
+        {loading ? (
+          <div className="ee-loading"><span className="spinner" /></div>
+        ) : content === null ? (
+          <div className="ee-empty">{t("editorLoadFail")}</div>
+        ) : mode === "code" ? (
+          <div ref={codeHostRef} className="ee-code-host" />
+        ) : (
+          <div className="ee-rich-wrap">
+            <div className="ee-toolbar-row">
+              <div className="ee-toolbar" role="toolbar" aria-label="富文本格式">
+                {(() => { void toolTick; return null; })()}
+                {RICH_TOOLBAR.map((btn) =>
+                  btn.key.startsWith("sep") ? (
+                    <span key={btn.key} className="ee-toolbar-sep" aria-hidden="true" />
+                  ) : (
+                    <button
+                      key={btn.key}
+                      type="button"
+                      className={`ee-toolbar-btn${richEditor && btn.active?.(richEditor) ? " active" : ""}`}
+                      title={btn.title}
+                      disabled={!richEditor || richView !== "layout"}
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => {
+                        if (btn.key === "formula") {
+                          openMathInsert();
+                          return;
+                        }
+                        richEditor && btn.run(richEditor);
+                      }}
+                    >
+                      {btn.icon}
+                    </button>
+                  ),
+                )}
+              </div>
+              <div className="ee-view-switch" aria-label="内容视图">
+                <button
+                  type="button"
+                  className={richView === "layout" ? "on" : ""}
+                  title="排版"
+                  onClick={() => switchRichView("layout")}
+                ><FileText size={13} /><span>排版</span></button>
+                <button
+                  type="button"
+                  className={richView === "plain" ? "on" : ""}
+                  title="纯文本"
+                  onClick={() => switchRichView("plain")}
+                ><AlignLeft size={13} /><span>文本</span></button>
+                <button
+                  type="button"
+                  className={richView === "source" ? "on" : ""}
+                  title="源码"
+                  onClick={() => switchRichView("source")}
+                ><CodeIcon size={13} /><span>源码</span></button>
+              </div>
+            </div>
+            {mode === "rich" && richView === "layout" && richEditor?.isActive("table") && (
+              <div className="ee-table-toolbar" role="toolbar" aria-label="表格工具">
+                {TABLE_TOOLBAR.map((btn) =>
+                  btn.icon === null ? (
+                    <span key={btn.key} className="ee-toolbar-sep" aria-hidden="true" />
+                  ) : (
+                    <button
+                      key={btn.key}
+                      type="button"
+                      className={`ee-table-tool-btn${richEditor && btn.active?.(richEditor) ? " active" : ""}`}
+                      title={btn.title}
+                      disabled={!richEditor}
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => richEditor && btn.run(richEditor)}
+                    >
+                      {btn.icon}
+                    </button>
+                  ),
+                )}
+              </div>
+            )}
+            <div className="ee-rich-scroll">
+              <div
+                className="ee-rich-zoom"
+                style={{
+                  fontSize: `${17.5 * richZoom}px`,
+                  lineHeight: 1.8,
+                  ["--ee-line-num-size" as string]: `${16 * richZoom}px`,
+                  ["--ee-line-num-width" as string]: `${2.4 * 17.5 * richZoom}px`,
+                }}
+              >
+                {richView === "layout" ? (
+                  <RichTextEditor
+                    initialHtml={layoutHtml || content.html || markdownToHtml(content.text)}
+                    placeholder={source === "ocr" ? "OCR 识别内容可直接编辑…" : "在此编辑内容…"}
+                    onReady={setRichEditor}
+                    onUpdate={(html) => {
+                      const md = htmlToMarkdown(html);
+                      setSourceMd(md);
+                      setLayoutHtml(html);
+                      sourceSnapshotRef.current = md;
+                      htmlSnapshotRef.current = html;
+                    }}
+                    onSelectionUpdate={() => setToolTick((n) => n + 1)}
+                    onOpenUrl={(url) => void api.openUrl(url).catch(() => {})}
+                    onEditMath={openMathEdit}
+                    onImageError={(msg) => push(msg, "err")}
+                  />
+                ) : richView === "source" ? (
+                  <textarea
+                    className="ee-source-editor"
+                    value={sourceMd}
+                    onChange={(e) => setSourceMd(e.target.value)}
+                    spellCheck={false}
+                    aria-label="Markdown 源码"
+                  />
+                ) : (
+                  <pre className="ee-plain-editor">{plainText}</pre>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+
+      <footer className="ee-footer">
+        {source === "ocr" ? (
+          <>
+            <span className="ee-saved" title={savedPath}>
+              {savedPath ? `已保存到 ${savedPath.split(/[\\/]/).pop()}` : (ocrMarkdown ? `${ocrMarkdown.length} 字符 · 可直接编辑 · 表格右键可操作行列` : "等待识别")}
+            </span>
+            {suspiciousOcrMath && <span className="ee-suspicious-math" title="公式结构可能不完整，点击公式可重新编辑">公式识别可疑 · 请点击校对</span>}
+            <span>{t("editorRichMode")} · {Math.round(richZoom * 100)}%</span>
+          </>
+        ) : (
+          <>
+            <span>{mode === "code" ? t("editorCodeMode") : t("editorRichMode")} · {Math.round((mode === "code" ? codeZoom : richZoom) * 100)}%</span>
+            <span>{t("editorHint")}</span>
+          </>
+        )}
+      </footer>
+
+      {mathOpen && (
+        <div
+          className="ee-math-overlay"
+          onMouseDown={(e) => {
+            // R10：只点遮罩空白处才关闭；点弹窗/虚拟键盘不关闭
+            if (e.target === e.currentTarget) closeMathDialog();
+          }}
+        >
+          <div
+            className="ee-math-dialog"
+            onMouseDown={(e) => e.stopPropagation()}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") {
+                e.preventDefault();
+                if (mathHandwritingOpen) setMathHandwritingOpen(false);
+                else closeMathDialog();
+              } else if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+                e.preventDefault();
+                doInsertMath();
+              }
+            }}
+          >
+            <div className="ee-math-title">
+              {mathEditPos === null ? "插入公式" : "编辑公式"}
+              <span className="ee-math-title-hint">在上方公式里点一下即可定位光标 · Ctrl+Enter 保存 · Esc 关闭</span>
+            </div>
+            <div className="ee-math-mode">
+              <button type="button" className={!mathDisplay ? "on" : ""} disabled={mathEditPos !== null} onClick={() => setMathDisplay(false)}>行内</button>
+              <button type="button" className={mathDisplay ? "on" : ""} disabled={mathEditPos !== null} onClick={() => setMathDisplay(true)}>独立</button>
+              {mathEditPos !== null && <span className="ee-math-mode-note">编辑时保持原公式类型</span>}
+              <button type="button" className="ee-math-source-toggle" onClick={() => mathFieldRef.current?.toggleVirtualKeyboard()}>屏幕键盘</button>
+              <button type="button" className="ee-math-source-toggle" onClick={() => setMathHandwritingOpen((v) => !v)}>
+                {mathHandwritingOpen ? "收起手写" : "手写公式"}
+              </button>
+            </div>
+            <div className="ee-math-templates">
+              {MATH_TEMPLATES.map((t) => (
+                <button key={t.label} type="button" onClick={() => {
+                  const mf = mathFieldRef.current;
+                  if (mf) mf.insert(t.latex);
+                  else setMathLatex((v) => (v ? `${v}\n${t.latex}` : t.latex));
+                }}>{t.label}</button>
+              ))}
+            </div>
+            {mathHandwritingOpen ? (
+              <HandwriteMath
+                onRecognized={(latex) => {
+                  onMathSourceChange(latex);
+                  setMathHandwritingOpen(false);
+                  mathFieldRef.current?.focus();
+                }}
+                onClose={() => setMathHandwritingOpen(false)}
+              />
+            ) : null}
+            <div className="ee-math-split">
+              <div className="ee-math-split-col">
+                <div className="ee-math-split-label">所见即所得</div>
+                <MathField
+                  ref={mathFieldRef}
+                  initialValue={mathLatex}
+                  onChange={onMathFieldChange}
+                />
+              </div>
+              <div className="ee-math-split-col">
+                <div className="ee-math-split-label">LaTeX 源码（可直接改）</div>
+                <textarea
+                  className="ee-math-input"
+                  value={mathLatex}
+                  onChange={(e) => onMathSourceChange(e.target.value)}
+                  placeholder="例如 \\frac{a}{b} 或 \\sum_{i=1}^{n} i；多行请用 \\begin{aligned}...\\end{aligned}"
+                  spellCheck={false}
+                />
+              </div>
+            </div>
+            <div className={`ee-math-preview${mathPreview.startsWith("⚠") ? " invalid" : ""}`}
+              dangerouslySetInnerHTML={{ __html: mathPreview || "<span class='ee-math-hint'>实时预览</span>" }}
+            />
+            <div className="ee-math-actions">
+              {mathEditPos !== null && <button type="button" className="danger" onClick={doDeleteMath}>删除</button>}
+              <button type="button" onClick={closeMathDialog}>取消</button>
+              <button type="button" className="primary" onClick={doInsertMath} disabled={!mathLatex.trim() || mathPreview.startsWith("⚠")}>
+                {mathEditPos === null ? "插入" : "保存"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** 纯文本按空行分段转成 <p>，保留换行；URL 转成真正的 <a>，使 Ctrl+点击可跳转 */
+function escapeHtmlToParagraphs(text: string): string {
+  // 先转义HTML特殊字符（URL 里的 & 会变 &amp;，在 href 属性中仍是正确编码）
+  const esc = text
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+  // 把 http/https/ftp URL 包成 <a>（TipTap autolink 对 setContent 注入的静态 HTML 不生效，
+  // 必须在这里生成真实锚点，否则 Ctrl+点击拿不到 href）。尾随标点不并入链接。
+  const withLinks = esc.replace(
+    /\b((?:https?|ftp):\/\/[^\s<>"']+)/gi,
+    (whole, url: string) => {
+      const trail = url.match(/[.,;:!?)\]}，。；：！？）】]+$/)?.[0] ?? "";
+      const href = trail ? url.slice(0, -trail.length) : url;
+      return `<a href="${href}">${href}</a>${trail}`;
+    },
+  );
+  return withLinks
+    .split(/\n\s*\n/)
+    .map((para) => `<p>${para.split("\n").join("<br>")}</p>`)
+    .join("");
+}

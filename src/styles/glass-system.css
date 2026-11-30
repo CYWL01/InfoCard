@@ -1,0 +1,66 @@
+/* ==========================================================================
+   InfoCard Design System — 例外窗材质 token 重映射 (2026-11-23)
+   页面材质由 glass-surfaces.css 的兼容层统一注入，无 backdrop-filter 的回退也在那里。
+   本文件只负责 shot / pin / toast 三个功能例外窗的 token 重映射，它们的背景源不变。
+   ========================================================================== */
+
+/* --------------------------------------------------------------------------
+   功能例外窗口：背景源不变，只重映射材质 token。
+   -------------------------------------------------------------------------- */
+
+html[data-window="shot"] {
+  --ds-fill-content: var(--shot-glass, rgba(10, 20, 38, .18));
+  --ds-fill-nav: var(--shot-glass, rgba(10, 20, 38, .18));
+  --ds-fill-control: var(--shot-glass, rgba(10, 20, 38, .18));
+  --ds-fill-transient: var(--shot-glass, rgba(10, 20, 38, .18));
+  --ds-blur-content: var(--shot-glass-blur, 26px);
+  --ds-blur-nav: var(--shot-glass-blur, 26px);
+  --ds-blur-control: var(--shot-glass-blur, 26px);
+  --ds-blur-transient: var(--shot-glass-blur, 26px);
+  --ds-saturate: var(--shot-saturate, 1.55);
+  --ds-edge: var(--shot-edge, rgba(255, 255, 255, .32));
+  --ds-highlight: rgba(255, 255, 255, .3);
+  --ds-veil: transparent;
+  --ds-veil-text: rgba(0, 0, 0, .24);
+  --ds-radius-panel: 24px;
+  --ds-radius-nav: 24px;
+  --ds-radius-control: 12px;
+}
+
+html[data-window="pin"] {
+  --ds-fill-content: rgba(12, 18, 30, .34);
+  --ds-fill-nav: rgba(12, 18, 30, .34);
+  --ds-fill-control: rgba(12, 18, 30, .34);
+  --ds-fill-transient: rgba(10, 15, 26, .40);
+  --ds-blur-content: 16px;
+  --ds-blur-nav: 16px;
+  --ds-blur-control: 16px;
+  --ds-blur-transient: 20px;
+  --ds-edge: rgba(255, 255, 255, .22);
+  --ds-highlight: rgba(255, 255, 255, .28);
+  --ds-veil: transparent;
+  --ds-veil-text: rgba(0, 0, 0, .28);
+  --ds-radius-panel: 18px;
+  --ds-radius-nav: 18px;
+  --ds-radius-control: 10px;
+}
+
+html[data-window="toast"] {
+  --ds-fill-content: rgba(14, 20, 32, .42);
+  --ds-fill-nav: rgba(14, 20, 32, .42);
+  --ds-fill-control: rgba(14, 20, 32, .42);
+  --ds-fill-transient: rgba(14, 20, 32, .42);
+  --ds-blur-content: 22px;
+  --ds-blur-nav: 22px;
+  --ds-blur-control: 22px;
+  --ds-blur-transient: 22px;
+  --ds-edge: rgba(255, 255, 255, .24);
+  --ds-highlight: rgba(255, 255, 255, .3);
+  --ds-veil: transparent;
+  --ds-veil-text: rgba(0, 0, 0, .3);
+  --ds-radius-panel: 16px;
+  --ds-radius-nav: 16px;
+  --ds-radius-control: 10px;
+}
+
+/* 无 backdrop-filter 回退统一在 glass-surfaces.css 的 @supports 块处理。 */

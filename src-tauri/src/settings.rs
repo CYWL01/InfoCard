@@ -1,0 +1,233 @@
+//! 设置持久化：数据根 `settings.json`（安装根 data\ 或用户自定义目录）
+//!
+//! 设置类数据不进根目录 `data\`（那里只放剪贴板/信息卡片内容）。
+//! 首次运行时从内容库 kv 表导出并从 kv 中删除这些键。
+
+use std::path::PathBuf;
+use std::sync::{Mutex, OnceLock};
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Settings {
+    /// 敏感内容显示时打码（点击眼睛查看）；旧键 capture_sensitive（不入库语义）作废
+    #[serde(default = "default_true")]
+    pub mask_sensitive: bool,
+    #[serde(default = "default_true")]
+    pub autohide: bool,
+    #[serde(default = "default_true")]
+    pub winv_takeover: bool,
+    #[serde(default)]
+    pub winv_prev: Option<String>,
+    /// OCR 识别语言（对应 ocr/rec_<lang>.onnx，默认 ch）
+    #[serde(default = "default_ocr_lang")]
+    pub ocr_lang: String,
+    #[serde(default)]
+    pub data_migrated: bool,
+    /// 截图热键，如 Alt+Q
+    #[serde(default = "default_shot_shortcut")]
+    pub shot_shortcut: String,
+    /// 唤出剪贴板热键，如 Win+V
+    #[serde(default = "default_show_shortcut")]
+    pub show_shortcut: String,
+    /// 截图水印默认资源 id（空字符串 = 内置 InfoCard 文字水印）
+    #[serde(default)]
+    pub default_watermark_id: String,
+    /// 截图水印默认模式："tile" = 文档式平铺排列 / "single" = 单独一个
+    #[serde(default = "default_watermark_mode")]
+    pub default_watermark_mode: String,
+    /// 窗口尺寸（逻辑像素）：三态平铺字段，缺省 = 用写死默认值。
+    /// 剪贴板页
+    #[serde(default)]
+    pub clipboard_w: Option<i64>,
+    #[serde(default)]
+    pub clipboard_h: Option<i64>,
+    /// 信息卡片 · 窄列
+    #[serde(default)]
+    pub infocard_narrow_w: Option<i64>,
+    #[serde(default)]
+    pub infocard_narrow_h: Option<i64>,
+    /// 信息卡片 · 宽版
+    #[serde(default)]
+    pub infocard_wide_w: Option<i64>,
+    #[serde(default)]
+    pub infocard_wide_h: Option<i64>,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn default_watermark_mode() -> String {
+    "tile".to_string()
+}
+
+fn default_ocr_lang() -> String {
+    "auto".to_string()
+}
+
+fn default_shot_shortcut() -> String {
+    "Alt+Q".to_string()
+}
+
+fn default_show_shortcut() -> String {
+    "Win+V".to_string()
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            mask_sensitive: true,
+            autohide: true,
+            winv_takeover: true,
+            winv_prev: None,
+            ocr_lang: default_ocr_lang(),
+            data_migrated: false,
+            shot_shortcut: default_shot_shortcut(),
+            show_shortcut: default_show_shortcut(),
+            default_watermark_id: String::new(),
+            default_watermark_mode: default_watermark_mode(),
+            clipboard_w: None,
+            clipboard_h: None,
+            infocard_narrow_w: None,
+            infocard_narrow_h: None,
+            infocard_wide_w: None,
+            infocard_wide_h: None,
+        }
+    }
+}
+
+static PATH: OnceLock<PathBuf> = OnceLock::new();
+static LOCK: Mutex<()> = Mutex::new(());
+
+/// 设置文件路径（setup 时注入；未注入时回退 Temp，保证测试可用）
+fn path() -> PathBuf {
+    PATH.get()
+        .cloned()
+        .unwrap_or_else(|| std::env::temp_dir().join("ic_settings_test.json"))
+}
+
+/// setup 中调用：指定 settings.json 位置
+pub fn init_path(p: PathBuf) {
+    let _ = PATH.set(p);
+}
+
+/// 读取设置（文件缺失/损坏 → 默认值）
+pub fn load() -> Settings {
+    let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    load_unlocked()
+}
+
+fn load_unlocked() -> Settings {
+    std::fs::read_to_string(path())
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default()
+}
+
+/// 保存设置（tmp + rename 原子写）
+#[allow(dead_code)]
+pub fn save(s: &Settings) -> Result<(), String> {
+    let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    save_unlocked(s)
+}
+
+fn save_unlocked(s: &Settings) -> Result<(), String> {
+    let p = path();
+    if let Some(dir) = p.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    let tmp = p.with_extension("json.tmp");
+    let data = serde_json::to_string_pretty(s).map_err(|e| e.to_string())?;
+    std::fs::write(&tmp, data).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, &p).map_err(|e| e.to_string())
+}
+
+/// 读改写：对 settings 做一次原子的修改
+pub fn update<F: FnOnce(&mut Settings)>(f: F) -> Result<Settings, String> {
+    let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut s = load_unlocked();
+    f(&mut s);
+    save_unlocked(&s)?;
+    Ok(s)
+}
+
+const SETTING_KEYS: [&str; 7] = [
+    "capture_sensitive", // 旧键（敏感不入库），作废清理
+    "mask_sensitive",
+    "autohide",
+    "shot_hotkey", // 旧键（截图快捷键，功能已移除），作废清理
+    "winv_takeover",
+    "winv_prev",
+    "data_migrated",
+];
+
+/// 初始化 settings.json 并从内容库 kv 中清除设置键（一次性）
+pub fn init(db: &crate::db::Db) {
+    let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    if path().exists() {
+        // 文件已有但 kv 里还有接管记录（异常切换）→ 合并进来，避免恢复原值丢失
+        if let Ok(Some(prev)) = db.kv_get("winv_prev") {
+            let mut s = load_unlocked();
+            if s.winv_prev.is_none() {
+                s.winv_prev = Some(prev);
+                let _ = save_unlocked(&s);
+            }
+        }
+        for k in SETTING_KEYS {
+            let _ = db.kv_del(k);
+        }
+        return;
+    }
+
+    let get = |k: &str| db.kv_get(k).ok().flatten();
+    let mut s = Settings::default();
+    if let Some(v) = get("autohide") {
+        s.autohide = v == "1";
+    }
+    if let Some(v) = get("winv_takeover") {
+        s.winv_takeover = v == "1";
+    }
+    s.winv_prev = get("winv_prev");
+    if let Some(v) = get("data_migrated") {
+        s.data_migrated = v == "1";
+    }
+    let _ = save_unlocked(&s);
+
+    for k in SETTING_KEYS {
+        let _ = db.kv_del(k);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn init_exports_kv_and_cleans_content_db() {
+        let dir = std::env::temp_dir().join(format!("icsettest_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = crate::db::Db::open(&dir.join("t.db")).unwrap();
+        db.kv_set("autohide", "0").unwrap();
+        db.kv_set("shot_hotkey", "Ctrl+Shift+S").unwrap();
+        db.kv_set("winv_prev", "absent").unwrap();
+        db.kv_set("capture_sensitive", "1").unwrap(); // 旧键应被清理且不导出
+        db.kv_set("schema_tags", "1").unwrap();
+
+        init_path(dir.join("settings.json"));
+        init(&db);
+
+        let s = load();
+        assert!(s.mask_sensitive); // 新键默认开，不从旧键继承
+        assert!(!s.autohide);
+        assert_eq!(s.winv_prev.as_deref(), Some("absent"));
+
+        // 设置键从内容库清除，结构标记保留
+        assert!(db.kv_get("capture_sensitive").unwrap().is_none());
+        assert!(db.kv_get("shot_hotkey").unwrap().is_none());
+        assert!(db.kv_get("winv_prev").unwrap().is_none());
+        assert_eq!(db.kv_get("schema_tags").unwrap().as_deref(), Some("1"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

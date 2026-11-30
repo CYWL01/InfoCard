@@ -1,0 +1,28 @@
+# 统一行尾，避免 Windows 下提交产生整文件 diff
+* text=auto eol=lf
+
+# 二进制资源（不做行尾转换）
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.icns binary
+*.woff2 binary
+*.ttf binary
+*.onnx binary
+*.gguf binary
+*.exe binary
+*.dll binary
+*.pdf binary
+*.docx binary
+*.xlsx binary
+
+# 允许保留 CRLF 的脚本
+*.ps1 text eol=crlf
+*.cmd text eol=crlf
+*.bat text eol=crlf
+*.nsi text eol=crlf
+
+# 本仓库的补丁文件按文本处理
+*.patch text eol=lf

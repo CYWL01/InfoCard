@@ -1,0 +1,136 @@
+[
+  {
+    "id": null,
+    "company": {
+      "name": "北京示例商贸有限公司",
+      "credit_code": "91110105MA01B2UV78",
+      "credit_code_short": "91110105MA01B",
+      "legal_person": "赵六",
+      "address": "北京市朝阳区建国路93号万达广场12层",
+      "registered_capital": "500万",
+      "establish_date": "2018-06-01",
+      "status": "存续",
+      "scope": "日用品销售；服装鞋帽；电子产品；国内贸易代理",
+      "registration_authority": "北京市朝阳区市场监督管理局",
+      "company_type": "有限责任公司",
+      "approval_date": "2018-06-01",
+      "industry": "批发和零售业"
+    },
+    "legal_person": {
+      "name": "赵六",
+      "id_card": "110105198512125678",
+      "position": "执行董事",
+      "phone": "13900139000",
+      "address": "北京市海淀区中关村大街1号"
+    },
+    "shareholders": [
+      {
+        "name": "赵六",
+        "ratio": "51",
+        "amount": "255",
+        "method": "货币",
+        "type": "自然人",
+        "date": "2018-06-01"
+      },
+      {
+        "name": "钱七",
+        "ratio": "30",
+        "amount": "150",
+        "method": "货币",
+        "type": "自然人",
+        "date": "2018-06-01"
+      },
+      {
+        "name": "孙八",
+        "ratio": "19",
+        "amount": "95",
+        "method": "实物",
+        "type": "自然人",
+        "date": "2018-06-01"
+      }
+    ],
+    "finance": {
+      "registered_capital": "500万",
+      "paid_capital": "500万",
+      "annual_report": "2024 年度报告"
+    },
+    "history": [
+      {
+        "date": "2024-01-15",
+        "item": "股东变更",
+        "before": "赵六100%",
+        "after": "赵六51% 钱七30% 孙八19%"
+      },
+      {
+        "date": "2021-09-01",
+        "item": "经营范围变更",
+        "before": "日用品销售",
+        "after": "日用品销售；服装鞋帽；电子产品"
+      }
+    ],
+    "relations": null
+  },
+  {
+    "id": null,
+    "company": {
+      "name": "深圳示例科技有限公司",
+      "credit_code": "91440300MA5G3XYZ12",
+      "credit_code_short": "91440300MA5G3",
+      "legal_person": "张三",
+      "address": "深圳市南山区科技园路1号A栋8层",
+      "registered_capital": "1000万",
+      "establish_date": "2020-01-15",
+      "status": "存续",
+      "scope": "软件开发；技术咨询；电子产品销售；信息系统集成服务",
+      "registration_authority": "深圳市市场监督管理局",
+      "company_type": "有限责任公司",
+      "approval_date": "2020-01-15",
+      "industry": "软件和信息技术服务业"
+    },
+    "legal_person": {
+      "name": "张三",
+      "id_card": "110101199001011234",
+      "position": "执行董事兼总经理",
+      "phone": "13800138000",
+      "address": "北京市朝阳区建国路88号"
+    },
+    "shareholders": [
+      {
+        "name": "李四",
+        "ratio": "60",
+        "amount": "600",
+        "method": "货币",
+        "type": "自然人",
+        "date": "2020-01-15"
+      },
+      {
+        "name": "王五",
+        "ratio": "40",
+        "amount": "400",
+        "method": "货币",
+        "type": "自然人",
+        "date": "2020-01-15"
+      }
+    ],
+    "finance": {
+      "registered_capital": "1000万",
+      "paid_capital": "1000万",
+      "annual_report": "2024 年度报告"
+    },
+    "history": [
+      {
+        "date": "2023-06-10",
+        "item": "注册资本变更",
+        "before": "500万",
+        "after": "1000万"
+      },
+      {
+        "date": "2022-03-20",
+        "item": "法定代表人变更",
+        "before": "李四",
+        "after": "张三"
+      }
+    ],
+    "relations": null
+  }
+]

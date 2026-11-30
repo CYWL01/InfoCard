@@ -1,0 +1,396 @@
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicBool, AtomicU32, Ordering},
+};
+use windows::Win32::Foundation::*;
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::WindowsAndMessaging::*;
+
+static TRIGGERED: AtomicBool = AtomicBool::new(false);
+static ALT_Q: AtomicBool = AtomicBool::new(false);
+/// Win+V 本轮组合已触发：用于吞掉 V 重复键与 Win 抬起，避免开始菜单被打开
+static WIN_V_FIRED: AtomicBool = AtomicBool::new(false);
+static mut WIN_DOWN_AT: Option<std::time::Instant> = None;
+/// 诊断计数：V 键 down 次数（轮询线程定期打印，无 IO 于 hook 内）
+static VKEY_SEEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// 诊断：最近 8 次 key-down 的 vkCode（每 8bit 一段，高位在前）
+static VK_RING: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static ANY_DOWN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// 审计 D11：覆盖层打开时全局 Esc 兜底（窗口可能拿不到焦点）
+static ESC_PRESSED: AtomicBool = AtomicBool::new(false);
+/// 长截图采集期间覆盖层鼠标穿透、键盘焦点在底层窗口，Enter 到不了 shot WebView。
+/// 全局 hook 记录 Enter，由 lib.rs 轮询在长截图活跃时 emit 完成事件。
+static ENTER_PRESSED: AtomicBool = AtomicBool::new(false);
+/// 长截图期间覆盖层鼠标穿透，工具栏点不到：全局鼠标钩子按物理矩形识别工具栏
+/// ✅ / ❌ 点击，转成事件交给 shot 页面；同时吞掉这次点击，避免误操作底层窗口。
+pub type BtnRect = (i32, i32, i32, i32); // x, y, w, h（物理像素）
+static LONG_CONFIRM_RECT: Mutex<Option<BtnRect>> = Mutex::new(None);
+static LONG_CANCEL_RECT: Mutex<Option<BtnRect>> = Mutex::new(None);
+static LONG_CONFIRM_CLICK: AtomicBool = AtomicBool::new(false);
+static LONG_CANCEL_CLICK: AtomicBool = AtomicBool::new(false);
+/// 全局鼠标钩子记录的当前悬停目标：0=无 1=✅ 2=❌。
+/// 覆盖层穿透时 WebView 收不到 mousemove，CSS :hover 不会触发，
+/// 由 lib.rs 轮询这个值并 emit 给 shot 页面做高亮。
+static LONG_HOVER: AtomicU32 = AtomicU32::new(0);
+/// 设置页录制快捷键期间暂停全局热键，避免按键直接触发截图/唤出。
+static SUSPENDED: AtomicBool = AtomicBool::new(false);
+/// 动态快捷键：mods 位 1=Alt 2=Ctrl 4=Shift 8=Win
+static SHOT_VK: AtomicU32 = AtomicU32::new(b'Q' as u32);
+static SHOT_MODS: AtomicU32 = AtomicU32::new(1);
+static SHOW_VK: AtomicU32 = AtomicU32::new(b'V' as u32);
+static SHOW_MODS: AtomicU32 = AtomicU32::new(8);
+
+/// 取出并清除一次全局 Esc（供覆盖层轮询兜底）
+pub fn take_escape() -> bool {
+    ESC_PRESSED.swap(false, Ordering::SeqCst)
+}
+
+/// 取出并清除一次全局 Enter（供长截图穿透期间完成兜底）
+pub fn take_enter() -> bool {
+    ENTER_PRESSED.swap(false, Ordering::SeqCst)
+}
+
+/// 由长截图开始时写入工具栏 ✅ / ❌ 的物理屏幕矩形；结束时清空。
+pub fn set_long_buttons(confirm: Option<BtnRect>, cancel: Option<BtnRect>) {
+    *LONG_CONFIRM_RECT.lock().unwrap_or_else(|e| e.into_inner()) = confirm;
+    *LONG_CANCEL_RECT.lock().unwrap_or_else(|e| e.into_inner()) = cancel;
+    LONG_CONFIRM_CLICK.store(false, Ordering::SeqCst);
+    LONG_CANCEL_CLICK.store(false, Ordering::SeqCst);
+    LONG_HOVER.store(0, Ordering::SeqCst);
+}
+
+/// 读取当前工具栏悬停目标（0=无 1=✅ 2=❌）
+pub fn long_hover() -> u32 {
+    LONG_HOVER.load(Ordering::SeqCst)
+}
+
+pub fn take_long_confirm_click() -> bool {
+    LONG_CONFIRM_CLICK.swap(false, Ordering::SeqCst)
+}
+
+pub fn take_long_cancel_click() -> bool {
+    LONG_CANCEL_CLICK.swap(false, Ordering::SeqCst)
+}
+
+fn hit_btn(rect: Option<BtnRect>, pt: POINT) -> bool {
+    match rect {
+        Some((x, y, w, h)) => pt.x >= x && pt.x <= x + w && pt.y >= y && pt.y <= y + h,
+        None => false,
+    }
+}
+
+fn push_vk(vk: u32) {
+    let _ = VK_RING.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |old| {
+        Some((old << 8) | (vk & 0xFF) as u64)
+    });
+}
+/// 物理按键当前是否按着（hook 线程里 GetKeyState/GetAsyncKeyState 取或，避免时序差）
+fn phys_down(vk: VIRTUAL_KEY) -> bool {
+    unsafe {
+        let sync = GetKeyState(vk.0 as i32);
+        let async_state = GetAsyncKeyState(vk.0 as i32);
+        (sync & 0x8000u16 as i16) != 0 || (async_state & 0x8000u16 as i16) != 0
+    }
+}
+
+fn win_phys_down() -> bool {
+    phys_down(VK_LWIN) || phys_down(VK_RWIN)
+}
+
+/// 吞掉物理 Win 抬起后补发：Control down/up（取消开始菜单）+ 注入 Win up（释放修饰键状态）。
+/// 注入事件带 LLKHF_INJECTED，hook_proc 会跳过，交给系统正常处理。
+unsafe fn release_win_modifier_after_swallow() {
+    keybd_event(VK_CONTROL.0 as u8, 0, KEYBD_EVENT_FLAGS(0), 0);
+    keybd_event(VK_CONTROL.0 as u8, 0, KEYEVENTF_KEYUP, 0);
+    keybd_event(VK_LWIN.0 as u8, 0, KEYEVENTF_KEYUP, 0);
+}
+
+/// 接管系统 Win+V：开启时吞掉 Win+V 并唤出本软件；关闭时放行给系统
+pub static WINV_TAKEOVER: AtomicBool = AtomicBool::new(true);
+
+/// 解析 "Alt+Q" / "Ctrl+Shift+S" / "Win+V"；返回 (mods, vk)
+pub fn parse_shortcut(s: &str) -> Option<(u32, u32)> {
+    let mut mods = 0u32;
+    let mut key: Option<&str> = None;
+    for part in s.split('+') {
+        let p = part.trim();
+        if p.is_empty() { continue; }
+        match p.to_ascii_lowercase().as_str() {
+            "alt" => mods |= 1,
+            "ctrl" | "control" => mods |= 2,
+            "shift" => mods |= 4,
+            "win" | "super" | "meta" => mods |= 8,
+            _ => key = Some(p),
+        }
+    }
+    let k = key?;
+    let vk = if k.len() == 1 {
+        let c = k.chars().next()?.to_ascii_uppercase();
+        if c.is_ascii_alphanumeric() { c as u32 } else { return None; }
+    } else if let Some(rest) = k.to_ascii_uppercase().strip_prefix('F') {
+        let n: u32 = rest.parse().ok()?;
+        if !(1..=12).contains(&n) { return None; }
+        0x70 + (n - 1)
+    } else {
+        match k.to_ascii_uppercase().as_str() {
+            "SPACE" => 0x20, "TAB" => 0x09, "ESC" | "ESCAPE" => 0x1B,
+            "ENTER" => 0x0D, "BACKSPACE" => 0x08, _ => return None,
+        }
+    };
+    Some((mods, vk))
+}
+
+pub fn shortcut_string(mods: u32, vk: u32) -> String {
+    let mut out = Vec::new();
+    if mods & 2 != 0 { out.push("Ctrl"); }
+    if mods & 1 != 0 { out.push("Alt"); }
+    if mods & 4 != 0 { out.push("Shift"); }
+    if mods & 8 != 0 { out.push("Win"); }
+    let key = if (0x70..=0x7B).contains(&vk) { format!("F{}", vk - 0x70 + 1) }
+        else if (b'A' as u32..=b'Z' as u32).contains(&vk) || (b'0' as u32..=b'9' as u32).contains(&vk) {
+            char::from_u32(vk).unwrap_or('?').to_string()
+        } else { format!("{vk}") };
+    out.push(&key);
+    out.join("+")
+}
+
+pub fn set_suspended(v: bool) {
+    SUSPENDED.store(v, Ordering::SeqCst);
+}
+
+pub fn set_shortcuts(shot: &str, show: &str) -> Result<(), String> {
+    let (sm, sv) = parse_shortcut(shot).ok_or_else(|| format!("无效截图快捷键: {shot}"))?;
+    let (hm, hv) = parse_shortcut(show).ok_or_else(|| format!("无效唤出快捷键: {show}"))?;
+    SHOT_MODS.store(sm, Ordering::SeqCst);
+    SHOT_VK.store(sv, Ordering::SeqCst);
+    SHOW_MODS.store(hm, Ordering::SeqCst);
+    SHOW_VK.store(hv, Ordering::SeqCst);
+    Ok(())
+}
+
+pub fn shot_shortcut() -> String { shortcut_string(SHOT_MODS.load(Ordering::SeqCst), SHOT_VK.load(Ordering::SeqCst)) }
+pub fn show_shortcut() -> String { shortcut_string(SHOW_MODS.load(Ordering::SeqCst), SHOW_VK.load(Ordering::SeqCst)) }
+
+fn mods_match(required: u32) -> bool {
+    let alt = unsafe { GetKeyState(VK_MENU.0 as i32) & 0x8000u16 as i16 != 0 };
+    let ctrl = unsafe { GetKeyState(VK_CONTROL.0 as i32) & 0x8000u16 as i16 != 0 };
+    let shift = unsafe { GetKeyState(VK_SHIFT.0 as i32) & 0x8000u16 as i16 != 0 };
+    let win = win_phys_down();
+    (required & 1 != 0) == alt && (required & 2 != 0) == ctrl && (required & 4 != 0) == shift && (required & 8 != 0) == win
+}
+
+pub fn spawn_hook(running: Arc<AtomicBool>) -> Result<(), String> {
+    std::thread::spawn(move || {
+        unsafe {
+            let hook = match SetWindowsHookExW(
+                WH_KEYBOARD_LL,
+                Some(hook_proc),
+                None,
+                0,
+            ) {
+                Ok(h) => h,
+                Err(e) => {
+                    crate::log::log(&format!("[hotkey] WH_KEYBOARD_LL 安装失败: {e:?}"));
+                    return;
+                }
+            };
+            crate::log::log("[hotkey] 键盘钩子已安装");
+            let mouse_hook = match SetWindowsHookExW(
+                WH_MOUSE_LL,
+                Some(mouse_hook_proc),
+                None,
+                0,
+            ) {
+                Ok(h) => h,
+                Err(e) => {
+                    crate::log::log(&format!("[hotkey] WH_MOUSE_LL 安装失败: {e:?}"));
+                    let _ = UnhookWindowsHookEx(hook);
+                    return;
+                }
+            };
+            crate::log::log("[hotkey] 鼠标钩子已安装");
+            let mut msg = MSG::default();
+            while running.load(Ordering::Relaxed) {
+                let r = GetMessageW(&mut msg, None, 0, 0);
+                if r.0 == 0 || r.0 == -1 {
+                    break;
+                }
+                let _ = TranslateMessage(&msg);
+                let _ = DispatchMessageW(&msg);
+            }
+            let _ = UnhookWindowsHookEx(mouse_hook);
+            let _ = UnhookWindowsHookEx(hook);
+        }
+    });
+    Ok(())
+}
+
+unsafe extern "system" fn hook_proc(n_code: i32, w_param: WPARAM, l_param: LPARAM) -> LRESULT {
+    if n_code >= 0 && !SUSPENDED.load(Ordering::Relaxed) {
+        let info = l_param.0 as *const KBDLLHOOKSTRUCT;
+        if !info.is_null() {
+            let kb = &*info;
+            // Alt 按住时系统发 WM_SYSKEYDOWN/UP (0x104/0x105)，普通组合才是 0x100/0x101
+            let w = w_param.0 as u32;
+            let is_down = w == 0x100 || w == 0x104;
+            let is_up = w == 0x101 || w == 0x105;
+
+            if is_down {
+                let vk = kb.vkCode;
+                ANY_DOWN.fetch_add(1, Ordering::Relaxed);
+                push_vk(vk);
+
+                if vk == b'V' as u32 {
+                    VKEY_SEEN.fetch_add(1, Ordering::Relaxed);
+                }
+
+                // 覆盖层 Esc 兜底：不吞键，只记一次，由 lib.rs 轮询 shot::is_busy 后取消
+                if vk == VK_ESCAPE.0 as u32 {
+                    ESC_PRESSED.store(true, Ordering::SeqCst);
+                }
+                // 长截图 Enter 完成兜底：穿透期间 shot 窗口拿不到键盘，只记一次，
+                // 由 lib.rs 轮询在长截图活跃时 emit long-finish 给前端完成
+                if vk == VK_RETURN.0 as u32 {
+                    ENTER_PRESSED.store(true, Ordering::SeqCst);
+                }
+
+                // 动态快捷键：截图 / 唤出剪贴板
+                let show_vk = SHOW_VK.load(Ordering::SeqCst);
+                let show_mods = SHOW_MODS.load(Ordering::SeqCst);
+                let is_win_v = show_mods == 8 && show_vk == b'V' as u32;
+                if !(is_win_v && !WINV_TAKEOVER.load(Ordering::Relaxed))
+                    && mods_match(show_mods) && vk == show_vk
+                {
+                    if !TRIGGERED.swap(true, Ordering::SeqCst) {
+                        if show_mods & 8 != 0 { WIN_V_FIRED.store(true, Ordering::SeqCst); }
+                        crate::log::log("[hotkey] show shortcut triggered");
+                    }
+                    return LRESULT(1);
+                }
+                if mods_match(SHOT_MODS.load(Ordering::SeqCst)) && vk == SHOT_VK.load(Ordering::SeqCst) {
+                    ALT_Q.store(true, Ordering::SeqCst);
+                    return LRESULT(1);
+                }
+
+                // 反向顺序：先按 V 再按 Win。吞掉 Win down 并触发，避免开始菜单
+                if vk == VK_LWIN.0 as u32 || vk == VK_RWIN.0 as u32 {
+                    WIN_DOWN_AT = Some(std::time::Instant::now());
+                    if WINV_TAKEOVER.load(Ordering::Relaxed) && phys_down(VK_V) {
+                        if !WIN_V_FIRED.swap(true, Ordering::SeqCst) {
+                            TRIGGERED.store(true, Ordering::SeqCst);
+                            crate::log::log("[hotkey] Win+V triggered (V-first)");
+                        }
+                        return LRESULT(1);
+                    }
+                }
+            }
+
+            if is_up {
+                let vk = kb.vkCode;
+                // Win 抬起：本轮 Win+V 已触发时吞掉，避免 Windows 把“只按了 Win”解释成开始菜单
+                if vk == VK_LWIN.0 as u32 || vk == VK_RWIN.0 as u32 {
+                    WIN_DOWN_AT = None;
+                    if WIN_V_FIRED.load(Ordering::SeqCst) {
+                        WIN_V_FIRED.store(false, Ordering::SeqCst);
+                        // 吞掉物理 Win up 防开始菜单，再补发控制键+Win up 释放修饰状态
+                        release_win_modifier_after_swallow();
+                        crate::log::log("[hotkey] Win+V win-up swallowed + released");
+                        return LRESULT(1);
+                    }
+                }
+                // V 抬起：吞掉残留的 V up（down 已被吞）；保持 fired 到 Win 抬起，
+                // 由 Win up 分支补发释放，避免 Win 修饰键卡住或开始菜单弹出。
+                if vk == b'V' as u32 && WIN_V_FIRED.load(Ordering::SeqCst) {
+                    return LRESULT(1);
+                }
+            }
+        }
+    }
+    unsafe { CallNextHookEx(None, n_code, w_param, l_param) }
+}
+
+/// 长截图期间只拦截工具栏 ✅ / ❌ 的左键按下；其余鼠标事件（尤其滚轮）全部放行，
+/// 保证底层窗口仍然真实滚动。
+unsafe extern "system" fn mouse_hook_proc(n_code: i32, w_param: WPARAM, l_param: LPARAM) -> LRESULT {
+    if n_code >= 0 && crate::shot::is_long_active() {
+        const WM_MOUSEMOVE: usize = 0x0200;
+        const WM_LBUTTONDOWN: usize = 0x0201;
+        if w_param.0 == WM_MOUSEMOVE || w_param.0 == WM_LBUTTONDOWN {
+            let info = l_param.0 as *const MSLLHOOKSTRUCT;
+            if !info.is_null() {
+                let pt = (*info).pt;
+                let confirm = *LONG_CONFIRM_RECT.lock().unwrap_or_else(|e| e.into_inner());
+                let cancel = *LONG_CANCEL_RECT.lock().unwrap_or_else(|e| e.into_inner());
+                let hover = if hit_btn(confirm, pt) {
+                    1
+                } else if hit_btn(cancel, pt) {
+                    2
+                } else {
+                    0
+                };
+                // 只在变化时写，避免每次 mousemove 都制造原子写。
+                if LONG_HOVER.load(Ordering::SeqCst) != hover {
+                    LONG_HOVER.store(hover, Ordering::SeqCst);
+                    crate::log::log(&format!("[long-scroll] toolbar hover={hover}"));
+                }
+                // 覆盖层不接收鼠标事件，Web 的 cursor:pointer 也失效；
+                // 在这里直接给系统光标换成手型，配合按钮高亮形成明确反馈。
+                if hover != 0 {
+                    if let Ok(cursor) = LoadCursorW(None, IDC_HAND) {
+                        let _ = SetCursor(Some(cursor));
+                    }
+                }
+                if w_param.0 == WM_LBUTTONDOWN {
+                    if hover == 1 {
+                        LONG_CONFIRM_CLICK.store(true, Ordering::SeqCst);
+                        return LRESULT(1);
+                    }
+                    if hover == 2 {
+                        LONG_CANCEL_CLICK.store(true, Ordering::SeqCst);
+                        return LRESULT(1);
+                    }
+                }
+            }
+        }
+    }
+    unsafe { CallNextHookEx(None, n_code, w_param, l_param) }
+}
+
+pub fn start_polling(
+    running: Arc<AtomicBool>,
+    on_winv: impl Fn() + Send + Sync + 'static,
+    on_altq: impl Fn() + Send + Sync + 'static,
+) {
+    // 诊断：启动 8 秒后打印一次 hook 状态（按键计数），避免刷屏
+    {
+        let running = running.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_secs(8));
+            if !running.load(Ordering::Relaxed) {
+                return;
+            }
+            crate::log::log(&format!(
+                "[hotkey-diag] v_seen={} any={} vk_ring={:#016x} winv={}",
+                VKEY_SEEN.load(Ordering::Relaxed),
+                ANY_DOWN.load(Ordering::Relaxed),
+                VK_RING.load(Ordering::Relaxed),
+                WINV_TAKEOVER.load(Ordering::Relaxed),
+            ));
+        });
+    }
+    std::thread::spawn(move || {
+        while running.load(Ordering::Relaxed) {
+            if TRIGGERED.swap(false, Ordering::SeqCst) {
+                on_winv();
+            }
+            if ALT_Q.swap(false, Ordering::SeqCst) {
+                on_altq();
+            }
+            // 兜底：万一 Win up 丢失，两个键都物理松开后清掉组合锁，避免后续 V 被永久吞掉
+            if WIN_V_FIRED.load(Ordering::SeqCst) && !win_phys_down() && !phys_down(VK_V) {
+                WIN_V_FIRED.store(false, Ordering::SeqCst);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    });
+}

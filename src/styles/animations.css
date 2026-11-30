@@ -1,0 +1,95 @@
+/* =========================================================
+   动效:弹性 × 柔焦 × 克制
+   ========================================================= */
+
+/* 首屏禁用透明度动画：WebView2 在隐藏窗口里可能把首帧锁在 opacity:0，
+   显示后不再重新合成，导致整页空白（只剩 body 背景）。
+   这里只做位移/模糊，透明度始终保持 1。 */
+@keyframes fade-in {
+  from {
+    transform: translateY(6px);
+    filter: blur(3px);
+  }
+  to {
+    transform: translateY(0);
+    filter: blur(0);
+  }
+}
+
+@keyframes fade-out {
+  from {
+    opacity: 1;
+    transform: translateY(0);
+    filter: blur(0);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(-6px);
+    filter: blur(6px);
+  }
+}
+
+@keyframes pop-in {
+  0% {
+    transform: scale(0.94) translateY(8px);
+    filter: blur(4px);
+  }
+  60% {
+    transform: scale(1.01) translateY(-1px);
+    filter: blur(0);
+  }
+  100% {
+    transform: scale(1) translateY(0);
+  }
+}
+
+@keyframes glow-pulse {
+  0%,
+  100% {
+    box-shadow: 0 0 8px var(--glow-gold), 0 0 16px var(--glow-gold);
+  }
+  50% {
+    box-shadow: 0 0 4px var(--glow-gold), 0 0 8px var(--glow-gold);
+  }
+}
+
+@keyframes sank-in {
+  0% {
+    transform: scale(1);
+    opacity: 1;
+  }
+  30% {
+    transform: scale(0.94);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(0.6);
+    opacity: 0;
+  }
+}
+
+.page-enter {
+  animation: fade-in var(--dur-base) var(--ease-out);
+}
+.page-exit {
+  animation: fade-out var(--dur-base) var(--ease-out) both;
+}
+
+.list-item-enter {
+  animation: pop-in 320ms var(--spring);
+}
+
+.remove-anim {
+  animation: sank-in 180ms var(--ease-out) both;
+}
+
+.glow-active {
+  animation: glow-pulse 1.6s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

@@ -1,0 +1,331 @@
+import { invoke, convertFileSrc } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import type {
+  CardList,
+  ClipboardEntry,
+  CompanyCard,
+  EntryKind,
+  BackupOptions,
+  BackupStats,
+  BackgroundList,
+  ImportResult,
+  PasteMode,
+  SearchResult,
+  Settings,
+  ShotInit,
+  ShotWindowInfo,
+  PinBounds,
+  PinInfo,
+  PinRect,
+  WatermarkAsset,
+} from "../types";
+
+export const api = {
+  getEntries: (p: {
+    page?: number;
+    page_size?: number;
+    kind?: EntryKind | "sensitive" | "" | "netdisk";
+    favorite_only?: boolean;
+    editable_only?: boolean;
+    q?: string;
+    tag?: string;
+    cursor_favorite?: number;
+    cursor_ts?: number;
+    cursor_id?: number;
+    /** 本地日界毫秒时间戳（闭区间）；由前端按本地时区计算 */
+    date_from?: number;
+    date_to?: number;
+    /** 仅日期面板打开时请求历史日期聚合（历史存在日期 + 每日数量） */
+    include_days?: boolean;
+  }) =>
+    invoke<SearchResult>("get_entries", {
+      page: p.page ?? 1,
+      pageSize: p.page_size ?? 20,
+      kind: p.kind || null,
+      favoriteOnly: p.favorite_only ?? false,
+      editableOnly: p.editable_only ?? false,
+      q: p.q || null,
+      tag: p.tag || null,
+      cursorFavorite: p.cursor_favorite ?? null,
+      cursorTs: p.cursor_ts ?? null,
+      cursorId: p.cursor_id ?? null,
+      dateFrom: p.date_from ?? null,
+      dateTo: p.date_to ?? null,
+      includeDays: p.include_days ?? false,
+    }),
+
+  /**
+   * 历史记录中存在记录的日期 + 每日数量（本地时区 `YYYY-MM-DD`，升序）。
+   * 复用 get_entries 的 include_days，不新开 Tauri 命令。
+   */
+  getHistoryDays: async (): Promise<[string, number][]> => {
+    const res = await invoke<SearchResult>("get_entries", {
+      page: 1,
+      pageSize: 1,
+      kind: null,
+      favoriteOnly: false,
+      editableOnly: false,
+      q: null,
+      tag: null,
+      cursorFavorite: null,
+      cursorTs: null,
+      cursorId: null,
+      dateFrom: null,
+      dateTo: null,
+      includeDays: true,
+    });
+    return res.days ?? [];
+  },
+
+  deleteEntry: (id: number) => invoke<void>("delete_entry", { id }),
+
+  favoriteEntry: (id: number, favorite: boolean) =>
+    invoke<void>("favorite_entry", { id, favorite }),
+
+  clearAll: () => invoke<void>("clear_all"),
+
+  getEntryText: (id: number) => invoke<string | null>("get_entry_text", { id }),
+
+  getEntryContent: (id: number) =>
+    invoke<{ kind: string; text: string; html?: string | null; image_path?: string | null }>("get_entry_content", { id }),
+
+  saveEntryText: (id: number, text: string, html: string | null, lockKind = false) =>
+    invoke<number>("save_entry_text", { id, text, html, lockKind }),
+
+  setEntryKind: (id: number, lang: string) =>
+    invoke<string>("set_entry_kind", { id, lang }),
+
+  pasteEntry: (id: number, mode: PasteMode = "paste") =>
+    invoke<boolean>("paste_entry", { id, mode }),
+
+  copyEntry: (id: number) => invoke<boolean>("copy_entry", { id }),
+
+  pasteText: (text: string) => invoke<boolean>("paste_text", { text }),
+
+  recordTarget: () => invoke<void>("record_target"),
+
+  importFiles: (paths: string[]) => invoke<number>("import_files", { paths }),
+
+  addManual: (text: string, kind?: string) =>
+    invoke<number>("add_manual_clipboard", { text, kind: kind || null }),
+
+  exportBackup: (options?: BackupOptions) => invoke<string>("export_backup", { options: options ?? null }),
+  getBackupStats: () => invoke<BackupStats>("get_backup_stats"),
+  cancelBackup: () => invoke<void>("cancel_backup"),
+  getLastExportAt: () => invoke<string | null>("get_last_export_at"),
+  importBackup: (json: string) => invoke<ImportResult>("import_backup", { json }),
+
+  listBackgrounds: () => invoke<BackgroundList>("list_backgrounds"),
+  selectBackground: (id: string, version: number) => invoke<void>("select_background", { id, version }),
+  deleteBackground: (id: string, version: number) => invoke<void>("delete_background", { id, version }),
+  renameBackground: (id: string, name: string) => invoke<void>("rename_background", { id, name }),
+  renameWatermark: (id: string, name: string) => invoke<void>("rename_watermark", { id, name }),
+
+  getSettings: () => invoke<Settings>("get_settings"),
+  setSettings: (p: {
+    mask_sensitive?: boolean;
+    autohide?: boolean;
+    winv_takeover?: boolean;
+    ocr_lang?: string;
+    default_watermark_id?: string;
+    default_watermark_mode?: "tile" | "single";
+    clipboard_w?: number | null;
+    clipboard_h?: number | null;
+    infocard_narrow_w?: number | null;
+    infocard_narrow_h?: number | null;
+    infocard_wide_w?: number | null;
+    infocard_wide_h?: number | null;
+  }) =>
+    invoke<void>("set_settings", {
+      maskSensitive: p.mask_sensitive ?? null,
+      autohide: p.autohide ?? null,
+      winvTakeover: p.winv_takeover ?? null,
+      ocrLang: p.ocr_lang ?? null,
+      defaultWatermarkId: p.default_watermark_id ?? null,
+      defaultWatermarkMode: p.default_watermark_mode ?? null,
+      clipboardW: p.clipboard_w ?? null,
+      clipboardH: p.clipboard_h ?? null,
+      infocardNarrowW: p.infocard_narrow_w ?? null,
+      infocardNarrowH: p.infocard_narrow_h ?? null,
+      infocardWideW: p.infocard_wide_w ?? null,
+      infocardWideH: p.infocard_wide_h ?? null,
+    }),
+
+  setAutostart: (enable: boolean) => invoke<boolean>("set_autostart", { enable }),
+
+  listCards: () => invoke<CardList>("list_cards"),
+  getCard: (id: number) => invoke<CompanyCard | null>("get_card", { id }),
+  saveCard: (card: CompanyCard) => invoke<number>("save_card", { card }),
+  deleteCard: (id: number) => invoke<void>("delete_card", { id }),
+
+  setMainSize: (w: number, h: number) => invoke<void>("set_main_size", { width: w, height: h }),
+  setNarrow: (w = 400, h = 808) => invoke<void>("set_narrow", { width: w, height: h }),
+  setWide: (w = 1180, h = 800) => invoke<void>("set_wide", { width: w, height: h }),
+  hideWindow: () => invoke<void>("hide_main_window"),
+  getEntry: (id: number) => invoke<import("../types").ClipboardEntry | null>("get_entry", { id }),
+  openSettings: () => invoke<void>("open_settings"),
+  getShortcuts: () => invoke<[string, string]>("get_shortcuts"),
+  setShortcuts: (shot: string, show: string) => invoke<void>("set_shortcuts", { shot, show }),
+  setHotkeysSuspended: (v: boolean) => invoke<void>("set_hotkeys_suspended", { v }),
+  hideSettings: () => invoke<void>("hide_settings"),
+  toggleTopmost: () => invoke<boolean>("toggle_topmost"),
+  getTopmost: () => invoke<boolean>("get_topmost"),
+  rebuildIndex: () => invoke<void>("rebuild_search_index"),
+  reclassifyAll: () => invoke<number>("reclassify_all"),
+  openUrl: (url: string) => invoke<void>("open_url", { url }),
+  /** 打开随应用分发的 InfoCard 官网单页（系统默认浏览器） */
+  openHomepage: () => invoke<void>("open_homepage"),
+  getImageEdgeColor: (path: string) => invoke<string>("get_image_edge_color", { path }),
+  getAllTags: () => invoke<[string, number][]>("get_all_tags"),
+  ocrImagePath: (path: string, lang?: string) => invoke<string>("ocr_image_path", { path, lang }),
+  /** R7：结构化识别图片文件（不写剪贴板） */
+  ocrImageDoc: (path: string, lang?: string) =>
+    invoke<import("../types").OcrDoc>("ocr_image_doc", { path, lang }),
+  /** R7：结构化识别 data URL（截图框选 / 贴图标注 OCR） */
+  ocrDataUrlDoc: (data: string, lang?: string) =>
+    invoke<import("../types").OcrDoc>("ocr_data_url_doc", { data, lang }),
+  /** R7：打开/唤醒 OCR 结果窗口并投递结果 */
+  ocrOpenResult: (doc: import("../types").OcrDoc) =>
+    invoke<void>("ocr_open_result", { doc: JSON.stringify(doc) }),
+  /** R7：结果窗口拉取投递内容（读取即清空） */
+  ocrTakeResult: () => invoke<string | null>("ocr_take_result"),
+  ocrLangs: () => invoke<string[]>("ocr_langs"),
+  ocrCancel: () => invoke<void>("ocr_cancel").catch(() => {}),
+  /** VLM 大模型 OCR（Xiaomi-OCR-0，本地离线）：source 为文件路径或 data URL */
+  ocrVlmRecognize: (source: string, mode?: "text" | "table" | "markdown" | "faithful") =>
+    invoke<import("../types").OcrDoc>("ocr_vlm_recognize", { source, mode }),
+  /** 仅取文字行坐标（det 定位，不认字），供贴图可选文本层使用 */
+  ocrDetBoxes: (data: string) =>
+    invoke<import("../types").OcrLine[]>("ocr_det_boxes", { data }),
+  ocrVlmStatus: () => invoke<boolean>("ocr_vlm_status"),
+  ocrVlmCancel: () => invoke<void>("ocr_vlm_cancel").catch(() => {}),
+  ocrCopyText: (text: string) => invoke<void>("ocr_copy_text", { text }),
+  /** 按格式写剪贴板：plain 纯文本 / html 富文本（表格自动分列） */
+  ocrCopyRich: (plain: string, html: string) =>
+    invoke<void>("ocr_copy_rich", { plain, html }),
+  /** 导出落盘：前端「另存为」拿到路径后传入，后端写入；不传则回退下载目录 */
+  saveExportFile: (filename: string, dataB64: string, targetPath?: string) =>
+    invoke<string>("save_export_file", { filename, dataB64, targetPath: targetPath ?? null }),
+  logLine: (msg: string) => invoke<void>("log_line", { msg }).catch(() => {}),
+
+  startShot: (mode: "region" | "full") => invoke<void>("start_shot", { mode }),
+  shotReady: () => invoke<void>("shot_ready"),
+  takeShotInit: () => invoke<ShotInit | null>("take_shot_init"),
+  finishShot: (p: { x: number; y: number; width: number; height: number }) =>
+    invoke<[number, number]>("finish_shot", p),
+  finishShotImage: (data: string) => invoke<void>("finish_shot_image", { data }),
+  longScrollBegin: (p: {
+    x: number;
+    y: number;
+    w: number;
+    h: number;
+    buttons: {
+      confirm: { x: number; y: number; w: number; h: number };
+      cancel: { x: number; y: number; w: number; h: number };
+    };
+  }) => invoke<void>("long_scroll_begin", p),
+  longScrollEnd: () => invoke<void>("long_scroll_end").catch(() => {}),
+  cancelShot: () => invoke<void>("cancel_shot"),
+  listShotWindows: () => invoke<ShotWindowInfo[]>("list_shot_windows"),
+  listWatermarks: () => invoke<WatermarkAsset[]>("list_watermarks"),
+  saveTextWatermark: (name: string, text: string) =>
+    invoke<WatermarkAsset>("save_text_watermark", { name, text }),
+  saveImageWatermark: (name: string, dataUrl: string) =>
+    invoke<WatermarkAsset>("save_image_watermark", { name, dataUrl }),
+  deleteWatermark: (id: string) => invoke<void>("delete_watermark", { id }),
+  getLastToast: () => invoke<[string, string] | null>("get_last_toast"),
+  showToast: (message: string, kind = "info") =>
+    invoke<void>("show_toast", { message, kind }),
+  setAppIcon: (palette: string, force = false) =>
+    invoke<void>("set_app_icon", { palette, force }),
+
+  // ---- 条目编辑器 独立窗口（图片双击直接贴图，无预览窗）----
+  openEntryEditor: (id: number) => invoke<void>("open_entry_editor", { id }),
+  editorTakeTarget: () => invoke<number | null>("editor_take_target"),
+  closeEntryEditor: () => invoke<void>("close_entry_editor").catch(() => {}),
+  /** 一次性注入各类型测试历史（供验收） */
+  seedTestEntries: () => invoke<number>("seed_test_entries"),
+
+  // ---- 贴图浮窗（截图“贴到桌面”）----
+  /** 创建一个贴图窗口；`rect` 为物理像素（截图选区坐标），省略则 1:1 居中。返回窗口 label。 */
+  showPin: (image: string, rect: PinRect = {}) =>
+    invoke<string>("show_pin", {
+      image,
+      x: rect.x ?? null,
+      y: rect.y ?? null,
+      width: rect.width ?? null,
+      height: rect.height ?? null,
+    }),
+  getPinInfo: (label: string) => invoke<PinInfo>("get_pin_info", { label }),
+  /** 把标注烘焙图（data URL）落盘并直接替换当前显示图（单图模型） */
+  setPinAnnotation: (label: string, data: string) =>
+    invoke<PinInfo>("set_pin_annotation", { label, data }),
+  /** R5：软磁吸目标（工作区 + 其他贴图 + 其他窗口） */
+  listSnapTargets: (label: string) =>
+    invoke<import("../types").SnapTargets>("list_snap_targets", { label }),
+  /** PinPage 挂载/图片就绪后调用：显示窗口（不抢焦点） */
+  pinReady: (label: string) => invoke<void>("pin_ready", { label }),
+  getPinBounds: (label: string) => invoke<PinBounds>("get_pin_bounds", { label }),
+  setPinBounds: (label: string, b: PinBounds) =>
+    invoke<void>("set_pin_bounds", { label, x: b.x, y: b.y, width: b.width, height: b.height }),
+  closePin: (label: string) => invoke<void>("close_pin", { label }),
+  hideAllPins: () => invoke<void>("hide_all_pins"),
+  closeAllPins: () => invoke<void>("close_all_pins"),
+  copyPinImage: (label: string) => invoke<boolean>("copy_pin_image", { label }),
+  /** 保存到 图片\InfoCard\InfoCard_<时间>.png，返回完整路径 */
+  savePinImage: (label: string) => invoke<string>("save_pin_image", { label }),
+  /** 弹出独立置顶的贴图右键菜单（x/y 为物理屏幕坐标） */
+  openPinMenu: (label: string, x: number, y: number) =>
+    invoke<void>("open_pin_menu", { label, x, y }),
+  closePinMenu: () => invoke<void>("close_pin_menu").catch(() => {}),
+  pinMenuTarget: () => invoke<string | null>("pin_menu_target"),
+  /** 菜单动作由后端按 target 精确投递到贴图窗（前端跨窗 emit 不可靠） */
+  pinMenuAction: (action: string, tool?: string, value?: number) =>
+    invoke<void>("pin_menu_action", { action, tool: tool ?? null, value: value ?? null }),
+};
+
+export const toLocalUrl = (p: string): string => {
+  return convertFileSrc(p);
+};
+
+/** 把用户导入的背景图存到应用数据目录，返回绝对路径；version 用于跨窗缓存失效 */
+export const saveBackgroundImage = (data_b64: string, ext: string, version: number, name?: string) =>
+  invoke<string>("save_background_image", { dataB64: data_b64, ext, version, name: name ?? null });
+
+export const clearBackgroundImage = (version: number) =>
+  invoke<void>("clear_background_image", { version });
+
+/** 编辑器插图：落盘到 images 目录，返回相对 key */
+export const saveEditorImage = (dataB64: string, ext: string) =>
+  invoke<string>("save_editor_image", { dataB64: dataB64, ext });
+
+/** 按 key 读取编辑器插图，返回 dataURL（供导出内联） */
+export const readEditorImage = (key: string) =>
+  invoke<string>("read_editor_image", { key });
+
+/** 当前数据根（安装根 data\ 或设置里指定的绝对路径） */
+export const getDataRoot = () => invoke<string>("get_data_root");
+
+/** 设置自定义数据根；空字符串 = 回到安装根 data\。重启后生效 */
+export const setDataRoot = (path: string) => invoke<string>("set_data_root", { path });
+
+export function onClipboardUpdated(cb: () => void): () => void {
+  let un: (() => void) | null = null;
+  let disposed = false;
+  void listen("clipboard-updated", cb).then((fn) => {
+    // The component may unmount before listen() resolves; release the
+    // subscription immediately instead of leaking it.
+    if (disposed) {
+      fn();
+      return;
+    }
+    un = fn;
+  });
+  return () => {
+    disposed = true;
+    if (un) {
+      un();
+      un = null;
+    }
+  };
+}

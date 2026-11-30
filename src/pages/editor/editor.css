@@ -1,0 +1,785 @@
+/* ============================================================
+   条目编辑器独立窗口（图片双击直接贴图，无预览窗）
+   颜色消费现役主题 token（--bg/--text-*/--surface/--border/--accent）。
+   富文本跟随主题；代码条目通过 .ee-dark 整窗切到统一暗色。
+   ============================================================ */
+
+html[data-window="main"] body {
+  margin: 0;
+}
+
+/* 按钮/控件尺寸随窗口大小自适应：min/max 双阈值，避免过大或过小 */
+.ee-root {
+  /* 标题栏高度：小窗 36px，大窗最多 52px */
+  --ee-title-h: clamp(36px, 5.2vh, 52px);
+  /* 窗口控制按钮：小窗 30px，大窗最多 40px */
+  --ee-winbtn: clamp(30px, 4vh, 40px);
+  /* 工具栏按钮：与 OCR 窗口统一为同一紧凑尺寸，18 按钮保证同一行 */
+  --ee-toolbtn-w: 26px;
+  --ee-toolbtn-h: 26px;
+  --ee-toolbar-min-h: 38px;
+  --ee-toolbar-sep-h: 18px;
+  /* 工具栏图标单独一路，便于最大化/全屏时只放大工具栏而不动窗口按钮图标 */
+  --ee-tool-icon: var(--ee-icon, 16px);
+  /* 控件字号 / 图标：随窗口自适应 */
+  --ee-ctrl-fs: clamp(13px, 1.5vh, 15px);
+  --ee-icon: clamp(16px, 1.8vh, 20px);
+}
+
+/* 最大化 / 真全屏：工具栏放大并水平居中（用户确认）。
+   常规窗口仍为 26px 固定尺寸，保证与 OCR 共用一套基准；
+   只有窗口变大后才提升工具栏点击目标，不改动正文/标题栏基准。 */
+.ee-root.ee-maximized,
+.ee-root.ee-fullscreen {
+  --ee-toolbtn-w: 34px;
+  --ee-toolbtn-h: 34px;
+  --ee-toolbar-min-h: 52px;
+  --ee-toolbar-sep-h: 24px;
+  --ee-tool-icon: 22px;
+}
+/* 工具栏 + 三视图切换作为一组整体居中（两行之间无 gap，背景/底边连续） */
+.ee-root.ee-maximized .ee-toolbar-row,
+.ee-root.ee-fullscreen .ee-toolbar-row {
+  justify-content: center;
+}
+.ee-root.ee-maximized .ee-toolbar,
+.ee-root.ee-fullscreen .ee-toolbar {
+  flex: 0 1 auto;
+}
+/* 三视图切换随工具栏一起放大 */
+.ee-root.ee-maximized .ee-view-switch,
+.ee-root.ee-fullscreen .ee-view-switch {
+  padding: 4px 8px;
+}
+.ee-root.ee-maximized .ee-view-switch button,
+.ee-root.ee-fullscreen .ee-view-switch button {
+  min-width: 64px;
+  height: 34px;
+  font-size: 13px;
+}
+.ee-root.ee-maximized .ee-view-switch button svg,
+.ee-root.ee-fullscreen .ee-view-switch button svg {
+  width: 17px !important;
+  height: 17px !important;
+}
+
+/* 代码条目窗口整体暗色：覆盖本窗口内的主题 token，标题栏/工具栏/底栏/内容全统一 */
+.ee-root.ee-dark {
+  --bg: #171C24;
+  --surface: #202732;
+  --surface-hover: #2B3441;
+  --text-1: #E9EFF7;
+  --text-2: #AEB9C9;
+  --text-3: #6B7789;
+  --border: #313B49;
+  --accent: #8FD3B6;
+  --accent-text: #12201A;
+}
+
+.ee-root {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  width: 100vw;
+  box-sizing: border-box;
+  color: var(--text-1);
+  background: var(--bg);
+  /* 内置两款字体：英文/数字 JetBrains Mono，中文更纱黑体 SC */
+  font-family: var(--font-body);
+  font-size: var(--ds-fs-body);
+  line-height: var(--ds-lh-body);
+  overflow: hidden;
+}
+
+/* ---------- 标题栏 ---------- */
+.ee-titlebar {
+  flex: 0 0 auto;
+  height: var(--ee-title-h, 44px);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 10px 0 14px;
+  box-sizing: border-box;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  user-select: none;
+  /* 建立层叠上下文：让标题栏里的导出菜单浮在内容区（.ee-body 表格）之上，
+     否则菜单虽 z-index:30，却因标题栏 static 而被后面的内容区盖住。 */
+  position: relative;
+  z-index: 1000;
+}
+
+.ee-title {
+  display: flex;
+  align-items: center;
+  gap: clamp(5px, 0.8vw, 9px);
+  font-size: var(--ee-ctrl-fs, var(--ds-fs-title));
+  line-height: var(--ds-lh-icon);
+  font-weight: 600;
+  color: var(--text-1);
+  min-width: 0;
+}
+
+/* 标题栏窗口控制按钮（最大化/全屏/关闭） */
+.ee-win-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--ee-winbtn, 30px);
+  height: var(--ee-winbtn, 30px);
+  border: 0;
+  border-radius: var(--ds-radius-control);
+  background: transparent;
+  color: var(--text-2);
+  cursor: pointer;
+  transition: background-color var(--ds-dur-fast) var(--ease-out),
+    color var(--ds-dur-fast) var(--ease-out);
+}
+.ee-win-btn:hover {
+  background: var(--surface-hover);
+  color: var(--text-1);
+}
+.ee-win-btn.ee-win-close:hover {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--accent);
+}
+.ee-kind {
+  font-size: var(--ee-ctrl-fs, var(--ds-fs-caption));
+  line-height: var(--ds-lh-icon);
+  font-weight: 500;
+  opacity: 0.72;
+  padding: 2px 7px;
+  border-radius: var(--ds-radius-control);
+  color: var(--text-2);
+  background: var(--surface-hover);
+  white-space: nowrap;
+}
+.ee-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* ---------- OCR 来源：复制 / 导出菜单 / 识别进度 ---------- */
+.ee-win-btn.on {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--accent);
+}
+.ee-export-wrap {
+  position: relative;
+}
+.ee-export-menu {
+  position: absolute;
+  top: 36px;
+  right: 0;
+  z-index: 30;
+  min-width: 168px;
+  padding: 6px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.16);
+}
+/* 玻璃主题：导出菜单悬在表格上方，底必须不透明，否则透出表格文字看不清。
+   --ds-fill-transient 只有 0.3 alpha，color-mix 88% + 白仍只有 0.38，不够。
+   直接用各主题都定义的实色 token --ds-fallback-transient（浅 #F7FAFF / 暗 #1D232E），
+   再混 8% 的 transient 保留一点主题色相，得到接近实色的磨砂浮层。 */
+html[data-theme] .ee-export-menu {
+  background-color: color-mix(in srgb, var(--ds-fallback-transient) 92%, var(--ds-fill-transient)) !important;
+}
+.ee-export-menu button {
+  display: block;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: var(--ds-radius-control);
+  background: transparent;
+  color: var(--text-1);
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color .12s ease, color .12s ease;
+}
+/* hover 反馈：菜单是近白实底，半透明的 --surface-hover 叠上去几乎看不出变化。
+   改用 accent 淡染实色 + 文字变 accent，双重反馈（与表格右键菜单一致）。 */
+.ee-export-menu button:hover {
+  background: color-mix(in srgb, var(--accent) 14%, var(--ds-fallback-transient, var(--surface))) !important;
+  color: var(--accent) !important;
+}
+.ee-export-hint {
+  padding: 6px 10px 8px;
+  border-bottom: 1px solid var(--border);
+  color: var(--text-3);
+  font-size: 11.5px;
+  cursor: default;
+  white-space: nowrap;
+}
+.ee-progress {
+  position: relative;
+  flex: 0 0 26px;
+  height: 26px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  overflow: hidden;
+}
+.ee-progress-bar {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  transition: width 0.3s ease;
+}
+.ee-progress-label {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 12px;
+  height: 26px;
+  line-height: 26px;
+  font-size: 11.5px;
+  color: var(--text-2);
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ee-export-progress {
+  position: absolute;
+  inset: 0;
+  z-index: 900;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: color-mix(in srgb, var(--ds-fallback-transient, var(--surface)) 76%, transparent);
+  backdrop-filter: blur(4px);
+}
+.ee-export-progress-bar {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  transition: width .2s ease;
+}
+.ee-export-progress-label {
+  position: relative;
+  padding: 8px 16px;
+  border-radius: var(--ds-radius-control, 6px);
+  background: var(--ds-fill-transient, var(--surface));
+  color: var(--accent);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.ee-saved {
+  max-width: 70%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--accent);
+}
+.ee-suspicious-math {
+  color: #b45309;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+/* 表格专用工具行：光标进表格才出现，不占主工具栏；窄窗横向滚动 */
+.ee-table-toolbar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-height: 28px;
+  padding: 2px 6px;
+  overflow-x: auto;
+  border-bottom: 1px solid var(--border);
+  background: color-mix(in srgb, var(--surface) 88%, var(--accent) 4%);
+}
+.ee-table-tool-btn {
+  flex: 0 0 auto;
+  height: 22px;
+  min-width: 30px;
+  padding: 0 7px;
+  border: 1px solid transparent;
+  border-radius: var(--ds-radius-control, 5px);
+  background: transparent;
+  color: var(--text-2);
+  font-size: 11px;
+  cursor: pointer;
+  transition: background-color .12s ease, color .12s ease;
+}
+.ee-table-tool-btn:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 14%, var(--surface)); color: var(--accent); }
+.ee-table-tool-btn.active { background: color-mix(in srgb, var(--accent) 20%, var(--surface)); color: var(--accent); }
+.ee-table-tool-btn:disabled { opacity: .45; cursor: default; }
+.ee-table-tool-btn + .ee-table-tool-btn { margin-left: 1px; }
+
+/* ---------- 富文本格式工具栏 ---------- */
+.ee-toolbar-row {
+  display: flex;
+  align-items: stretch;
+  min-width: 0;
+}
+.ee-toolbar-row > .ee-toolbar {
+  flex: 1 1 auto;
+  min-width: 0;
+  border-bottom: 1px solid var(--border);
+}
+.ee-view-switch {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px 6px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+}
+.ee-view-switch button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  /* 固定宽度 + 不换行：三个切换等宽，窄窗也不被截断 */
+  flex: 0 0 auto;
+  min-width: 52px;
+  height: 26px;
+  padding: 0 6px;
+  border: 1px solid transparent;
+  border-radius: var(--ds-radius-control);
+  background: transparent;
+  color: var(--text-2);
+  font-size: 11.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--ds-dur-fast) var(--ease-out), color var(--ds-dur-fast) var(--ease-out);
+}
+.ee-view-switch button:hover {
+  color: var(--text-1);
+  background: var(--surface-hover);
+}
+/* 激活：实心高亮，与筛选栏激活态一致 */
+.ee-view-switch button.on {
+  background: var(--accent) !important;
+  border-color: var(--accent) !important;
+  color: var(--accent-text) !important;
+  font-weight: 600;
+}
+.ee-source-editor,
+.ee-plain-editor {
+  width: 100%;
+  height: 100%;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 12px 14px;
+  border: 0;
+  background: transparent;
+  color: var(--text-1);
+  font: inherit;
+  line-height: inherit;
+  white-space: pre-wrap;
+  word-break: break-word;
+  outline: none;
+  resize: none;
+  overflow: auto;
+}
+.ee-toolbar {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  /* 与 OCR 窗口一致：所有按钮排在同一行，窄窗可横向滚动，不换行 */
+  flex-wrap: nowrap;
+  justify-content: flex-start;
+  gap: 2px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  min-height: var(--ee-toolbar-min-h, 38px);
+  padding: 4px 8px;
+  box-sizing: border-box;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+}
+.ee-toolbar::-webkit-scrollbar { display: none; }
+.ee-toolbar-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 var(--ee-toolbtn-w, 26px);
+  width: var(--ee-toolbtn-w, 26px);
+  height: var(--ee-toolbtn-h, 26px);
+  border: 0;
+  border-radius: var(--ds-radius-control);
+  background: transparent;
+  color: var(--text-2);
+  cursor: pointer;
+  transition: background-color var(--ds-dur-fast) var(--ease-out),
+    color var(--ds-dur-fast) var(--ease-out);
+}
+.ee-toolbar-btn:hover:not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--text-1);
+}
+/* 激活态：实心强调色 + 外圈，明显区别于未激活。
+   用 !important 稳压 readability.css 的高特异性 color 覆盖（曾导致激活色看不见）。 */
+.ee-toolbar-btn.active {
+  background: var(--accent) !important;
+  color: var(--accent-text) !important;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 26%, transparent);
+}
+.ee-toolbar-btn.active:hover:not(:disabled) {
+  color: var(--accent-text) !important;
+  background: var(--accent) !important;
+}
+.ee-toolbar-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+/* 工具栏图标随工具栏放大（最大化/全屏只放大这一路） */
+.ee-toolbar-btn svg {
+  width: var(--ee-tool-icon, 16px) !important;
+  height: var(--ee-tool-icon, 16px) !important;
+}
+/* 窗口控制按钮 / 标题图标保持窗口基准尺寸，不随工具栏放大 */
+.ee-win-btn svg,
+.ee-title svg {
+  width: var(--ee-icon, 14px) !important;
+  height: var(--ee-icon, 14px) !important;
+}
+.ee-toolbar-sep {
+  flex: 0 0 1px;
+  width: 1px;
+  height: var(--ee-toolbar-sep-h, 18px);
+  margin: 0 5px;
+  background: var(--border);
+}
+
+.ee-save {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: var(--ee-toolbtn-h, 28px);
+  padding: 0 clamp(8px, 1.2vw, 14px);
+  border: 0;
+  border-radius: var(--ds-radius-control);
+  background: var(--accent);
+  color: var(--accent-text);
+  font-family: var(--font-body);
+  font-size: var(--ee-ctrl-fs, var(--ds-fs-label));
+  line-height: var(--ds-lh-icon);
+  font-weight: 600;
+  cursor: pointer;
+  transition: opacity var(--ds-dur-fast) var(--ease-out);
+}
+.ee-save:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+/* 导出按钮：与保存同款实心带字；展开时略降透明度作反馈，不换色以保持一组一致 */
+.ee-export-btn.on {
+  opacity: 0.82;
+}
+/* ---------- 真全屏（F11）：隐藏自绘标题栏与底栏，富文本工具栏保留 ---------- */
+.ee-root.ee-fullscreen .ee-titlebar,
+.ee-root.ee-fullscreen .ee-footer {
+  display: none;
+}
+/* 全屏下富文本工具栏仍贴在顶部，保持可用 */
+.ee-root.ee-fullscreen .ee-rich-wrap {
+  top: 0;
+}
+
+/* ---------- 编辑主体 ---------- */
+.ee-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  position: relative;
+}
+.ee-loading,
+.ee-empty {
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: var(--ds-fs-body);
+  color: var(--text-2);
+}
+
+/* 代码编辑器整块铺满 */
+.ee-code-host {
+  position: absolute;
+  inset: 0;
+}
+/* Monaco 行号槽与代码内容之间的细竖线（gutter 右边界） */
+.ee-code-host .monaco-editor .margin,
+.ee-code-host .monaco-editor .margin-view-overlays {
+  border-right: 1px solid #313B49;
+}
+
+/* 富文本：按段落/块编号的行号（软换行不另计） */
+.ee-rich-wrap {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.ee-gutter {
+  display: none;
+}
+.ee-rich-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  padding: 18px 26px 60px 18px;
+  box-sizing: border-box;
+}
+.ee-rich-zoom {
+  min-height: 100%;
+  color: var(--text-1);
+  font-family: var(--font-body);
+}
+.ee-rich-zoom a {
+  color: var(--accent);
+  text-decoration: underline;
+  /* 默认保持正常文本光标；仅 Ctrl/⌘ 按住时才给手指反馈（见 .ee-ctrl-down） */
+  cursor: text;
+}
+/* 仅 Ctrl/⌘ 悬停链接时显示手指，提示可跳转；其余任何时候都是正常光标 */
+.ee-root.ee-ctrl-down .ee-rich-zoom a,
+.ee-root.ee-ctrl-down .ee-rich-scroll .editor-prosemirror a {
+  cursor: pointer;
+}
+.ee-rich-scroll .editor-prosemirror {
+  outline: none;
+  min-height: 100%;
+  color: inherit;
+  font-family: inherit;
+  font-size: inherit;
+  line-height: inherit;
+  counter-reset: ln;
+}
+.ee-rich-scroll .editor-prosemirror > * {
+  position: relative;
+  padding-left: 3.4em;
+  counter-increment: ln;
+  margin: 0 0 4px;
+}
+.ee-rich-scroll .editor-prosemirror > *::before {
+  content: counter(ln);
+  position: absolute;
+  left: 0;
+  top: 0;
+  /* 行号区宽度随缩放（由 --ee-line-num-width 传入 = 2.4 × 13px × zoom） */
+  width: var(--ee-line-num-width, 2.4em);
+  text-align: right;
+  padding-right: 6px;
+  box-sizing: border-box;
+  /* 细竖线把行号与正文分隔开 */
+  border-right: 1px solid var(--border);
+  color: var(--text-3);
+  font-family: var(--font-mono);
+  /* 行号字号随内容缩放（由 --ee-line-num-size 传入 = 12px × zoom） */
+  font-size: var(--ee-line-num-size, 12px);
+  line-height: var(--ds-lh-body);
+  user-select: none;
+  opacity: 0.85;
+}
+.ee-rich-scroll .editor-prosemirror h1,
+.ee-rich-scroll .editor-prosemirror h2,
+.ee-rich-scroll .editor-prosemirror h3 {
+  font-weight: 600;
+  line-height: 1.5;
+}
+.ee-rich-scroll .editor-prosemirror h1 { font-size: 1.5em; }
+.ee-rich-scroll .editor-prosemirror h2 { font-size: 1.3em; }
+.ee-rich-scroll .editor-prosemirror h3 { font-size: 1.15em; }
+/* 占位文字不能用 ::before：行号已占用 *::before，两个 content 会互相覆盖，
+   把提示挤进左侧行号列（截图里逐字换行）。改用 ::after 独立覆盖层，在编辑区居中。 */
+.ee-rich-scroll .editor-prosemirror p.is-editor-empty:first-child::before {
+  content: "";
+}
+.ee-rich-scroll .editor-prosemirror p.is-editor-empty:first-child {
+  min-height: 2.6em;
+}
+.ee-rich-scroll .editor-prosemirror p.is-editor-empty:first-child::after {
+  content: attr(data-placeholder);
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: max-content;
+  max-width: calc(100% - 7em);
+  color: var(--text-3);
+  font-family: var(--font-body);
+  font-size: var(--ds-fs-body);
+  line-height: 1.6;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
+.ee-rich-scroll .editor-prosemirror a {
+  color: var(--accent);
+  /* 默认文本光标；Ctrl/⌘ + 点击跳转，手指反馈仅出现在 .ee-ctrl-down 下 */
+  cursor: text;
+}
+.ee-rich-scroll .editor-prosemirror pre {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--ds-radius-control);
+  padding: 10px 12px;
+  color: var(--text-1);
+  font-family: var(--font-mono);
+  font-size: var(--ds-fs-body);
+  line-height: var(--ds-lh-body);
+  overflow: auto;
+}
+.ee-rich-scroll .editor-prosemirror blockquote {
+  border-left: 3px solid var(--accent);
+  padding-left: 12px;
+  margin-left: 0;
+  color: var(--text-2);
+}
+
+/* ---------- 底栏 ---------- */
+.ee-footer {
+  flex: 0 0 auto;
+  height: var(--ee-title-h, 30px);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 clamp(8px, 1.4vw, 16px);
+  box-sizing: border-box;
+  border-top: 1px solid var(--border);
+  font-size: var(--ee-ctrl-fs, var(--ds-fs-caption));
+  line-height: var(--ds-lh-icon);
+  color: var(--text-2);
+}
+
+/* 公式插入 / 编辑弹窗：固定高对比浅色，避免跟随主题或缩放变灰 */
+.ee-math-overlay {
+  position: absolute; inset: 0; z-index: 2000;
+  display: flex; align-items: center; justify-content: center;
+  background: rgba(6, 10, 18, .48); backdrop-filter: blur(2px);
+}
+.ee-math-dialog {
+  width: 760px; max-width: 96%; max-height: 94%; overflow-y: auto;
+  padding: 20px 22px; box-sizing: border-box;
+  background: #fff; color: #1f2328;
+  border: 1px solid #cbd5e1; border-radius: 14px;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, .32);
+  font-size: 14px;
+}
+/* R8：源码与可视化同屏分栏 */
+.ee-math-split { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.ee-math-split-col { min-width: 0; }
+.ee-math-split-label { font-size: 12px; color: #475569; font-weight: 600; margin-bottom: 5px; }
+/* R10：MathLive 虚拟键盘层级提到遮罩(2000)之上，避免点键盘穿透关闭弹窗 */
+:root { --keyboard-zindex: 3000; }
+.ML__keyboard { z-index: 3000 !important; }
+/* R12：虚拟键盘根容器覆盖整屏但只应在底部按键区接收点击。
+   把非按键区域（toolbar/backdrop）设为穿透，保证键盘展开时仍能用鼠标点选公式位置。 */
+.ML__keyboard .MLK__toolbar,
+.ML__keyboard .MLK__backdrop,
+.ML__keyboard .MLK__resize-handle { pointer-events: none !important; }
+.ML__keyboard .MLK__keycap,
+.ML__keyboard .MLK__key,
+.ML__keyboard .MLK__plate { pointer-events: auto !important; }
+.ee-math-title {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 12px;
+  font-weight: 700; font-size: 16px; margin-bottom: 14px; color: #0f172a;
+}
+.ee-math-title-hint { font-size: 12px; font-weight: 400; color: #64748b; }
+.ee-math-mode { display: flex; gap: 8px; align-items: center; margin-bottom: 10px; }
+.ee-math-mode button,
+.ee-math-templates button,
+.ee-math-actions button {
+  border: 1px solid #cbd5e1; border-radius: 7px; background: #fff; color: #1f2937;
+  cursor: pointer; font-size: 13px; padding: 6px 14px;
+}
+.ee-math-mode button:hover,
+.ee-math-templates button:hover,
+.ee-math-actions button:hover:not(:disabled) { background: #f1f5f9; border-color: #94a3b8; }
+.ee-math-mode button.on { background: #0969da; color: #fff; border-color: #0969da; }
+.ee-math-mode button:disabled { opacity: .55; cursor: not-allowed; }
+.ee-math-mode-note { font-size: 12px; color: #64748b; }
+.ee-math-mode button.ee-math-source-toggle { margin-left: auto; background: #eff6ff; border-color: #bfdbfe; color: #1d4ed8; }
+.ee-math-templates { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+.ee-math-templates button { padding: 4px 10px; font-size: 12px; background: #f1f5f9; }
+/* MathLive 所见即所得公式输入框 */
+.ee-math-dialog math-field {
+  display: block; width: 100%; min-height: 88px;
+  font-size: 20px; padding: 12px 14px; box-sizing: border-box;
+  border: 1px solid #94a3b8; border-radius: 8px; background: #fff; color: #0f172a;
+}
+.ee-math-dialog math-field:focus-within { outline: 2px solid rgba(9, 105, 218, .32); border-color: #0969da; }
+.ee-math-input {
+  width: 100%; min-height: 92px; padding: 10px 12px; box-sizing: border-box;
+  border: 1px solid #94a3b8; border-radius: 8px; resize: vertical;
+  background: #fff; color: #0f172a;
+  font-family: Consolas, "Courier New", monospace; font-size: 14px; line-height: 1.55;
+}
+.ee-math-input:focus { outline: 2px solid rgba(9, 105, 218, .32); border-color: #0969da; }
+/* R11：手写公式面板 */
+.ee-handwrite {
+  border: 1px solid #bfdbfe; border-radius: 10px; background: #f8fbff;
+  padding: 12px; margin-bottom: 12px;
+}
+.ee-handwrite-head {
+  display: flex; align-items: center; justify-content: space-between;
+  font-weight: 700; font-size: 14px; color: #1d4ed8; margin-bottom: 8px;
+}
+.ee-handwrite-head-actions { display: flex; align-items: center; gap: 6px; }
+.ee-handwrite-expand {
+  border: 1px solid #bfdbfe; border-radius: 6px; background: #eff6ff; color: #1d4ed8;
+  cursor: pointer; font-size: 12px; padding: 3px 10px;
+}
+.ee-handwrite-expand:hover { background: #dbeafe; }
+.ee-handwrite-close {
+  border: none; background: transparent; cursor: pointer;
+  color: #64748b; font-size: 16px; line-height: 1; padding: 2px 6px;
+}
+.ee-handwrite-close:hover { color: #b91c1c; }
+.ee-handwrite-canvas {
+  display: block; width: 100%; height: auto; aspect-ratio: 2 / 1;
+  background: #fff; border: 1px solid #94a3b8; border-radius: 8px;
+  touch-action: none; cursor: crosshair; outline: none;
+}
+.ee-handwrite-canvas:focus { border-color: #0969da; box-shadow: 0 0 0 2px rgba(9, 105, 218, .18); }
+/* R15：放大模式挂到 body，铺满窗口，便于书写多行方程组 */
+.ee-handwrite.expanded {
+  position: fixed; inset: 0; z-index: 4000;
+  margin: 0; padding: 20px; display: flex; flex-direction: column;
+  background: #f8fbff;
+}
+.ee-handwrite.expanded .ee-handwrite-canvas {
+  /* 保持 2:1 等比，避免字形在屏幕与模型坐标系之间变形 */
+  flex: none; width: min(100%, calc((100vh - 170px) * 2));
+  height: auto; margin: 0 auto;
+}
+.ee-handwrite.expanded .ee-handwrite-bar { flex: none; }
+.ee-handwrite-bar {
+  display: flex; align-items: center; gap: 8px; margin-top: 8px;
+}
+.ee-handwrite-bar button {
+  border: 1px solid #cbd5e1; border-radius: 7px; background: #fff; color: #1f2937;
+  cursor: pointer; font-size: 13px; padding: 6px 14px; white-space: nowrap;
+}
+.ee-handwrite-bar button:hover:not(:disabled) { background: #f1f5f9; }
+.ee-handwrite-bar button.primary { background: #0969da; color: #fff; border-color: #0969da; }
+.ee-handwrite-bar button:disabled { opacity: .5; cursor: not-allowed; }
+.ee-handwrite-status { flex: 1; font-size: 12px; color: #64748b; min-width: 0; }
+.ee-handwrite-status.err { color: #b91c1c; }
+.ee-math-preview {
+  min-height: 96px; margin: 12px 0; padding: 12px;
+  border: 1px solid #cbd5e1; border-radius: 8px; background: #f8fafc; color: #0f172a;
+  display: flex; align-items: center; justify-content: center;
+  overflow-x: auto; font-size: 16px;
+}
+.ee-math-preview.invalid { background: #fef2f2; border-color: #ef4444; color: #b91c1c; }
+.ee-math-hint { color: #64748b; font-size: 13px; }
+.ee-math-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+.ee-math-actions button.danger { margin-right: auto; color: #b91c1c; border-color: #fca5a5; }
+.ee-math-actions button.primary { background: #0969da; color: #fff; border-color: #0969da; }
+.ee-math-actions button:disabled { opacity: .5; cursor: not-allowed; }

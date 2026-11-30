@@ -1,0 +1,65 @@
+/* ==========================================================
+   InfoCard · 筛选栏统一层（2026-11-28）
+   ----------------------------------------------------------
+   把三处筛选入口收敛为同一套激活 / 未激活规则：
+     1. 设置窗口分类导航  .st-filter-chip
+     2. 信息卡片分节导航  .sec-nav-chip（同时带 .chip）
+     3. 剪贴板分类筛选    .chip
+
+   问题根源：contrast.ts 把 --ds-text-on-glass 压到 --text-3（最弱灰），
+   未激活 chip 继承它后，小字压在过透的玻璃底上对比度不足（用户截图反馈）。
+
+   规则：
+     - 激活 = 实心主题块（--active-bg）+ 高对比文字（--active-fg），明显高亮
+     - 未激活 = 内容层玻璃薄衬 + 主文字色（--text-1），弱化但看得清
+     - 两者都保留玻璃观感，不改成平板纯色
+
+   本文件最后导入；选择器带 [data-glass] 稳压 glass-surfaces.css 的 !important 层。
+   ========================================================== */
+
+/* ---------- 设置窗口分类 chip ---------- */
+html[data-theme][data-glass] .settings-window .st-filter-chip:not(.active) {
+  background-color: var(--ds-fill-content) !important;
+  background-image: linear-gradient(var(--ds-veil-text), var(--ds-veil-text)) !important;
+  border-color: var(--ds-edge) !important;
+  color: var(--text-1) !important;
+  text-shadow: none !important;
+  /* chip 压在已玻璃的窗口上，不再叠第二层模糊（会变灰雾） */
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+html[data-theme][data-glass] .settings-window .st-filter-chip:not(.active):hover {
+  background-color: var(--surface-hover) !important;
+  color: var(--text-1) !important;
+}
+html[data-theme][data-glass] .settings-window .st-filter-chip.active {
+  background-color: var(--active-bg) !important;
+  background-image: none !important;
+  border-color: var(--active-bg) !important;
+  color: var(--active-fg) !important;
+  box-shadow: none !important;
+  text-shadow: none !important;
+}
+
+/* ---------- 通用筛选 chip（剪贴板分类 / 信息卡片分节） ---------- */
+html[data-theme][data-glass] .chip:not(.active) {
+  background-color: var(--ds-fill-content) !important;
+  background-image: linear-gradient(var(--ds-veil-text), var(--ds-veil-text)) !important;
+  border-color: var(--ds-edge) !important;
+  color: var(--text-1) !important;
+  text-shadow: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+html[data-theme][data-glass] .chip:not(.active):hover {
+  background-color: var(--surface-hover) !important;
+  color: var(--text-1) !important;
+}
+html[data-theme][data-glass] .chip.active {
+  background-color: var(--active-bg) !important;
+  background-image: none !important;
+  border-color: var(--active-bg) !important;
+  color: var(--active-fg) !important;
+  box-shadow: none !important;
+  text-shadow: none !important;
+}

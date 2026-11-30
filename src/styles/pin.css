@@ -1,0 +1,644 @@
+/* =========================================================
+   InfoCard 2.0 · 贴图浮窗（pin window）
+   每个贴图一个独立无边框透明 Tauri 窗口：
+   - 窗口尺寸 = 截图选区（无透明留白）
+   - --pin-pad 必须与后端 commands.rs 的 PIN_PAD_LOGICAL 保持一致
+   ========================================================= */
+
+html.pin-window,
+html.pin-window body,
+html.pin-window #root {
+  background: transparent !important;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  width: 100%;
+  height: 100%;
+}
+
+.pin-root {
+  --pin-pad: 3px;
+  width: 100vw;
+  height: 100vh;
+  box-sizing: border-box;
+  padding: var(--pin-pad);
+  overflow: hidden;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: grab;
+  background: transparent;
+}
+
+.pin-root:active {
+  cursor: grabbing;
+}
+
+.pin-card {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  box-sizing: border-box;
+  overflow: hidden;
+  background: #fff;
+  transform: translateZ(0);
+  /* 外围短投影：blur 控制在 3px 内，正好落进 --pin-pad，避免窗口边缘硬切 */
+  box-shadow: 0 0 3px rgba(0, 0, 0, 0.55);
+}
+
+/* 图片外围 1px 实线描边：用绝对定位伪元素叠画，不占布局（图片保持 1:1 不变形）。
+   颜色跟随软件主题色（--accent 来自 tokens.css，随 data-theme / data-palette 切换） */
+.pin-card::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  border: 1px solid var(--accent, rgba(0, 0, 0, 0.6));
+  pointer-events: none;
+}
+
+.pin-image {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: fill;
+  image-rendering: auto;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-user-drag: none;
+  pointer-events: none;
+}
+
+.pin-error {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 12px;
+  box-sizing: border-box;
+  text-align: center;
+  font-size: 12px;
+  color: #475569;
+  background: #f1f5f9;
+}
+
+/* 缩放手柄已移除：鼠标移到图片边框 6px 内时由 PinPage 按对应边做等比缩放（见 onPointerMove） */
+
+/* 操作反馈条：真玻璃
+   pin 窗口里这条浮在贴图之上，backdrop-filter 采样的是本窗口内容（即贴图本身），
+   所以能拿到真实的模糊背景，不需要额外抓屏。 */
+.pin-status {
+  position: absolute;
+  left: 50%;
+  bottom: 10px;
+  transform: translateX(-50%);
+  max-width: calc(100% - 24px);
+  padding: 5px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--ds-edge, rgba(255, 255, 255, 0.2));
+  background: var(--ds-fill-control, rgba(12, 18, 30, 0.34));
+  backdrop-filter: blur(var(--ds-blur-control, 16px)) saturate(var(--ds-saturate, 1.2));
+  -webkit-backdrop-filter: blur(var(--ds-blur-control, 16px)) saturate(var(--ds-saturate, 1.2));
+  box-shadow:
+    inset 0 1px 0 var(--ds-highlight, rgba(255, 255, 255, 0.24)),
+    0 6px 18px rgba(0, 0, 0, 0.28);
+  color: #fff;
+  font-size: 11.5px;
+  line-height: 1.4;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.45);
+  pointer-events: none;
+  z-index: 5;
+}
+
+/* 右键菜单：跟随主题明暗（浅色主题浅底深字 / 深色主题深底浅字），层级高于所有贴图内容层 */
+.pin-menu {
+  /* 菜单专用局部变量：全部取主题 token，保证浅/深主题都清晰 */
+  --pm-fg: var(--text-1);
+  --pm-fg-2: var(--text-2);
+  --pm-line: var(--ds-edge, var(--border, rgba(128, 128, 128, 0.3)));
+  --pm-hover: color-mix(in srgb, var(--text-1) 12%, transparent);
+  --pm-fill: var(--ds-fill-transient, var(--surface, #fff));
+  position: fixed;
+  z-index: 30;
+  width: min(168px, calc(100vw - 8px));
+  min-width: 0;
+  max-height: calc(100vh - 8px);
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 5px;
+  border-radius: var(--ds-radius-control, 12px);
+  border: 1px solid var(--pm-line);
+  background: var(--pm-fill);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.4), 0 2px 8px rgba(0, 0, 0, 0.24) !important;
+  color: var(--pm-fg);
+  font-size: 12px;
+  cursor: default;
+  animation: pin-menu-in 120ms var(--ease-out, ease-out) both;
+  scrollbar-width: thin;
+}
+
+/* 独立菜单窗：菜单铺满透明窗口，不再受贴图窗口尺寸夹取 */
+.pin-menu-host {
+  width: 100vw;
+  height: 100vh;
+  box-sizing: border-box;
+  padding: 4px;
+  overflow: hidden;
+  user-select: none;
+  -webkit-user-select: none;
+  background: transparent;
+}
+.pin-menu-host .pin-menu {
+  position: relative;
+  left: auto !important;
+  top: auto !important;
+  width: 100%;
+  max-height: calc(100vh - 8px);
+  animation: none;
+}
+
+.pin-menu button {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: var(--ds-radius-control);
+  background: transparent;
+  color: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.pin-menu button:hover {
+  background: var(--pm-hover);
+}
+
+.pin-menu button.danger {
+  color: #e5484d;
+}
+
+.pin-menu-sep {
+  height: 1px;
+  margin: 4px 2px;
+  background: var(--pm-line);
+}
+
+.pin-menu-head {
+  padding: 4px 10px 2px;
+  font-size: 10.5px;
+  color: var(--pm-fg-2);
+}
+
+.pin-menu-opacity {
+  display: flex;
+  gap: 2px;
+  padding: 2px 6px 4px;
+}
+
+.pin-menu-opacity button {
+  justify-content: center;
+  padding: 5px 0;
+  font-size: 11px;
+  border: 1px solid transparent;
+}
+
+.pin-menu-opacity button.active {
+  border-color: var(--pm-fg-2);
+  color: var(--pm-fg);
+}
+
+@keyframes pin-menu-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* =========================================================
+   R2 / R3 / R5：标注模式、工具条、水印面板、双图与透明度
+   ========================================================= */
+
+.pin-root.annotating,
+.pin-root.annotating:active {
+  cursor: default;
+  display: flex;
+  flex-direction: column;
+}
+/* 图片区独占工具坞以外的空间：工具坞在图片外面，不覆盖画面 */
+.pin-root.annotating .pin-card {
+  flex: 1 1 auto;
+  height: auto;
+  min-height: 0;
+}
+/* 标注态图片绝对铺满图片区，避免 flex item 百分比高度解析差异 */
+.pin-root.annotating .pin-image {
+  position: absolute;
+  inset: 0;
+}
+.pin-dock {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 6px 6px;
+}
+.pin-dock .pin-float {
+  position: relative;
+  left: auto;
+  right: auto;
+  bottom: auto;
+  transform: none;
+}
+
+/* 标注画布：与图片完全重合，坐标 = CSS 像素 */
+.pin-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 3;
+  touch-action: none;
+  cursor: crosshair;
+}
+
+.pin-float {
+  position: absolute;
+  z-index: 20;
+  /* 文字颜色跟随主题：浅色窗深字 / 深色窗浅字，与截图标注面板一致 */
+  color: var(--text-2, rgba(255, 255, 255, 0.88));
+  border-radius: var(--ds-radius-control, 12px);
+  border: 1px solid var(--ds-edge, rgba(255, 255, 255, 0.2));
+  background: var(--ds-fill-transient, rgba(10, 15, 26, 0.5));
+  backdrop-filter: blur(var(--ds-blur-transient, 20px)) saturate(var(--ds-saturate, 1.25));
+  -webkit-backdrop-filter: blur(var(--ds-blur-transient, 20px)) saturate(var(--ds-saturate, 1.25));
+  box-shadow:
+    inset 0 1px 0 var(--ds-highlight, rgba(255, 255, 255, 0.24)),
+    var(--ds-shadow, 0 12px 32px rgba(0, 0, 0, 0.34));
+}
+
+/* 工具条：贴图可能很窄，允许横向滚动而不是撑破窗口 */
+.pin-toolbar {
+  left: 50%;
+  bottom: 8px;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  /* 与截图标注工具栏对齐：gap 4 / padding 6 / 圆角 10 / 实色填充 + 边框 */
+  gap: 4px;
+  max-width: 100%;
+  padding: 6px;
+  border-radius: 10px;
+  background: var(--ds-fill-transient, #262D38);
+  border: 1px solid var(--ds-edge, #3A4351);
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+.pin-toolbar::-webkit-scrollbar {
+  display: none;
+}
+
+.pin-tool,
+.pin-grip {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  /* 与截图 shot-icon-btn 对齐：32×32、圆角 8px */
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--ds-radius-control);
+  background: transparent;
+  /* 文字色跟随主题：浅色窗深字、深色窗浅字，与截图的 shot-text 思路一致 */
+  color: var(--text-2, rgba(255, 255, 255, 0.88));
+  cursor: pointer;
+  transition: background 140ms ease, color 140ms ease;
+}
+.pin-grip {
+  cursor: grab;
+  color: rgba(255, 255, 255, 0.55);
+}
+.pin-grip:active {
+  cursor: grabbing;
+}
+.pin-tool:hover:not(:disabled),
+.pin-grip:hover {
+  background: var(--surface-hover, rgba(255, 255, 255, 0.14));
+  color: var(--text-1, #fff);
+}
+.pin-tool.active {
+  border-color: rgba(255, 255, 255, 0.55);
+  background: rgba(255, 255, 255, 0.24);
+  color: #fff;
+}
+.pin-tool:disabled {
+  opacity: 0.32;
+  cursor: default;
+  background: transparent;
+}
+.pin-tool.pin-ok {
+  color: #7cf7b0;
+}
+.pin-tool.pin-cancel {
+  color: #ff9aa2;
+}
+.pin-tool-sep {
+  flex: 0 0 auto;
+  width: 1px;
+  height: 18px;
+  margin: 0 3px;
+  background: var(--ds-edge, rgba(255, 255, 255, 0.18));
+}
+
+/* 颜色 / 线宽：只在支持颜色的工具显示（严格跟随当前工具） */
+.pin-stylebar {
+  left: 50%;
+  /* 工具栏加高到 32px 按钮 + 6px padding 后，样式条上移避免重叠 */
+  bottom: 52px;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  max-width: 100%;
+  padding: 4px 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.pin-stylebar::-webkit-scrollbar {
+  display: none;
+}
+.pin-swatch {
+  flex: 0 0 auto;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid var(--ds-edge, rgba(255, 255, 255, 0.45));
+  cursor: pointer;
+}
+.pin-swatch.active {
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.85);
+}
+.pin-stroke {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--ds-radius-control);
+  background: transparent;
+  cursor: pointer;
+}
+.pin-stroke span {
+  display: block;
+  border-radius: 50%;
+  background: currentColor;
+}
+.pin-stroke.active {
+  border-color: rgba(255, 255, 255, 0.6);
+  background: rgba(255, 255, 255, 0.16);
+}
+
+/* 水印设置面板（R3：水印工具 → 水印设置，不再残留上一个标注的设置） */
+.pin-wm-panel {
+  width: min(480px, 100%);
+  padding: 7px 9px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 11px;
+  color: var(--text-2, rgba(255, 255, 255, 0.88));
+  max-height: calc(100vh - 88px);
+  overflow-y: auto;
+}
+.pin-wm-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.pin-wm-row > span {
+  flex: 0 0 auto;
+  min-width: 46px;
+  color: var(--text-2, rgba(255, 255, 255, 0.68));
+  opacity: 0.78;
+}
+.pin-wm-row > em {
+  flex: 0 0 auto;
+  min-width: 34px;
+  font-style: normal;
+  text-align: right;
+  color: var(--text-2, rgba(255, 255, 255, 0.72));
+}
+.pin-wm-row input[type="range"] {
+  flex: 1 1 auto;
+  min-width: 40px;
+  height: 16px;
+  accent-color: #7cc4ff;
+}
+.pin-wm-row input[type="color"] {
+  flex: 0 0 auto;
+  width: 30px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid var(--ds-edge, rgba(255, 255, 255, 0.3));
+  border-radius: var(--ds-radius-control);
+  background: transparent;
+}
+.pin-wm-row .pin-wm-select {
+  flex: 0 0 auto;
+}
+.pin-wm-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 22px;
+  padding: 0 7px;
+  border: 1px solid var(--ds-edge, rgba(255, 255, 255, 0.28));
+  border-radius: var(--ds-radius-control);
+  background: var(--ds-fill-control, rgba(10, 15, 26, 0.55));
+  color: var(--text-1, #fff);
+  font-size: 11px;
+  outline: none;
+}
+.pin-wm-text:focus {
+  border-color: rgba(124, 196, 255, 0.8);
+}
+.pin-wm-hint {
+  font-size: 10px;
+  color: var(--text-2, rgba(255, 255, 255, 0.5));
+  opacity: 0.72;
+}
+
+/* 文字工具输入框：字形由内联样式控制（与 canvas 绘制同源），
+   自身无边框/底板/阴影/模糊，实时看到底图。glass-surfaces.css 已排除此类。 */
+.pin-text-input {
+  position: absolute;
+  z-index: 6;
+  min-width: 130px;
+  min-height: 30px;
+  max-width: calc(100% - 8px);
+  padding: 0;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  line-height: 1.25;
+  resize: both;
+  outline: none;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  caret-color: currentColor;
+}
+.pin-text-input::placeholder {
+  color: var(--text-2, rgba(255, 255, 255, 0.7));
+  opacity: 0.75;
+}
+
+/* 右键菜单：透明度滑块 */
+.pin-menu {
+  width: min(216px, calc(100vw - 8px));
+}
+.pin-menu-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.pin-menu-opacity-val {
+  padding-right: 4px;
+  color: var(--pm-fg-2);
+  font-variant-numeric: tabular-nums;
+}
+.pin-menu-slider {
+  padding: 2px 8px 6px;
+}
+.pin-menu-slider input[type="range"] {
+  width: 100%;
+  height: 16px;
+  accent-color: var(--accent, #7cc4ff);
+  cursor: pointer;
+}
+
+/* =========================================================
+   贴图窗口实色材质收口（2026-11-24）：去玻璃、选中实心主题块、亮暗两套。
+   ========================================================= */
+html[data-window="pin"] {
+  --ds-blur-control: 0px;
+  --ds-blur-transient: 0px;
+  --ds-saturate: 1;
+  --ds-radius-control: 8px;
+  --ds-radius-panel: 10px;
+}
+html[data-theme="light"][data-window="pin"] {
+  --ds-fill-control: #FFFFFF;
+  --ds-fill-transient: #FFFFFF;
+  --ds-edge: #D8DEE7;
+  --ds-highlight: transparent;
+  --ds-shadow: none;
+  /* 标注工具栏：与截图标注文本同色系（浅色深字 / 深色浅字） */
+  --text-1: #17263D;
+  --text-2: #4A5568;
+  --surface-hover: #EEF2F7;
+}
+html[data-theme="dark"][data-window="pin"] {
+  --ds-fill-control: #2A313D;
+  --ds-fill-transient: #262D38;
+  --ds-edge: #3A4351;
+  --ds-highlight: transparent;
+  --ds-shadow: none;
+  --text-2: #C7D0DC;
+  --surface-hover: #333C49;
+}
+.pin-toolbar,
+.pin-menu-panel,
+.pin-controls,
+.pin-opacity-panel {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  box-shadow: none !important;
+}
+/* 右键菜单：跟随主题 + 保留层次阴影（不参与上面的实色收口） */
+.pin-menu {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+/* 选中工具：实心主题色块 + 对比色文字（accent-text 保证浅/深主题都清晰） */
+.pin-tool.active,
+.pin-menu-opacity button.active {
+  background: var(--accent, #ff3b30) !important;
+  border-color: var(--accent, #ff3b30) !important;
+  color: var(--accent-text, #fff) !important;
+}
+.pin-stroke.active,
+.pin-swatch.active {
+  box-shadow: 0 0 0 2px var(--accent, #ff3b30);
+}
+
+
+/* 大模型 OCR 识别进度：贴在贴图底边的半透明细条，不遮挡图片内容 */
+.pin-vlm-progress {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 22px;
+  z-index: 8;
+  overflow: hidden;
+  pointer-events: none;
+  background: color-mix(in srgb, var(--surface, #fff) 82%, transparent);
+  border-top: 1px solid var(--border, #e2e8e4);
+}
+.pin-vlm-progress-bar {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: color-mix(in srgb, var(--accent, #2f8f6b) 26%, transparent);
+  transition: width 0.3s ease;
+}
+.pin-vlm-progress span {
+  position: relative;
+  display: block;
+  height: 22px;
+  line-height: 22px;
+  padding: 0 8px;
+  font-size: 10.5px;
+  color: var(--text-2, #587066);
+}
+
+/* 大模型 OCR 图上可选文本层：按 det 行框定位，仅文字区域可框选，其余区域照常拖动贴图 */
+.pin-text-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  pointer-events: none;
+}
+.pin-text-line {
+  position: absolute;
+  display: block;
+  pointer-events: auto;
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: text;
+  color: transparent;
+  font-size: 13px;
+  line-height: 1.15;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.pin-text-line::selection {
+  background: color-mix(in srgb, var(--accent, #2f8f6b) 35%, transparent);
+}

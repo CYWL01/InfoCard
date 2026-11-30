@@ -1,0 +1,190 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "InfoCard",
+  "version": "2.0.0",
+  "identifier": "com.infocard.desktop",
+  "build": {
+    "beforeDevCommand": "cmd /c npm run dev",
+    "devUrl": "http://localhost:1420",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "create": false,
+        "title": "InfoCard",
+        "width": 400,
+        "height": 560,
+        "minWidth": 320,
+        "minHeight": 400,
+        "resizable": true,
+        "decorations": false,
+        "transparent": false,
+        "shadow": true,
+        "alwaysOnTop": false,
+        "center": true,
+        "skipTaskbar": false,
+        "visible": false
+      },
+      {
+        "label": "settings",
+        "create": false,
+        "title": "InfoCard 设置",
+        "width": 620,
+        "height": 760,
+        "minWidth": 520,
+        "minHeight": 560,
+        "resizable": true,
+        "decorations": false,
+        "transparent": false,
+        "shadow": true,
+        "alwaysOnTop": false,
+        "center": true,
+        "skipTaskbar": false,
+        "visible": false
+      },
+      {
+        "label": "shot",
+        "create": false,
+        "title": "InfoCard 截图",
+        "width": 400,
+        "height": 300,
+        "minWidth": 1,
+        "minHeight": 1,
+        "resizable": false,
+        "maximizable": false,
+        "minimizable": false,
+        "decorations": false,
+        "transparent": true,
+        "backgroundColor": "#00000000",
+        "shadow": false,
+        "alwaysOnTop": true,
+        "center": false,
+        "focus": false,
+        "skipTaskbar": true,
+        "visible": false
+      },
+      {
+        "label": "pin",
+        "create": false,
+        "title": "InfoCard 贴图",
+        "width": 400,
+        "height": 300,
+        "resizable": false,
+        "maximizable": false,
+        "minimizable": false,
+        "decorations": false,
+        "transparent": true,
+        "backgroundColor": "#00000000",
+        "shadow": false,
+        "alwaysOnTop": true,
+        "center": false,
+        "focus": false,
+        "skipTaskbar": true,
+        "visible": false
+      },
+      {
+        "label": "pin-menu",
+        "create": false,
+        "title": "InfoCard 贴图菜单",
+        "width": 232,
+        "height": 448,
+        "resizable": false,
+        "maximizable": false,
+        "minimizable": false,
+        "decorations": false,
+        "transparent": true,
+        "backgroundColor": "#00000000",
+        "shadow": false,
+        "alwaysOnTop": true,
+        "center": false,
+        "focus": false,
+        "skipTaskbar": true,
+        "visible": false
+      },
+      {
+        "label": "toast",
+        "create": false,
+        "title": "InfoCard Toast",
+        "width": 360,
+        "height": 112,
+        "resizable": false,
+        "maximizable": false,
+        "minimizable": false,
+        "decorations": false,
+        "transparent": true,
+        "backgroundColor": "#00000000",
+        "shadow": false,
+        "alwaysOnTop": true,
+        "center": false,
+        "focus": false,
+        "skipTaskbar": true,
+        "visible": false
+      },
+      {
+        "label": "entry-editor",
+        "create": false,
+        "title": "编辑条目",
+        "width": 860,
+        "height": 620,
+        "minWidth": 520,
+        "minHeight": 400,
+        "resizable": true,
+        "maximizable": true,
+        "minimizable": true,
+        "decorations": false,
+        "transparent": false,
+        "shadow": true,
+        "alwaysOnTop": false,
+        "center": true,
+        "skipTaskbar": false,
+        "visible": false
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; img-src 'self' asset: http://asset.localhost data: blob:; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost http://asset.localhost; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'",
+      "devCsp": "default-src 'self'; img-src 'self' asset: http://asset.localhost https: data: blob:; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost http://asset.localhost https: ws: http://localhost:1420; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'",
+      "assetProtocol": {
+        "enable": true,
+        "scope": [
+          "$TEMP/**",
+          "$APPDATA/com.infocard.desktop/**",
+          "$APPCACHE/**"
+        ]
+      }
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": [
+      "nsis"
+    ],
+    "resources": {
+      "resources/ocr": "ocr",
+      "resources/vlm": "vlm",
+      "../InfoCard官网.html": "InfoCard官网.html"
+    },
+    "publisher": "InfoCard",
+    "category": "Utility",
+    "shortDescription": "企业信息卡片 + 剪贴板管理器",
+    "longDescription": "企业信息卡片管理 + 强大的剪贴板历史管理器,支持亿万级毫秒中文搜索。",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.ico"
+    ],
+    "windows": {
+      "nsis": {
+        "installMode": "perMachine",
+        "languages": [
+          "SimpChinese",
+          "English"
+        ],
+        "template": "nsis/installer.nsi"
+      }
+    }
+  }
+}

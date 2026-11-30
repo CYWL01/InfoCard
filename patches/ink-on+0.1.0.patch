@@ -1,0 +1,13 @@
+diff --git a/node_modules/ink-on/dist-lib/chunks/inference-4T2UM6yg.js b/node_modules/ink-on/dist-lib/chunks/inference-4T2UM6yg.js
+index 4d4a34e..47f64a0 100644
+--- a/node_modules/ink-on/dist-lib/chunks/inference-4T2UM6yg.js
++++ b/node_modules/ink-on/dist-lib/chunks/inference-4T2UM6yg.js
+@@ -392,7 +392,7 @@ function countBracedGroups(tokens) {
+   }
+   return groups;
+ }
+-ort.env.wasm.numThreads = navigator.hardwareConcurrency || 4;
++ort.env.wasm.numThreads = 1; // InfoCard patch: single-thread wasm for Tauri WebView2 (no crossOriginIsolated)
+ ort.env.wasm.simd = true;
+ const DEFAULT_MAX_STEPS = 50;
+ const REPEAT_LIMIT = 3;

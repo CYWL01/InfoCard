@@ -1,0 +1,76 @@
+/* ==========================================================
+   InfoCard · 编辑器内容区可读性层（2026-11-28）
+   ----------------------------------------------------------
+   范围：只作用于编辑器内容承载面（.ee-body）与行号/表格，
+   不影响标题栏 / 工具栏 / 卡片列表的液态玻璃质感。
+
+   B1 磨砂纸面：玻璃模式下把内容承载面提到近实底，壁纸只留极淡影子。
+   B2 表格：表头 / 斑马纹 / 边框略提，格子边界清楚。
+   C  行号：独立实色 gutter + 提对比度 + 加深竖线；可由开关隐藏。
+
+   实现纪律：
+   - 纸面只在 html[data-glass]（玻璃材质）且非实色皮肤下生效；
+     实色皮肤由 solid-skin.css 的实色面板接管，此处不叠加。
+   - 最后导入稳压 glass-clear.css 的 --ds-fill-content 规则。
+   ========================================================== */
+
+/* ---------- B1 玻璃模式：编辑器内容承载面改磨砂纸面 ----------
+   注意：--surface 在玻璃模式本身是 rgba(255,255,255,.2)，
+   不能用 color-mix(surface,...)，必须用独立的高不透明度纸面 token。 */
+html[data-glass]:not([data-surface="solid"])[data-theme="light"] {
+  --ee-paper: rgba(255, 255, 255, .92);
+  --ee-paper-veil: rgba(255, 255, 255, .04);
+}
+html[data-glass]:not([data-surface="solid"])[data-theme="dark"] {
+  --ee-paper: rgba(20, 26, 38, .92);
+  --ee-paper-veil: rgba(255, 255, 255, .03);
+}
+html[data-glass]:not([data-surface="solid"]) .ee-body {
+  /* 92% 不透明纸面：壁纸只留极淡影子，长文/表格不再被背景压花 */
+  background-color: var(--ee-paper) !important;
+  background-image: linear-gradient(var(--ee-paper-veil), var(--ee-paper-veil)) !important;
+  backdrop-filter: blur(var(--ds-blur-content, 20px)) saturate(var(--ds-saturate, 1.3)) !important;
+  -webkit-backdrop-filter: blur(var(--ds-blur-content, 20px)) saturate(var(--ds-saturate, 1.3)) !important;
+}
+
+/* ---------- B2 表格：表头 / 斑马纹 / 边框略提 ---------- */
+/* 表头：底色比原来更实一点，字重保持 600 */
+.rich-editor-host .ProseMirror th {
+  background: color-mix(in srgb, var(--text-2, #587066) 14%, transparent) !important;
+}
+/* 斑马纹：提到 7%，行边界更清楚 */
+.rich-editor-host .ProseMirror tr:nth-child(even) td {
+  background: color-mix(in srgb, var(--text-2, #587066) 7%, transparent) !important;
+}
+/* 单元格边框：用强调色极淡染，边界比纯灰更清楚但不刺眼 */
+.rich-editor-host .ProseMirror th,
+.rich-editor-host .ProseMirror td {
+  border-color: color-mix(in srgb, var(--accent, #2f8f6b) 22%, var(--border, #dbe4df)) !important;
+}
+
+/* ---------- C1-C5 行号：独立实色 gutter + 提对比度 + 加深竖线 ---------- */
+/* 行号数字：text-3 → text-2，去掉 0.85 透明度 */
+.ee-rich-scroll .editor-prosemirror > *::before {
+  color: var(--text-2) !important;
+  opacity: 1 !important;
+  /* 独立实色 gutter 底：壁纸透不上来；高度铺满整块（含多行表格） */
+  height: 100% !important;
+  background-color: var(--ee-gutter-bg, var(--ee-paper, var(--surface))) !important;
+  border-right: 1px solid var(--border-strong, var(--accent)) !important;
+  font-weight: 500;
+}
+/* 内容缩进让出行号栏宽度 */
+.ee-rich-scroll .editor-prosemirror > * {
+  padding-left: calc(var(--ee-line-num-width, 2.4em) + 12px) !important;
+}
+
+/* ---------- C6 隐藏行号：设置开关关闭时 ---------- */
+html[data-show-line-numbers="false"] .ee-rich-scroll .editor-prosemirror {
+  counter-reset: none;
+}
+html[data-show-line-numbers="false"] .ee-rich-scroll .editor-prosemirror > * {
+  padding-left: 0 !important;
+}
+html[data-show-line-numbers="false"] .ee-rich-scroll .editor-prosemirror > *::before {
+  display: none !important;
+}

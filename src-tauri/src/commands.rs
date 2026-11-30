@@ -1,0 +1,3464 @@
+use crate::models::*;
+use crate::state::AppState;
+use crate::clipboard::hash_text;
+use chrono::Utc;
+use std::path::{Path, PathBuf};
+use tauri::Manager;
+use tauri::State;
+use tauri::Emitter;
+
+/// 前端界面语言变化 → 重建托盘菜单（审计 E5：托盘文案跟随 i18n）。
+/// 无托盘或重建失败只记日志，不影响主流程。
+#[tauri::command]
+pub async fn set_shortcuts(app: tauri::AppHandle, shot: String, show: String) -> Result<(), String> {
+    let (sm, sv) = crate::hotkey::parse_shortcut(&shot).ok_or_else(|| format!("无效截图快捷键: {shot}"))?;
+    let (hm, hv) = crate::hotkey::parse_shortcut(&show).ok_or_else(|| format!("无效唤出快捷键: {show}"))?;
+    // 前端已拦截，但 IPC 可绕过：后端再校验一次，避免存下自相矛盾的配置。
+    if (sm, sv) == (hm, hv) {
+        return Err(format!("截图与唤出快捷键不能相同: {show}"));
+    }
+    // 全局钩子里的快捷键立即生效；settings.json 全量读改写放到后台线程，
+    // 不阻塞 UI/IPC。结果通过事件回传，前端据此静默或回滚。
+    crate::hotkey::set_shortcuts(&shot, &show)?;
+    let shot_saved = shot.clone();
+    let show_saved = show.clone();
+    let app_saved = app.clone();
+    let _ = tauri::async_runtime::spawn_blocking(move || {
+        match crate::settings::update(|s| {
+            s.shot_shortcut = shot_saved.clone();
+            s.show_shortcut = show_saved.clone();
+        }) {
+            Ok(_) => {
+                let _ = app_saved.emit("shortcut-save-result", serde_json::json!({ "ok": true }));
+                crate::log::log(&format!("[hotkey] persisted shot={shot_saved:?} show={show_saved:?}"));
+            }
+            Err(e) => {
+                let _ = app_saved.emit(
+                    "shortcut-save-result",
+                    serde_json::json!({ "ok": false, "err": e }),
+                );
+                crate::log::log(&format!("[hotkey] persist fail: {e}"));
+            }
+        }
+    });
+    crate::log::log(&format!("[hotkey] updated shot={:?} show={:?} ({sm},{sv}) ({hm},{hv})", shot, show));
+    Ok(())
+}
+
+#[tauri::command]
+pub fn set_hotkeys_suspended(v: bool) {
+    crate::hotkey::set_suspended(v);
+}
+
+/* ===================== 背景图图库（无限张，V3） ===================== */
+
+/// 图库单张元数据
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+pub struct BackgroundAsset {
+    pub id: String,
+    pub file: String,
+    pub size: i64,
+    /// 用户可重命名的显示名；旧数据为空，展示时回退文件名
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub added_at: i64,
+}
+
+#[derive(Clone, serde::Serialize, serde::Deserialize, Default)]
+struct BackgroundIndex {
+    #[serde(default)]
+    items: Vec<BackgroundAsset>,
+    #[serde(default)]
+    selected_id: String,
+}
+
+fn bg_gallery_dir() -> std::path::PathBuf {
+    let dir = crate::paths::wallpapers_dir().join("gallery");
+    let _ = std::fs::create_dir_all(&dir);
+    dir
+}
+
+fn bg_index_path() -> std::path::PathBuf {
+    bg_gallery_dir().join("index.json")
+}
+
+fn bg_index_load() -> BackgroundIndex {
+    std::fs::read_to_string(bg_index_path())
+        .ok()
+        .and_then(|s| serde_json::from_str::<BackgroundIndex>(&s).ok())
+        .unwrap_or_default()
+}
+
+fn bg_index_save(idx: &BackgroundIndex) -> Result<(), String> {
+    let p = bg_index_path();
+    let tmp = p.with_extension("json.tmp");
+    let data = serde_json::to_string_pretty(idx).map_err(|e| e.to_string())?;
+    std::fs::write(&tmp, data).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, &p).map_err(|e| e.to_string())
+}
+
+fn new_bg_id() -> String {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    format!("bg_{}_{}", Utc::now().timestamp_millis(), SEQ.fetch_add(1, Ordering::Relaxed))
+}
+
+/// 旧单槽位 bg.* 幂等迁移到图库（用 .migrated 标记文件，不依赖 db state）
+fn bg_migrate_legacy() {
+    let dir = crate::paths::wallpapers_dir();
+    let gallery = bg_gallery_dir();
+    let marker = gallery.join(".migrated");
+    if marker.exists() {
+        return;
+    }
+    let mut migrated = false;
+    for name in ["bg.png", "bg.jpg", "bg.webp"] {
+        let src = dir.join(name);
+        if !src.exists() {
+            continue;
+        }
+        if let Ok(bytes) = std::fs::read(&src) {
+            let id = new_bg_id();
+            let ext = name.rsplit('.').next().unwrap_or("png");
+            let file = format!("{id}.{ext}");
+            if std::fs::write(gallery.join(&file), &bytes).is_ok() {
+                let mut idx = bg_index_load();
+                idx.items.push(BackgroundAsset {
+                    id: id.clone(), file, size: bytes.len() as i64,
+                    name: format!("背景 {}", idx.items.len() + 1),
+                    added_at: Utc::now().timestamp_millis(),
+                });
+                if idx.selected_id.is_empty() {
+                    idx.selected_id = id;
+                }
+                let _ = bg_index_save(&idx);
+                migrated = true;
+            }
+        }
+        let _ = std::fs::remove_file(&src);
+    }
+    let _ = std::fs::write(&marker, b"1");
+    if migrated {
+        crate::log::log("[bg] legacy bg.* migrated into gallery");
+    }
+}
+
+fn bg_selected_path() -> Option<std::path::PathBuf> {
+    let idx = bg_index_load();
+    let item = idx.items.iter().find(|x| x.id == idx.selected_id)
+        .or_else(|| idx.items.first())?;
+    Some(bg_gallery_dir().join(&item.file))
+}
+
+/// 保存用户导入的背景图（无限张）：追加到图库并设为当前，返回选中图绝对路径。
+#[tauri::command]
+pub fn save_background_image(
+    app: tauri::AppHandle,
+    data_b64: String,
+    ext: String,
+    version: i64,
+    name: Option<String>,
+) -> Result<String, String> {
+    use base64::Engine as _;
+
+    bg_migrate_legacy();
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(data_b64.as_bytes())
+        .map_err(|e| format!("decode image: {e}"))?;
+    if bytes.is_empty() {
+        return Err("图片为空".into());
+    }
+    if bytes.len() > 20 * 1024 * 1024 {
+        return Err("图片超过 20MB，请先压缩".into());
+    }
+    // 魔数校验：非图片即使后缀正确也拒绝，避免把垃圾文件铺到背景层。
+    let is_png = bytes.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]);
+    let is_jpg = bytes.starts_with(&[0xFF, 0xD8, 0xFF]);
+    let is_webp = bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP";
+    if !is_png && !is_jpg && !is_webp {
+        return Err("不是有效的 PNG/JPEG/WebP 图片".into());
+    }
+    let ext_norm = match ext.to_ascii_lowercase().as_str() {
+        "png" if is_png => "png",
+        "webp" if is_webp => "webp",
+        "jpg" | "jpeg" if is_jpg => "jpg",
+        // 后缀与魔数不一致时以魔数为准，保证落盘文件可被 WebView 解码。
+        _ if is_png => "png",
+        _ if is_webp => "webp",
+        _ => "jpg",
+    };
+
+    let id = new_bg_id();
+    let file = format!("{id}.{ext_norm}");
+    let path = bg_gallery_dir().join(&file);
+    std::fs::write(&path, &bytes).map_err(|e| format!("write image: {e}"))?;
+    let mut idx = bg_index_load();
+    let display_name = name.map(|n| n.trim().to_string()).filter(|n| !n.is_empty())
+        .unwrap_or_else(|| format!("背景 {}", idx.items.len() + 1));
+    idx.items.push(BackgroundAsset {
+        id: id.clone(), file, size: bytes.len() as i64,
+        name: display_name, added_at: Utc::now().timestamp_millis(),
+    });
+    idx.selected_id = id.clone();
+    bg_index_save(&idx)?;
+
+    let image_path = path.to_string_lossy().to_string();
+    let _ = app.emit("bg-changed", serde_json::json!({
+        "kind": "image", "imagePath": image_path, "version": version,
+    }));
+    crate::log::log(&format!("[bg] added {} -> {} (total {})", id, path.display(), idx.items.len()));
+    Ok(image_path)
+}
+
+/// 列出图库全部背景图，供前端缩略图网格点选。
+#[tauri::command]
+pub fn list_backgrounds() -> Result<serde_json::Value, String> {
+    bg_migrate_legacy();
+    let idx = bg_index_load();
+    let mut files = Vec::new();
+    for it in &idx.items {
+        files.push(serde_json::json!({
+            "id": it.id, "file": it.file, "size": it.size, "name": it.name, "added_at": it.added_at,
+            "path": bg_gallery_dir().join(&it.file).to_string_lossy().to_string(),
+        }));
+    }
+    Ok(serde_json::json!({ "items": files, "selected_id": idx.selected_id }))
+}
+
+#[tauri::command]
+pub fn select_background(app: tauri::AppHandle, id: String, version: i64) -> Result<(), String> {
+    let mut idx = bg_index_load();
+    if !idx.items.iter().any(|x| x.id == id) {
+        return Err("背景图不存在".into());
+    }
+    idx.selected_id = id;
+    bg_index_save(&idx)?;
+    if let Some(p) = bg_selected_path() {
+        let _ = app.emit("bg-changed", serde_json::json!({
+            "kind": "image", "imagePath": p.to_string_lossy().to_string(), "version": version,
+        }));
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn delete_background(app: tauri::AppHandle, id: String, version: i64) -> Result<(), String> {
+    let mut idx = bg_index_load();
+    let pos = idx.items.iter().position(|x| x.id == id).ok_or("背景图不存在")?;
+    let file = idx.items[pos].file.clone();
+    let _ = std::fs::remove_file(bg_gallery_dir().join(&file));
+    idx.items.remove(pos);
+    if idx.selected_id == id {
+        idx.selected_id = idx.items.first().map(|x| x.id.clone()).unwrap_or_default();
+    }
+    bg_index_save(&idx)?;
+    match bg_selected_path() {
+        Some(p) => {
+            let _ = app.emit("bg-changed", serde_json::json!({
+                "kind": "image", "imagePath": p.to_string_lossy().to_string(), "version": version,
+            }));
+        }
+        None => {
+            let _ = app.emit("bg-changed", serde_json::json!({
+                "kind": "preset", "imagePath": null, "version": version,
+            }));
+        }
+    }
+    Ok(())
+}
+
+/// 重命名背景图（仅改显示名，不动文件名）。
+#[tauri::command]
+pub fn rename_background(id: String, name: String) -> Result<(), String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err("名称不能为空".into());
+    }
+    if name.chars().count() > 60 {
+        return Err("名称不能超过 60 个字符".into());
+    }
+    let mut idx = bg_index_load();
+    let item = idx.items.iter_mut().find(|x| x.id == id).ok_or("背景图不存在")?;
+    item.name = name.to_string();
+    bg_index_save(&idx)
+}
+
+/// 清空整个自定义背景图库（含索引），回退预设。
+#[tauri::command]
+pub fn clear_background_image(app: tauri::AppHandle, version: i64) -> Result<(), String> {
+    let dir = bg_gallery_dir();
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::create_dir_all(&dir);
+    let _ = app.emit("bg-changed", serde_json::json!({
+        "kind": "preset", "imagePath": null, "version": version,
+    }));
+    Ok(())
+}
+
+/// 当前数据根（安装根 data\ 或设置里指定的绝对路径）。
+#[tauri::command]
+pub fn get_data_root() -> Result<String, String> {
+    Ok(crate::paths::data_root().to_string_lossy().to_string())
+}
+
+/// 设置自定义数据根；空字符串 = 回到安装根 data\。重启后生效。
+#[tauri::command]
+pub fn set_data_root(path: String) -> Result<String, String> {
+    let root = crate::paths::set_custom_root(&path)?;
+    Ok(root.to_string_lossy().to_string())
+}
+
+/// 编辑器插图落盘：解码 base64 → images 目录 → 返回相对 key（文件名）。
+/// 文档里只存相对 key，导出时前端据此读回二进制。
+#[tauri::command]
+pub fn save_editor_image(_app: tauri::AppHandle, data_b64: String, ext: String) -> Result<String, String> {
+    use base64::Engine as _;
+
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(data_b64.as_bytes())
+        .map_err(|e| format!("decode image: {e}"))?;
+    if bytes.is_empty() {
+        return Err("图片为空".into());
+    }
+    // 4MB 上限（v4 第 9 节约束）
+    if bytes.len() > 4 * 1024 * 1024 {
+        return Err("图片超过 4MB，请先压缩".into());
+    }
+    let is_png = bytes.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]);
+    let is_jpg = bytes.starts_with(&[0xFF, 0xD8, 0xFF]);
+    let is_gif = bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a");
+    let is_webp = bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP";
+    let ext_norm = if is_png { "png" } else if is_jpg { "jpg" } else if is_gif { "gif" } else if is_webp { "webp" } else {
+        return Err("仅支持 PNG/JPEG/GIF/WEBP 图片".into());
+    };
+    let _ = ext; // 以魔数为准
+
+    let images_dir = crate::paths::images_dir();
+    std::fs::create_dir_all(&images_dir).map_err(|e| format!("创建图片目录失败: {e}"))?;
+
+    // 文件名：时间戳 + 随机后缀，避免覆盖
+    use std::time::{SystemTime, UNIX_EPOCH};
+    let ts = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis();
+    let key = format!("ic_edit_{}.{}", ts, ext_norm);
+    std::fs::write(images_dir.join(&key), &bytes).map_err(|e| format!("写入图片失败: {e}"))?;
+    crate::log::log(&format!("[editor] saved image -> {key}"));
+    Ok(key)
+}
+
+/// 按 key 读取 images 目录里的图片，返回 dataURL（供导出器内联）。
+#[tauri::command]
+pub fn read_editor_image(key: String) -> Result<String, String> {
+    use base64::Engine as _;
+    // 防目录穿越：只允许纯文件名
+    if key.contains('/') || key.contains('\\') || key.contains("..") {
+        return Err("非法图片 key".into());
+    }
+    let path = crate::paths::images_dir().join(&key);
+    let bytes = std::fs::read(&path).map_err(|e| format!("读取图片失败: {e}"))?;
+    if bytes.len() > 8 * 1024 * 1024 {
+        return Err("图片过大".into());
+    }
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("png").to_ascii_lowercase();
+    let mime = match ext.as_str() {
+        "png" => "image/png",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        _ => "image/jpeg",
+    };
+    let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
+    Ok(format!("data:{mime};base64,{b64}"))
+}
+
+#[tauri::command]
+pub fn get_shortcuts() -> Result<(String, String), String> {
+    Ok((crate::hotkey::shot_shortcut(), crate::hotkey::show_shortcut()))
+}
+
+#[tauri::command]
+pub fn set_ui_lang(app: tauri::AppHandle, lang: String) -> Result<(), String> {
+    let Some(tray) = app.tray_by_id("main-tray") else {
+        return Ok(());
+    };
+    let menu = crate::build_tray_menu(&app, &lang).map_err(|e| e.to_string())?;
+    tray.set_menu(Some(menu)).map_err(|e| e.to_string())?;
+    crate::log::log(&format!("[tray] menu lang={lang}"));
+    Ok(())
+}
+
+/// 通知所有窗口剪贴板数据已变化（编辑/删除/收藏/导入等，供各窗口刷新列表）
+fn notify_clipboard(state: &AppState) {
+    if let Some(app) = state.app_handle.lock().ok().and_then(|g| g.clone()) {
+        let _ = app.emit("clipboard-updated", ());
+    }
+}
+
+#[tauri::command]
+pub fn get_entries(
+    state: State<AppState>,
+    page: Option<i64>,
+    page_size: Option<i64>,
+    kind: Option<String>,
+    favorite_only: Option<bool>,
+    editable_only: Option<bool>,
+    q: Option<String>,
+    tag: Option<String>,
+    cursor_favorite: Option<i64>,
+    cursor_ts: Option<i64>,
+    cursor_id: Option<i64>,
+    date_from: Option<i64>,
+    date_to: Option<i64>,
+    include_days: Option<bool>,
+) -> Result<SearchResult, String> {
+    let page = page.unwrap_or(1).max(1);
+    let ps = page_size.unwrap_or(20);
+    let favorite = favorite_only.unwrap_or(false);
+    let editable = editable_only.unwrap_or(false);
+    let cursor = match (cursor_favorite, cursor_ts, cursor_id) {
+        (Some(p), Some(t), Some(id)) => Some((p, t, id)),
+        _ => None,
+    };
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+    let (entries, total, elapsed_ms) = state
+        .search
+        .search_keyset_range(
+            &db,
+            q.as_deref().unwrap_or(""),
+            kind.as_deref(),
+            favorite,
+            editable,
+            page,
+            ps,
+            tag.as_deref(),
+            cursor,
+            date_from,
+            date_to,
+        )
+        .map_err(|e| e.to_string())?;
+    let kinds = db.kind_counts().map_err(|e| e.to_string())?;
+    // 日期面板的聚合（历史存在日期 + 每日数量）只在显式请求时返回，避免每次翻页都多一次 GROUP BY。
+    let days = if include_days.unwrap_or(false) {
+        Some(db.history_days().map_err(|e| e.to_string())?)
+    } else {
+        None
+    };
+    Ok(SearchResult {
+        entries,
+        total,
+        page,
+        page_size: ps,
+        elapsed_ms,
+        kinds,
+        days,
+    })
+}
+
+#[tauri::command]
+pub fn get_all_tags(state: State<AppState>) -> Result<Vec<(String, i64)>, String> {
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+    db.get_all_tags().map_err(|e| e.to_string())
+}
+
+/// 用系统默认浏览器打开链接。仅允许 http/https/ftp 协议，拒绝其他 scheme（如 javascript:）。
+#[tauri::command]
+pub fn open_url(state: State<AppState>, url: String) -> Result<(), String> {
+    let t = url.trim();
+    let lower = t.to_lowercase();
+    let ok_scheme = lower.starts_with("http://")
+        || lower.starts_with("https://")
+        || lower.starts_with("ftp://");
+    if !ok_scheme {
+        return Err("不支持的链接协议".into());
+    }
+    // 拒绝控制字符与引号，避免注入
+    if t.chars().any(|c| c.is_control() || c == '"') {
+        return Err("非法的链接内容".into());
+    }
+    let _ = state; // 暂无状态依赖
+    crate::clipboard::open_external(t)
+}
+
+/// 打开随应用分发的官网单页（InfoCard官网.html）。
+/// 开发模式优先读项目根目录；安装后读取 bundle 资源目录，并兼容 exe 同级。
+/// 文件名固定、不接受前端传入路径，避免被用于打开任意本地文件。
+#[tauri::command]
+pub fn open_homepage(app: tauri::AppHandle) -> Result<(), String> {
+    const NAME: &str = "InfoCard官网.html";
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if cfg!(debug_assertions) {
+        if let Ok(root) = std::env::var("CARGO_MANIFEST_DIR") {
+            let root = PathBuf::from(root);
+            let project_root = root.parent().unwrap_or(&root);
+            candidates.push(project_root.join(NAME));
+        }
+    }
+    if let Ok(dir) = app.path().resource_dir() {
+        candidates.push(dir.join(NAME));
+        candidates.push(dir.join("resources").join(NAME));
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(parent) = exe.parent() {
+            candidates.push(parent.join(NAME));
+        }
+    }
+    let file = candidates
+        .into_iter()
+        .find(|p| p.is_file())
+        .ok_or_else(|| format!("未找到首页文件：{NAME}"))?;
+    crate::clipboard::open_external(Path::new(&file).to_string_lossy().as_ref())
+}
+
+#[tauri::command]
+pub fn delete_entry(state: State<AppState>, id: i64) -> Result<(), String> {
+    // 先取出图片路径，软删后再回收磁盘文件（审计 B9/B2：删除语义不能只在 DB 里“假删”）
+    let image_path = {
+        let db = state.db.lock().map_err(|e| e.to_string())?;
+        let img = db
+            .entry(id)
+            .map_err(|e| e.to_string())?
+            .and_then(|(_kind, _text, image_path, _files)| image_path);
+        db.delete_entry(id).map_err(|e| e.to_string())?;
+        img
+    };
+    state.search.delete(id).ok();
+    if let Some(p) = image_path {
+        let _ = std::fs::remove_file(&p);
+    }
+    notify_clipboard(&state);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn favorite_entry(state: State<AppState>, id: i64, favorite: bool) -> Result<(), String> {
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+    db.set_favorite(id, favorite).map_err(|e| e.to_string())?;
+    notify_clipboard(&state);
+    Ok(())
+}
+
+/// 清空全部（审计 B2）：语义 = **全删**。
+///
+/// 同步清理三处，避免长时间运行后 DB/索引/磁盘无界增长：
+/// 1. DB：物理 DELETE 所有条目（含收藏），返回被引用的图片路径；
+/// 2. 全文索引：DB 已无行，用 `rebuild_from_db` 删除全部文档并 commit（旧实现只软删 SQL 行，索引永远留着）；
+/// 3. 磁盘：删除 DB 引用过的图片 + 回收 images 目录里的孤儿 `ic_clip_*.png`。
+/// 保留 OCR 模型、配置（settings.json/kv）与备份文件，不动 `ocr/`、`logs/` 等目录。
+#[tauri::command]
+pub fn clear_all(state: State<AppState>) -> Result<(), String> {
+    let image_paths = {
+        let db = state.db.lock().map_err(|e| e.to_string())?;
+        let image_paths = db.clear_all().map_err(|e| e.to_string())?;
+        // 搜索索引同步清空：DB 已无行，重建即“删除全部文档 + commit”。
+        // （search.rs 不在本批可改范围，复用现有 rebuild_from_db 完成清空）
+        if let Err(e) = state.search.rebuild_from_db(&db) {
+            crate::log::log(&format!("[clear_all] 清空搜索索引失败: {e}"));
+        }
+        image_paths
+    };
+
+    let mut removed = 0usize;
+    for p in &image_paths {
+        if std::fs::remove_file(p).is_ok() {
+            removed += 1;
+        }
+    }
+    // DB 已清空 → 当前无任何引用，images 目录里的 ic_clip_* 视为孤儿。
+    // 但要保护“刚写入、DB 尚未插入”的图片（捕获线程正在处理），避免清空与捕获并发
+    // 导致条目存在但图片已被删。这里把近 120s 内修改过的文件视为受保护。
+    let images_dir = crate::paths::images_dir();
+    let mut protected: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let cutoff = std::time::SystemTime::now()
+        .checked_sub(std::time::Duration::from_secs(120))
+        .unwrap_or(std::time::UNIX_EPOCH);
+    if let Ok(rd) = std::fs::read_dir(&images_dir) {
+        for ent in rd.flatten() {
+            let p = ent.path();
+            let is_own = p
+                .file_name()
+                .and_then(|n| n.to_str())
+                .map(|n| n.starts_with("ic_clip_"))
+                .unwrap_or(false);
+            if !is_own {
+                continue;
+            }
+            let recent = ent
+                .metadata()
+                .and_then(|m| m.modified())
+                .map(|t| t >= cutoff)
+                .unwrap_or(false);
+            if recent {
+                protected.insert(p.to_string_lossy().into_owned());
+            }
+        }
+    }
+    removed += crate::paths::gc_orphan_images(&images_dir, &protected);
+    crate::log::log(&format!(
+        "[clear_all] 已清空全部：条目 + 搜索索引 + 图片({removed} 个)"
+    ));
+    notify_clipboard(&state);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn get_entry_text(state: State<AppState>, id: i64) -> Result<Option<String>, String> {
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+    db.entry(id)
+        .map_err(|e| e.to_string())
+        .map(|opt| opt.and_then(|(_kind, text, _img, _files)| text))
+}
+
+/// 用 VS Code 编辑代码条目：写入临时的 <id>.<ext> 文件，打开编辑器等待关闭，
+/// 读回内容并更新数据库（含搜索索引）。
+/// 用语言检测模型的结果更新条目的语言（kind 变为 code:{lang}），同步搜索索引，返回新 kind。
+#[tauri::command]
+pub fn set_entry_kind(state: State<AppState>, id: i64, lang: String) -> Result<String, String> {
+    if lang.is_empty()
+        || lang.len() > 40
+        || !lang
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.')
+    {
+        return Err("非法的语言名".to_string());
+    }
+    let (kind, text, _img, _files) = state
+        .db
+        .lock()
+        .map_err(|e| e.to_string())?
+        .entry(id)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "条目不存在".to_string())?;
+    if !kind.starts_with("code") {
+        return Err("该条目不是代码类型".to_string());
+    }
+    let new_kind = format!("code:{lang}");
+    {
+        let db = state.db.lock().map_err(|e| e.to_string())?;
+        db.set_kind(id, &new_kind).map_err(|e| e.to_string())?;
+    }
+    let t = text.unwrap_or_default();
+    state
+        .search
+        .upsert(id, &new_kind, &t, "")
+        .map_err(|e| e.to_string())?;
+    state.search.commit().ok();
+    notify_clipboard(&state);
+    Ok(new_kind)
+}
+
+/// 编辑器加载的内容
+#[derive(serde::Serialize)]
+pub struct EntryContent {
+    pub kind: String,
+    pub text: String,
+    pub html: Option<String>,
+    pub image_path: Option<String>,
+}
+
+/// 读取条目类型、文本与 HTML 源码（内嵌编辑器加载用）
+#[tauri::command]
+pub fn get_entry_content(
+    state: State<AppState>,
+    id: i64,
+) -> Result<EntryContent, String> {
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+    let row = db
+        .entry(id)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "条目不存在".to_string())?;
+    let (kind, _text, _img, _files) = row;
+    let image_path = _img;
+    let (text, html) = db
+        .get_content(id)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "条目不存在或已被删除".to_string())?;
+    Ok(EntryContent { kind, text, html, image_path })
+}
+
+#[tauri::command]
+pub fn get_entry(state: State<AppState>, id: i64) -> Result<Option<crate::models::ClipboardEntry>, String> {
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+    db.get_entry_full(id).map_err(|e| e.to_string())
+}
+
+/// 保存内嵌编辑器结果：更新 text/html，重新分类 kind，同步 hash 与搜索索引。
+/// 返回生效的条目 id：若保存后内容与既有行完全一致，则合并到该行并返回其 id。
+#[tauri::command]
+pub fn save_entry_text(
+    state: State<AppState>,
+    id: i64,
+    text: String,
+    html: Option<String>,
+    lock_kind: Option<bool>,
+) -> Result<i64, String> {
+    let new_hash = crate::clipboard::hash_text(&text);
+    let now = Utc::now().timestamp_millis();
+    let new_kind;
+    let new_tags;
+    {
+        let db = state.db.lock().map_err(|e| e.to_string())?;
+        let source = db
+            .get_source(id)
+            .map_err(|e| e.to_string())?
+            .unwrap_or_default();
+        let original_kind = db
+            .entry(id)
+            .map_err(|e| e.to_string())?
+            .map(|r| r.0)
+            .unwrap_or_default();
+        // 令牌类型锁定（策略 A）：token 编辑保存后强制沿用原类型，
+        // 不因富文本 HTML 或代码特征被重新判成 rich/code。
+        new_kind = if lock_kind.unwrap_or(false) && original_kind == "token" {
+            "token".to_string()
+        } else {
+            crate::clipboard::classify_kind(&text, html.as_deref(), &source)
+        };
+        let tags_vec = crate::clipboard::classify_tags(&text, html.as_deref(), &new_kind, &source);
+        new_tags = serde_json::to_string(&tags_vec).unwrap_or_else(|_| "[]".into());
+        // 内容已被另一行占用 → 合并：删除当前行，刷新幸存行后返回其 id
+        if let Some(other_id) = db
+            .find_id_by_hash_excluding(&new_hash, id)
+            .map_err(|e| e.to_string())?
+        {
+            db.delete_entry(id).map_err(|e| e.to_string())?;
+            let _ = db.touch_entry(other_id, now);
+            drop(db);
+            state.search.delete(id).ok();
+            let _ = state.search.commit();
+            notify_clipboard(&state);
+            return Ok(other_id);
+        }
+        db.update_entry_content_hash(
+            id,
+            &text,
+            html.as_deref(),
+            text.len() as i64,
+            &new_kind,
+            &new_hash,
+            &new_tags,
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    state
+        .search
+        .upsert(id, &new_kind, &text, html.as_deref().unwrap_or(""))
+        .map_err(|e| e.to_string())?;
+    state.search.commit().map_err(|e| e.to_string())?;
+    notify_clipboard(&state);
+    Ok(id)
+}
+
+#[tauri::command]
+pub fn paste_entry(state: State<AppState>, id: i64, mode: Option<String>) -> Result<bool, String> {
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+    let row = db
+        .entry(id)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "条目不存在".to_string())?;
+    let (kind, text, image_path, files_json) = row;
+    let mode = mode.as_deref().unwrap_or("paste");
+
+    if kind == "image" {
+        if let Some(path) = image_path {
+            match mode {
+                "path" => crate::clipboard::write_text_to_clipboard(&path),
+                "filename" => {
+                    let name = std::path::Path::new(&path)
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| path.clone());
+                    crate::clipboard::write_text_to_clipboard(&name)
+                }
+                _ => crate::clipboard::write_image_to_clipboard(&path),
+            };
+        }
+    } else if kind == "file" && mode == "file" {
+        if let Some(json) = files_json {
+            let files: Vec<String> = serde_json::from_str(&json).unwrap_or_default();
+            let refs: Vec<&str> = files.iter().map(|s| s.as_str()).collect();
+            crate::clipboard::write_file_drop_to_clipboard(&refs);
+        }
+    } else if mode == "path" || mode == "filename" {
+        crate::clipboard::write_text_to_clipboard(text.as_deref().unwrap_or(""));
+    } else {
+        crate::clipboard::write_text_to_clipboard(text.as_deref().unwrap_or(""));
+    }
+
+    let target = state.target_hwnd.load(std::sync::atomic::Ordering::SeqCst);
+    if target != 0 {
+        // 列表已写剪贴板后，向目标窗口发送粘贴
+        return Ok(crate::paste::paste_into(target));
+    }
+    Ok(false)
+}
+
+/// 仅复制到系统剪贴板(不向任何窗口输入),供"复制"按钮使用
+#[tauri::command]
+pub fn copy_entry(state: State<AppState>, id: i64) -> Result<bool, String> {
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+    let row = db
+        .entry(id)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "条目不存在".to_string())?;
+    let (kind, text, image_path, files_json) = row;
+    if kind == "image" {
+        if let Some(path) = image_path {
+            crate::clipboard::write_image_to_clipboard(&path);
+        }
+    } else if kind == "file" {
+        if let Some(json) = files_json {
+            let files: Vec<String> = serde_json::from_str(&json).unwrap_or_default();
+            let refs: Vec<&str> = files.iter().map(|s| s.as_str()).collect();
+            crate::clipboard::write_file_drop_to_clipboard(&refs);
+        }
+    } else {
+        crate::clipboard::write_text_to_clipboard(text.as_deref().unwrap_or(""));
+    }
+    Ok(true)
+}
+
+#[tauri::command]
+pub fn record_target(state: State<AppState>) -> Result<(), String> {
+    crate::paste::record_target_window(&state.target_hwnd);
+    Ok(())
+}
+
+/// 把任意文本写入系统剪贴板并向目标窗口粘贴；不写入剪贴板历史
+#[tauri::command]
+pub fn paste_text(state: State<AppState>, text: String) -> Result<bool, String> {
+    if !crate::clipboard::write_text_to_clipboard(&text) {
+        return Err("写入剪贴板失败".into());
+    }
+    let target = state.target_hwnd.load(std::sync::atomic::Ordering::SeqCst);
+    if target != 0 {
+        return Ok(crate::paste::paste_into(target));
+    }
+    Ok(true)
+}
+
+#[tauri::command]
+pub fn add_manual_clipboard(state: State<AppState>, text: String, kind: Option<String>) -> Result<i64, String> {
+    let kind = kind.unwrap_or_else(|| "text".into());
+    let hash = hash_text(&text);
+    let ts = Utc::now().timestamp_millis();
+    let tags_vec = crate::clipboard::classify_tags(&text, None, &kind, "手动");
+    let tags_json = serde_json::to_string(&tags_vec).unwrap_or_else(|_| "[]".into());
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+    let id = db
+        .upsert_entry(&kind, &hash, Some(&text), None, None, None, "手动", ts, text.len() as i64, &tags_json)
+        .map_err(|e| e.to_string())?
+        .unwrap_or_else(|| db.ids_by_hash(&hash).unwrap_or(Some(0)).unwrap_or(0));
+    drop(db);
+    state.search.upsert(id, &kind, &text, "").ok();
+    state.search.commit().ok();
+    Ok(id)
+}
+
+#[tauri::command]
+pub fn import_files(state: State<AppState>, paths: Vec<String>) -> Result<i64, String> {
+    let text = paths.join("\n");
+    let hash = hash_text(&text);
+    let files_json = serde_json::to_string(&paths).map_err(|e| e.to_string())?;
+    let ts = Utc::now().timestamp_millis();
+    let tags_vec = crate::clipboard::classify_tags(&text, None, "file", "拖入");
+    let tags_json = serde_json::to_string(&tags_vec).unwrap_or_else(|_| "[]".into());
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+    let id = db
+        .upsert_entry("file", &hash, Some(&text), None, None, Some(&files_json), "拖入", ts, text.len() as i64, &tags_json)
+        .map_err(|e| e.to_string())?
+        .unwrap_or_else(|| db.ids_by_hash(&hash).unwrap_or(Some(0)).unwrap_or(0));
+    drop(db);
+    state.search.upsert(id, "file", &text, "").ok();
+    state.search.commit().ok();
+    notify_clipboard(&state);
+    Ok(id)
+}
+
+#[tauri::command]
+pub fn get_settings(_state: State<AppState>) -> Result<serde_json::Value, String> {
+    let s = crate::settings::load();
+    Ok(serde_json::json!({
+        "mask_sensitive": s.mask_sensitive,
+        "autohide": s.autohide,
+        "winv_takeover": s.winv_takeover,
+        "ocr_lang": s.ocr_lang,
+        "autostart": crate::autostart::is_enabled(),
+        "default_watermark_id": s.default_watermark_id,
+        "default_watermark_mode": s.default_watermark_mode,
+        "clipboard_w": s.clipboard_w,
+        "clipboard_h": s.clipboard_h,
+        "infocard_narrow_w": s.infocard_narrow_w,
+        "infocard_narrow_h": s.infocard_narrow_h,
+        "infocard_wide_w": s.infocard_wide_w,
+        "infocard_wide_h": s.infocard_wide_h,
+    }))
+}
+
+#[tauri::command]
+pub fn set_settings(
+    app: tauri::AppHandle,
+    _state: State<AppState>,
+    mask_sensitive: Option<bool>,
+    autohide: Option<bool>,
+    winv_takeover: Option<bool>,
+    ocr_lang: Option<String>,
+    default_watermark_id: Option<String>,
+    default_watermark_mode: Option<String>,
+    clipboard_w: Option<i64>,
+    clipboard_h: Option<i64>,
+    infocard_narrow_w: Option<i64>,
+    infocard_narrow_h: Option<i64>,
+    infocard_wide_w: Option<i64>,
+    infocard_wide_h: Option<i64>,
+) -> Result<(), String> {
+    if let Some(v) = &default_watermark_mode {
+        if v != "tile" && v != "single" {
+            return Err(format!("无效的水印默认模式: {v}"));
+        }
+    }
+    // 窗口尺寸范围校验：宽 320..=3840，高 400..=2160（逻辑像素）
+    for (label, w, h) in [
+        ("剪贴板", clipboard_w, clipboard_h),
+        ("信息卡片窄列", infocard_narrow_w, infocard_narrow_h),
+        ("信息卡片宽版", infocard_wide_w, infocard_wide_h),
+    ] {
+        if let Some(w) = w {
+            if !(320..=3840).contains(&w) {
+                return Err(format!("{label}宽度需在 320–3840 之间"));
+            }
+        }
+        if let Some(h) = h {
+            if !(400..=2160).contains(&h) {
+                return Err(format!("{label}高度需在 400–2160 之间"));
+            }
+        }
+    }
+    if let Some(w) = winv_takeover {
+        // 先写注册表，失败则不落盘（开关由调用方回滚 UI）
+        crate::winv::apply(w)?;
+        crate::settings::update(|s| s.winv_takeover = w)?;
+        crate::hotkey::WINV_TAKEOVER.store(w, std::sync::atomic::Ordering::Relaxed);
+    }
+    crate::settings::update(|s| {
+        if let Some(v) = mask_sensitive {
+            s.mask_sensitive = v;
+        }
+        if let Some(v) = autohide {
+            s.autohide = v;
+        }
+        if let Some(v) = ocr_lang {
+            s.ocr_lang = v;
+        }
+        if let Some(v) = default_watermark_id {
+            s.default_watermark_id = v;
+        }
+        if let Some(v) = default_watermark_mode {
+            s.default_watermark_mode = v;
+        }
+        if let Some(v) = clipboard_w {
+            s.clipboard_w = Some(v);
+        }
+        if let Some(v) = clipboard_h {
+            s.clipboard_h = Some(v);
+        }
+        if let Some(v) = infocard_narrow_w {
+            s.infocard_narrow_w = Some(v);
+        }
+        if let Some(v) = infocard_narrow_h {
+            s.infocard_narrow_h = Some(v);
+        }
+        if let Some(v) = infocard_wide_w {
+            s.infocard_wide_w = Some(v);
+        }
+        if let Some(v) = infocard_wide_h {
+            s.infocard_wide_h = Some(v);
+        }
+    })?;
+    let _ = app.emit("wm-changed", ());
+    Ok(())
+}
+
+/// 开机自启：直接写/删 HKCU Run 键（真实状态以注册表为准，不进 settings.json）
+#[tauri::command]
+pub fn set_autostart(_state: State<AppState>, enable: bool) -> Result<bool, String> {
+    crate::log::log(&format!("[autostart] set {enable}"));
+    crate::autostart::set(enable)?;
+    Ok(crate::autostart::is_enabled())
+}
+
+/// 前端诊断日志（release 下 webview console 不可见，经此落盘）
+#[tauri::command]
+pub fn log_line(msg: String) {
+    crate::log::log(&format!("[js] {msg}"));
+    if msg.contains("App mounted label=main") {
+        crate::MAIN_PAGE_LOADED.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+    if msg.contains("App visible label=main") {
+        crate::MAIN_VISIBLE.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+#[tauri::command]
+pub fn get_last_export_at(state: State<AppState>) -> Result<Option<String>, String> {
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+    Ok(db.kv_get("last_export_at").ok().flatten())
+}
+
+/* ===== 备份导出进度 / 取消（V3） ===== */
+use std::sync::atomic::{AtomicBool, Ordering};
+static BACKUP_CANCEL: AtomicBool = AtomicBool::new(false);
+
+#[tauri::command]
+pub fn cancel_backup() {
+    BACKUP_CANCEL.store(true, Ordering::SeqCst);
+    crate::log::log("[backup] cancel requested");
+}
+
+fn backup_cancelled() -> bool {
+    BACKUP_CANCEL.load(Ordering::SeqCst)
+}
+
+fn emit_backup_progress(app: &tauri::AppHandle, done: usize, total: usize, phase: &str) {
+    let _ = app.emit("backup-progress", serde_json::json!({
+        "phase": phase, "done": done, "total": total,
+        "percent": if total == 0 { 100 } else { (done * 100 / total).min(100) },
+    }));
+}
+
+/// 备份面板统计：各类数量/体积 + 按 kind 细分（水印细分图片/文字）。只读、不构造完整 JSON。
+#[tauri::command]
+pub fn get_backup_stats(state: State<AppState>) -> Result<BackupStats, String> {
+    let mut s = BackupStats::default();
+
+    // 1. 剪贴板条目：按 kind 细分 + 图片字节
+    {
+        let db = state.db.lock().map_err(|e| e.to_string())?;
+        let conn = db.conn();
+        let mut stmt = conn
+            .prepare("SELECT kind, text, html, image_path, COALESCE(files_json,'') FROM entries WHERE deleted=0")
+            .map_err(|e| e.to_string())?;
+        let rows = stmt.query_map([], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?,
+                r.get::<_, Option<String>>(2)?, r.get::<_, Option<String>>(3)?,
+                r.get::<_, String>(4)?))
+        }).map_err(|e| e.to_string())?;
+        use std::collections::BTreeMap;
+        let mut by_kind: BTreeMap<String, (i64, i64)> = BTreeMap::new();
+        for row in rows {
+            let (kind, text, html, image_path, files_json) = row.map_err(|e| e.to_string())?;
+            let mut bytes = text.map(|x| x.len() as i64).unwrap_or(0)
+                + html.map(|x| x.len() as i64).unwrap_or(0)
+                + files_json.len() as i64;
+            if let Some(p) = image_path {
+                if let Ok(m) = std::fs::metadata(&p) { bytes += (m.len() as i64) * 4 / 3; }
+            }
+            let e = by_kind.entry(kind).or_insert((0, 0));
+            e.0 += 1; e.1 += bytes;
+        }
+        let kind_label = |k: &str| -> String {
+            match k {
+                "text" => "文本".into(), "rich" => "富文本".into(), "rtf" => "富文本".into(),
+                "image" => "图片".into(), "file" => "文件".into(), "url" => "链接".into(),
+                "netdisk" => "网盘".into(), "email" => "邮箱".into(), "phone" => "电话".into(),
+                "token" => "令牌".into(), "code" => "代码".into(),
+                k if k.starts_with("code:") => "代码".into(),
+                other => other.to_string(),
+            }
+        };
+        for (k, (c, b)) in by_kind {
+            s.entries.parts.push(SubStat { key: k.clone(), label: kind_label(&k), count: c, bytes: b });
+        }
+        s.entries.parts.sort_by(|a, b| b.count.cmp(&a.count));
+        s.entries.count = s.entries.parts.iter().map(|p| p.count).sum();
+        s.entries.bytes = s.entries.parts.iter().map(|p| p.bytes).sum();
+    }
+
+    // 2. 信息卡片
+    {
+        let db = state.db.lock().map_err(|e| e.to_string())?;
+        if let Ok(rows) = db.list_cards() {
+            s.cards.count = rows.len() as i64;
+            s.cards.bytes = rows.iter().map(|(_id, data, name, _)| {
+                name.len() as i64 + data.len() as i64
+            }).sum();
+            s.cards.parts.push(SubStat {
+                key: "card".into(), label: "信息卡片".into(),
+                count: s.cards.count, bytes: s.cards.bytes,
+            });
+        }
+    }
+
+    // 3. 水印：图片文件数 / 文字数 + 各自体积
+    {
+        let dir = crate::paths::images_dir().join("watermarks");
+        let list: Vec<serde_json::Value> = std::fs::read_to_string(dir.join("index.json"))
+            .ok().and_then(|x| serde_json::from_str(&x).ok()).unwrap_or_default();
+        let mut img_count = 0i64; let mut img_bytes = 0i64;
+        let mut txt_count = 0i64; let mut txt_bytes = 0i64;
+        for wm in &list {
+            let kind = wm.get("kind").and_then(|v| v.as_str()).unwrap_or("");
+            let meta = serde_json::to_string(wm).map(|x| x.len() as i64).unwrap_or(0);
+            if kind == "image" {
+                img_count += 1;
+                if let Some(f) = wm.get("file").and_then(|v| v.as_str()) {
+                    if let Ok(m) = std::fs::metadata(dir.join(f)) { img_bytes += m.len() as i64; }
+                }
+                img_bytes += meta;
+            } else {
+                txt_count += 1;
+                txt_bytes += meta;
+            }
+        }
+        s.watermarks.parts.push(SubStat { key: "file".into(), label: "图片水印".into(), count: img_count, bytes: img_bytes });
+        s.watermarks.parts.push(SubStat { key: "text".into(), label: "文字水印".into(), count: txt_count, bytes: txt_bytes });
+        s.watermarks.count = img_count + txt_count;
+        s.watermarks.bytes = img_bytes + txt_bytes;
+    }
+
+    // 4. 背景图库
+    {
+        bg_migrate_legacy();
+        let idx = bg_index_load();
+        s.background.count = idx.items.len() as i64;
+        s.background.bytes = idx.items.iter().map(|x| {
+            let disk = std::fs::metadata(bg_gallery_dir().join(&x.file)).map(|m| m.len() as i64).unwrap_or(x.size);
+            disk * 4 / 3
+        }).sum();
+        s.background.parts.push(SubStat {
+            key: "custom".into(), label: "自定义背景".into(),
+            count: s.background.count, bytes: s.background.bytes,
+        });
+    }
+
+    Ok(s)
+}
+
+/// v4 备份导出：四类可选（剪贴板 / 信息卡片 / 水印 / 背景图）。
+/// options 中未勾选的类别，对应字段整个不写入 JSON。
+#[tauri::command]
+pub fn export_backup(
+    app: tauri::AppHandle,
+    state: State<AppState>,
+    options: Option<serde_json::Value>,
+) -> Result<String, String> {
+    use base64::Engine as _;
+    const MAX_IMAGE: usize = 20 * 1024 * 1024;
+    BACKUP_CANCEL.store(false, Ordering::SeqCst);
+    emit_backup_progress(&app, 0, 1, "start");
+    let opt = options.unwrap_or_else(|| {
+        serde_json::json!({"entries":true,"cards":true,"watermarks":true,"background":true})
+    });
+    let pick = |k: &str| opt.get(k).and_then(|v| v.as_bool()).unwrap_or(true);
+    let want_entries = pick("entries");
+    let want_cards = pick("cards");
+    let want_watermarks = pick("watermarks");
+    let want_background = pick("background");
+
+    let mut root = serde_json::json!({
+        "type": "infocard",
+        "version": 4,
+        "exported_at": Utc::now().to_rfc3339(),
+        "options": {
+            "entries": want_entries,
+            "cards": want_cards,
+            "watermarks": want_watermarks,
+            "background": want_background,
+        },
+    });
+
+    if want_entries {
+        let db = state.db.lock().map_err(|e| e.to_string())?;
+        let entries: Vec<(ClipboardEntry, String)> = {
+            let conn = db.conn();
+            let mut stmt = conn
+                .prepare(
+                    "SELECT id, kind, text, html, image_path, files_json, source, ts, favorite, size, COALESCE(tags, '[]'), hash FROM entries WHERE deleted=0 ORDER BY ts DESC",
+                )
+                .map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map([], |r| {
+                    let tags_json: String = r.get(10)?;
+                    let tags: Vec<String> = serde_json::from_str(&tags_json).unwrap_or_default();
+                    let hash: String = r.get(11)?;
+                    Ok((ClipboardEntry {
+                        id: r.get(0)?, kind: r.get(1)?, text: r.get(2)?, html: r.get(3)?,
+                        image_path: r.get(4)?,
+                        files: serde_json::from_str::<Vec<String>>(&r.get::<_, String>(5).unwrap_or_default()).ok(),
+                        file_names: None, source: r.get(6)?, ts: r.get(7)?,
+                        favorite: r.get::<_, i64>(8)? != 0, size: r.get(9)?,
+                        snippet: String::new(), tags,
+                    }, hash))
+                })
+                .map_err(|e| e.to_string())?;
+            let mut v = Vec::new();
+            for r in rows { v.push(r.map_err(|e| e.to_string())?); }
+            v
+        };
+        let mut data = Vec::with_capacity(entries.len());
+        let total_entries = entries.len();
+        for (idx, (e, hash)) in entries.into_iter().enumerate() {
+            if backup_cancelled() {
+                let _ = app.emit("backup-progress", serde_json::json!({"phase":"cancelled"}));
+                return Err("导出已取消".into());
+            }
+            if idx % 5 == 0 || idx + 1 == total_entries {
+                emit_backup_progress(&app, idx + 1, total_entries, "entries");
+            }
+            let mut j = serde_json::to_value(&e).unwrap_or_default();
+            // hash 必须随备份导出：导入时按内容重算会与库中旧算法 hash 不一致，导致重复插入。
+            j["hash"] = serde_json::json!(hash);
+            // 九字段原样保真（ClipboardEntry 已含 favorite/tags/size/ts/files）
+            if let Some(path) = &e.image_path {
+                if let Ok(bytes) = std::fs::read(path) {
+                    if bytes.len() <= MAX_IMAGE {
+                        j["image_data"] = serde_json::json!(
+                            base64::engine::general_purpose::STANDARD.encode(bytes)
+                        );
+                    }
+                }
+            }
+            // 富文本插图：扫描 html 里的 ic_edit_* 文件名，逐个内嵌
+            if let Some(html) = &e.html {
+                let mut inline = serde_json::Map::new();
+                let mut pos = 0usize;
+                while let Some(idx) = html[pos..].find("ic_edit_") {
+                    let start = pos + idx;
+                    let rest = &html[start..];
+                    let end = rest.find(|c: char| c == '"' || c == '\'' || c == '<' || c.is_whitespace())
+                        .unwrap_or(rest.len());
+                    let key = &rest[..end];
+                    if !key.is_empty() && !inline.contains_key(key) {
+                        let p = crate::paths::images_dir().join(key);
+                        if let Ok(bytes) = std::fs::read(&p) {
+                            if bytes.len() <= MAX_IMAGE {
+                                inline.insert(key.to_string(), serde_json::json!(
+                                    base64::engine::general_purpose::STANDARD.encode(bytes)
+                                ));
+                            }
+                        }
+                    }
+                    pos = start + end.max(1);
+                }
+                if !inline.is_empty() {
+                    j["inline_images"] = serde_json::Value::Object(inline);
+                }
+            }
+            data.push(j);
+        }
+        root["entries"] = serde_json::Value::Array(data);
+    }
+
+    if want_cards {
+        let db = state.db.lock().map_err(|e| e.to_string())?;
+        let rows = db.list_cards().map_err(|e| e.to_string())?;
+        let cards: Vec<serde_json::Value> = rows
+            .into_iter()
+            .filter_map(|(id, data, name, ts)| {
+                let v: serde_json::Value = serde_json::from_str(&data).ok()?;
+                Some(serde_json::json!({
+                    "name": name, "updated_at": ts, "data": v, "id": id,
+                }))
+            })
+            .collect();
+        root["cards"] = serde_json::Value::Array(cards);
+    }
+
+    if want_watermarks {
+        let mut arr = Vec::new();
+        let dir = crate::paths::images_dir().join("watermarks");
+        if let Ok(index) = std::fs::read_to_string(dir.join("index.json")) {
+            if let Ok(list) = serde_json::from_str::<Vec<serde_json::Value>>(&index) {
+                for wm in list {
+                    let mut j = wm.clone();
+                    if let Some(file) = wm.get("file").and_then(|v| v.as_str()) {
+                        if let Ok(bytes) = std::fs::read(dir.join(file)) {
+                            if bytes.len() <= MAX_IMAGE {
+                                j["data"] = serde_json::json!(
+                                    base64::engine::general_purpose::STANDARD.encode(bytes)
+                                );
+                            }
+                        }
+                    }
+                    arr.push(j);
+                }
+            }
+        }
+        root["watermarks"] = serde_json::Value::Array(arr);
+        let s = crate::settings::load();
+        root["watermark_settings"] = serde_json::json!({
+            "default_watermark_id": s.default_watermark_id,
+            "default_watermark_mode": s.default_watermark_mode,
+        });
+    }
+
+    if want_background {
+        bg_migrate_legacy();
+        let idx = bg_index_load();
+        let mut arr = Vec::new();
+        let mut compat = None;
+        for (i, it) in idx.items.iter().enumerate() {
+            if let Ok(bytes) = std::fs::read(bg_gallery_dir().join(&it.file)) {
+                if bytes.len() > MAX_IMAGE {
+                    let _ = state.app_handle.lock().map(|g| {
+                        if let Some(h) = g.as_ref() {
+                            let _ = h.emit("backup-progress", serde_json::json!({
+                                "phase": "warning", "done": i + 1, "total": idx.items.len(),
+                                "message": format!("第 {} 张背景图超过 20MB 已跳过", i + 1),
+                            }));
+                        }
+                    });
+                    continue;
+                }
+                let data = base64::engine::general_purpose::STANDARD.encode(&bytes);
+                arr.push(serde_json::json!({
+                    "id": it.id, "file": it.file, "name": it.name, "data": data.clone(),
+                }));
+                if it.id == idx.selected_id && compat.is_none() {
+                    compat = Some(serde_json::json!({
+                        "file": it.file, "data": data,
+                    }));
+                }
+            }
+        }
+        root["backgrounds"] = serde_json::Value::Array(arr);
+        root["background_selected"] = serde_json::json!(idx.selected_id);
+        // 兼容字段：放当前选中图给旧版程序读
+        if let Some(v) = compat { root["background"] = v; }
+    }
+
+    emit_backup_progress(&app, 1, 1, "done");
+    root.to_string().pipe(Ok)
+}
+
+trait Pipe: Sized {
+    fn pipe<F, R>(self, f: F) -> R
+    where
+        F: FnOnce(Self) -> R,
+    {
+        f(self)
+    }
+}
+impl<T> Pipe for T {}
+
+#[tauri::command]
+pub fn import_backup(state: State<AppState>, json: String) -> Result<ImportResult, String> {
+    use base64::Engine as _;
+    use crate::models::{ImportFailure, ImportResult};
+    // 备份导入上限：避免超大 JSON 一次性撑爆内存、长时间占用数据库锁。
+    const MAX_JSON_BYTES: usize = 256 * 1024 * 1024;
+    const MAX_ENTRIES: usize = 100_000;
+    const MAX_IMAGE: usize = 20 * 1024 * 1024;
+    if json.len() > MAX_JSON_BYTES {
+        return Err(format!(
+            "备份文件过大（{} MB），上限 {} MB",
+            json.len() / (1024 * 1024),
+            MAX_JSON_BYTES / (1024 * 1024)
+        ));
+    }
+    let payload: BackupPayload = serde_json::from_str(&json).map_err(|e| e.to_string())?;
+    let is_v4 = payload.version >= 4;
+    let entries: Vec<serde_json::Value> = if is_v4 {
+        payload.entries.clone().unwrap_or_default()
+    } else {
+        payload.data.clone()
+            .and_then(|v| serde_json::from_value(v).ok())
+            .unwrap_or_default()
+    };
+    if entries.len() > MAX_ENTRIES {
+        return Err(format!("备份条目过多（{} 条），上限 {} 条", entries.len(), MAX_ENTRIES));
+    }
+
+    let mut res = ImportResult::default();
+    let images_dir = crate::paths::images_dir();
+    let _ = std::fs::create_dir_all(&images_dir);
+    let decode = |raw: Option<&str>| -> Option<Vec<u8>> {
+        let raw = raw?;
+        let bytes = base64::engine::general_purpose::STANDARD.decode(raw.trim()).ok()?;
+        if bytes.is_empty() || bytes.len() > MAX_IMAGE { return None; }
+        Some(bytes)
+    };
+
+    // ---------- 1. 剪贴板条目 ----------
+    for (idx, item) in entries.iter().enumerate() {
+        let name: String = item.get("text").and_then(|v| v.as_str()).unwrap_or("").chars().take(30).collect();
+        let kind = item.get("kind").and_then(|v| v.as_str()).unwrap_or("text").to_string();
+        let text = item.get("text").and_then(|v| v.as_str()).map(|s| s.to_string());
+        let html = item.get("html").and_then(|v| v.as_str()).map(|s| s.to_string());
+        let ts = item.get("ts").and_then(|v| v.as_i64()).unwrap_or_else(|| Utc::now().timestamp_millis());
+        let source = item.get("source").and_then(|v| v.as_str()).unwrap_or("导入").to_string();
+        let favorite = item.get("favorite").and_then(|v| v.as_bool()).unwrap_or(false);
+        let size = item.get("size").and_then(|v| v.as_i64())
+            .unwrap_or_else(|| text.as_ref().map(|t| t.len() as i64).unwrap_or(0));
+        let tags = item.get("tags").cloned().unwrap_or_else(|| serde_json::json!([]));
+        // v4 保真 tags：原样序列化；v3 保持重分类
+        let tags_json = if is_v4 {
+            serde_json::to_string(&tags).unwrap_or_else(|_| "[]".into())
+        } else {
+            let v = crate::clipboard::classify_tags(text.as_deref().unwrap_or(""), html.as_deref(), &kind, &source);
+            serde_json::to_string(&v).unwrap_or_else(|_| "[]".into())
+        };
+        let files_json: Option<String> = item.get("files").and_then(|v| v.as_array()).map(|arr| {
+            let list: Vec<String> = arr.iter().filter_map(|x| x.as_str().map(|s| s.to_string())).collect();
+            serde_json::to_string(&list).unwrap_or_else(|_| "[]".into())
+        }).filter(|s| s != "[]");
+
+        let oversize = |raw: Option<&str>| -> bool {
+            raw.and_then(|s| base64::engine::general_purpose::STANDARD.decode(s.trim()).ok())
+                .map(|b| b.len() > MAX_IMAGE).unwrap_or(false)
+        };
+
+        let image_data_raw = item.get("image_data").and_then(|v| v.as_str());
+        let image_bytes = decode(image_data_raw);
+        if oversize(image_data_raw) {
+            res.failed += 1;
+            res.failures.push(ImportFailure { index: idx as i64, name: name.clone(), reason: "图片超过 20MB 已跳过".into() });
+        }
+        let hash = item.get("hash").and_then(|v| v.as_str()).filter(|s| !s.is_empty())
+            .map(|s| s.to_string())
+            .or_else(|| {
+                if kind == "image" { image_bytes.as_ref().map(|b| crate::clipboard::hash_bytes(b)) }
+                else { text.as_deref().or(files_json.as_deref()).map(crate::clipboard::hash_text) }
+            });
+        let Some(hash) = hash else {
+            res.skipped += 1;
+            continue;
+        };
+        let image_path: Option<String> = if let Some(bytes) = image_bytes {
+            let safe: String = hash.chars().take(40).collect();
+            let path = images_dir.join(format!("ic_clip_import_{safe}.{}",
+                if bytes.starts_with(&[0x89, b'P', b'N', b'G']) { "png" }
+                else if bytes.starts_with(b"GIF8") { "gif" }
+                else if bytes.len() >= 12 && &bytes[..4] == b"RIFF" { "webp" }
+                else { "jpg" }));
+            std::fs::write(&path, bytes).ok().map(|_| path.to_string_lossy().to_string())
+        } else {
+            item.get("image_path").and_then(|v| v.as_str())
+                .filter(|p| std::path::Path::new(p).is_file()).map(|p| p.to_string())
+        };
+        if kind == "image" && image_path.is_none() {
+            res.skipped += 1;
+            continue;
+        }
+
+        // 同 hash 已存在：只补空图片路径，不更新 ts/source/tags/favorite
+        let db = state.db.lock().map_err(|e| e.to_string())?;
+        let new_id = db.import_entry(
+            &kind, &hash, text.as_deref(), html.as_deref(), image_path.as_deref(),
+            files_json.as_deref(), &source, ts, size, &tags_json, favorite, is_v4,
+        ).map_err(|e| e.to_string())?;
+        match new_id {
+            Some(id) => {
+                drop(db);
+                state.search.upsert(id, &kind, text.as_deref().unwrap_or(""), html.as_deref().unwrap_or("")).ok();
+                res.added += 1;
+            }
+            None => res.skipped += 1,
+        }
+
+        // 富文本插图写回（独立文件，不改变 entries 计数）
+        if is_v4 {
+            if let Some(inline) = item.get("inline_images").and_then(|v| v.as_object()) {
+                for (key, val) in inline {
+                    if key.contains('/') || key.contains('\\') || key.contains("..") { continue; }
+                    if let Some(b64) = val.as_str() {
+                        if let Some(bytes) = decode(Some(b64)) {
+                            let _ = std::fs::write(images_dir.join(key), bytes);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    state.search.commit().ok();
+
+    // ---------- 2. 信息卡片（按 name 合并） ----------
+    if let Some(cards) = &payload.cards {
+        for (idx, card) in cards.iter().enumerate() {
+            let name = card.get("name").and_then(|v| v.as_str()).unwrap_or("");
+            if name.is_empty() { res.skipped += 1; continue; }
+            let data = card.get("data").cloned().unwrap_or_else(|| serde_json::json!({}));
+            let data_str = serde_json::to_string(&data).unwrap_or_else(|_| "{}".into());
+            let ts = card.get("updated_at").and_then(|v| v.as_i64()).unwrap_or_else(|| Utc::now().timestamp_millis());
+            let db = state.db.lock().map_err(|e| e.to_string())?;
+            match db.card_id_by_name(name).map_err(|e| e.to_string())? {
+                Some(id) => {
+                    if let Err(e) = db.upsert_card(Some(id), &data_str, name, ts) {
+                        res.failed += 1;
+                        res.failures.push(ImportFailure { index: idx as i64, name: name.into(), reason: e.to_string() });
+                    } else { res.cards_updated += 1; }
+                }
+                None => {
+                    if let Err(e) = db.upsert_card(None, &data_str, name, ts) {
+                        res.failed += 1;
+                        res.failures.push(ImportFailure { index: idx as i64, name: name.into(), reason: e.to_string() });
+                    } else { res.cards_added += 1; }
+                }
+            }
+        }
+    }
+
+    // ---------- 3. 水印（元数据 + 图片文件） ----------
+    if let Some(watermarks) = &payload.watermarks {
+        let wm_dir = crate::paths::images_dir().join("watermarks");
+        let _ = std::fs::create_dir_all(&wm_dir);
+        let mut existing: Vec<serde_json::Value> = std::fs::read_to_string(wm_dir.join("index.json"))
+            .ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+        for (idx, wm) in watermarks.iter().enumerate() {
+            let id = wm.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            if id.is_empty() {
+                res.failed += 1;
+                res.failures.push(ImportFailure { index: idx as i64, name: "水印".into(), reason: "缺少 id".into() });
+                continue;
+            }
+            let mut j = wm.clone();
+            j.as_object_mut().map(|o| { o.remove("data"); o.remove("data_url"); });
+            if let (Some(file), Some(b64)) = (
+                wm.get("file").and_then(|v| v.as_str()),
+                wm.get("data").and_then(|v| v.as_str()),
+            ) {
+                if !file.contains('/') && !file.contains('\\') && !file.contains("..") {
+                    if let Some(bytes) = decode(Some(b64)) {
+                        let _ = std::fs::write(wm_dir.join(file), bytes);
+                    }
+                }
+            }
+            if let Some(pos) = existing.iter().position(|x| x.get("id").and_then(|v| v.as_str()) == Some(&id)) {
+                existing[pos] = j;
+            } else {
+                existing.push(j);
+            }
+        }
+        let tmp = wm_dir.join("index.json.tmp");
+        if serde_json::to_string_pretty(&existing).ok()
+            .and_then(|s| std::fs::write(&tmp, s).ok())
+            .and_then(|_| std::fs::rename(&tmp, wm_dir.join("index.json")).ok()).is_none() {
+            res.failed += 1;
+            res.failures.push(ImportFailure { index: -1, name: "水印索引".into(), reason: "写入 index.json 失败".into() });
+        }
+        if let Some(ws) = &payload.watermark_settings {
+            let id = ws.get("default_watermark_id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let mode = ws.get("default_watermark_mode").and_then(|v| v.as_str()).unwrap_or("tile").to_string();
+            let _ = crate::settings::update(|s| {
+                s.default_watermark_id = id;
+                s.default_watermark_mode = mode;
+            });
+        }
+    }
+
+    // ---------- 4. 背景图（图库：按 id/file 合并，只增不删） ----------
+    bg_migrate_legacy();
+    {
+        let mut idx = bg_index_load();
+        let mut added_bg = 0i64;
+        let mut selected = payload.background_selected.clone().unwrap_or_default();
+
+        // 新格式：backgrounds 数组
+        if let Some(list) = &payload.backgrounds {
+            for (i, item) in list.iter().enumerate() {
+                let file = item.get("file").and_then(|v| v.as_str()).unwrap_or("");
+                let id = item.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                if file.is_empty() || file.contains('/') || file.contains('\\') || file.contains("..") {
+                    res.failed += 1;
+                    res.failures.push(ImportFailure { index: i as i64, name: "背景图".into(), reason: "文件名非法".into() });
+                    continue;
+                }
+                let exists = idx.items.iter().any(|x| x.file == file || (!id.is_empty() && x.id == id));
+                if exists { continue; } // 只增不删
+                let bytes = match decode(item.get("data").and_then(|v| v.as_str())) {
+                    Some(b) => b,
+                    None => {
+                        res.failed += 1;
+                        res.failures.push(ImportFailure { index: i as i64, name: "背景图".into(), reason: "图片超过 20MB 或解码失败".into() });
+                        continue;
+                    }
+                };
+                if let Err(e) = std::fs::write(bg_gallery_dir().join(file), &bytes) {
+                    res.failed += 1;
+                    res.failures.push(ImportFailure { index: i as i64, name: "背景图".into(), reason: e.to_string() });
+                    continue;
+                }
+                let import_name = item.get("name").and_then(|v| v.as_str())
+                    .map(|n| n.to_string()).filter(|n| !n.is_empty())
+                    .unwrap_or_else(|| file.to_string());
+                idx.items.push(BackgroundAsset {
+                    id: if id.is_empty() { new_bg_id() } else { id },
+                    file: file.to_string(), size: bytes.len() as i64,
+                    name: import_name, added_at: Utc::now().timestamp_millis(),
+                });
+                added_bg += 1;
+            }
+        } else if let Some(bg) = &payload.background {
+            // 兼容旧 v4：单对象 background
+            let file = bg.get("file").and_then(|v| v.as_str()).unwrap_or("");
+            if !file.is_empty() && ["bg.png", "bg.jpg", "bg.webp"].contains(&file) {
+                let new_file = format!("{}.{}", new_bg_id(), file.rsplit('.').next().unwrap_or("png"));
+                if let Some(bytes) = decode(bg.get("data").and_then(|v| v.as_str())) {
+                    if std::fs::write(bg_gallery_dir().join(&new_file), &bytes).is_ok() {
+                        if selected.is_empty() { selected = new_bg_id(); }
+                        let id = if selected.is_empty() { new_bg_id() } else { selected.clone() };
+                        idx.items.push(BackgroundAsset {
+                            id: id.clone(), file: new_file, size: bytes.len() as i64,
+                            name: bg.get("name").and_then(|v| v.as_str())
+                                .map(|n| n.to_string()).filter(|n| !n.is_empty())
+                                .unwrap_or_else(|| file.to_string()),
+                            added_at: Utc::now().timestamp_millis(),
+                        });
+                        if selected.is_empty() { selected = id; }
+                        added_bg += 1;
+                    }
+                }
+            }
+        }
+
+        // 选中态：优先备份指定，否则保持现有/第一张
+        if !selected.is_empty() && idx.items.iter().any(|x| x.id == selected) {
+            idx.selected_id = selected;
+        } else if idx.selected_id.is_empty() {
+            idx.selected_id = idx.items.first().map(|x| x.id.clone()).unwrap_or_default();
+        }
+        if bg_index_save(&idx).is_err() {
+            res.failed += 1;
+            res.failures.push(ImportFailure { index: -1, name: "背景图索引".into(), reason: "写入 index.json 失败".into() });
+        }
+        crate::log::log(&format!("[import] backgrounds added={} total={}", added_bg, idx.items.len()));
+    }
+
+    // 记录导出时间（备份提醒用）
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+    let _ = db.kv_set("last_export_at", &Utc::now().to_rfc3339());
+    notify_clipboard(&state);
+    Ok(res)
+}
+
+// ---------------- 信息卡片 ----------------
+
+#[tauri::command]
+pub fn list_cards(state: State<AppState>) -> Result<CardList, String> {
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+    let rows = db.list_cards().map_err(|e| e.to_string())?;
+    let total = rows.len() as i64;
+    let cards = rows
+        .into_iter()
+        .filter_map(|(id, data, _name, _ts)| {
+            let mut c: CompanyCard = serde_json::from_str(&data).ok()?;
+            c.id = Some(id);
+            Some(c)
+        })
+        .collect();
+    Ok(CardList { cards, total })
+}
+
+#[tauri::command]
+pub fn get_card(state: State<AppState>, id: i64) -> Result<Option<CompanyCard>, String> {
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+    if let Some((_id, val, _name, _ts)) = db.get_card(id).map_err(|e| e.to_string())? {
+        let mut c: CompanyCard = serde_json::from_value(val).map_err(|e| e.to_string())?;
+        c.id = Some(id);
+        Ok(Some(c))
+    } else {
+        Ok(None)
+    }
+}
+
+#[tauri::command]
+pub fn save_card(state: State<AppState>, card: CompanyCard) -> Result<i64, String> {
+    let id = card.id;
+    let data = serde_json::to_string(&card).map_err(|e| e.to_string())?;
+    let name = card.company.name.clone();
+    let ts = Utc::now().timestamp_millis();
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+    db.upsert_card(id, &data, &name, ts).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn delete_card(state: State<AppState>, id: i64) -> Result<(), String> {
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+    db.delete_card(id).map_err(|e| e.to_string())
+}
+
+// ---------------- 窗口控制 ----------------
+
+/// 只恢复用户保存的尺寸，不改变位置/居中（供页面尺寸记忆使用）。
+#[tauri::command]
+pub fn set_main_size(app: tauri::AppHandle, width: f64, height: f64) -> Result<(), String> {
+    use tauri::Manager;
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.set_size(tauri::LogicalSize::new(width, height));
+    }
+    Ok(())
+}
+
+/// 剪贴板页：恢复窄窗口，并把窗口放回之前(切去信息卡片前)的位置
+#[tauri::command]
+pub fn set_narrow(state: State<AppState>, width: f64, height: f64) -> Result<(), String> {
+    let app = state.app_handle.lock().map_err(|e| e.to_string())?;
+    if let Some(h) = app.as_ref() {
+        use tauri::Manager;
+        if let Some(win) = h.get_webview_window("main") {
+            let _ = win.set_size(tauri::LogicalSize::new(width, height));
+            let restore = state.clip_restore_pos.lock().map_err(|e| e.to_string())?;
+            if let Some((x, y)) = *restore {
+                let _ = win.set_position(tauri::PhysicalPosition::new(x, y));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// 信息卡片页：记住剪贴板位置 → 放大 → 屏幕居中
+#[tauri::command]
+pub fn set_wide(state: State<AppState>, width: f64, height: f64) -> Result<(), String> {
+    let app = state.app_handle.lock().map_err(|e| e.to_string())?;
+    if let Some(h) = app.as_ref() {
+        use tauri::Manager;
+        if let Some(win) = h.get_webview_window("main") {
+            if let Ok(pos) = win.outer_position() {
+                let mut g = state.clip_restore_pos.lock().map_err(|e| e.to_string())?;
+                *g = Some((pos.x, pos.y));
+            }
+            let _ = win.set_size(tauri::LogicalSize::new(width, height));
+            let _ = win.center();
+        }
+    }
+    Ok(())
+}
+
+/// 独立设置窗口：显示、取消最小化、聚焦并强制重绘
+#[tauri::command]
+pub fn open_settings(state: State<AppState>) -> Result<(), String> {
+    let app = state.app_handle.lock().map_err(|e| e.to_string())?;
+    if let Some(h) = app.as_ref() {
+        use tauri::Manager;
+        // 设置打开期间主窗保持可见（禁用失焦自动隐藏），并贴主窗右侧
+        if let Some(main) = h.get_webview_window("main") {
+            crate::MAIN_TOPMOST_BEFORE_SETTINGS.store(
+                main.is_always_on_top().unwrap_or(false),
+                std::sync::atomic::Ordering::SeqCst,
+            );
+            let _ = main.show();
+            // 层级交给「点谁谁在最上」：打开设置时不再把主窗钉在顶层，
+            // 否则设置窗永远被主窗压住，用户点设置也抬不起来。
+            let _ = main.set_always_on_top(false);
+        }
+        if let Some(win) = h.get_webview_window("settings") {
+            crate::SETTINGS_VISIBLE.store(true, std::sync::atomic::Ordering::SeqCst);
+            let _ = win.show();
+            let _ = win.unminimize();
+            crate::place_settings_beside_main(h);
+            let _ = win.set_focus();
+            crate::nudge_repaint(&win);
+        }
+    }
+    Ok(())
+}
+
+/// 隐藏设置窗口（保留 webview 状态，再次打开秒显）
+#[tauri::command]
+pub fn hide_settings(state: State<AppState>) -> Result<(), String> {
+    let app = state.app_handle.lock().map_err(|e| e.to_string())?;
+    if let Some(h) = app.as_ref() {
+        use tauri::Manager;
+        if let Some(win) = h.get_webview_window("settings") {
+            crate::SETTINGS_VISIBLE.store(false, std::sync::atomic::Ordering::SeqCst);
+            crate::restore_main_topmost(h);
+            let _ = win.hide();
+        }
+    }
+    Ok(())
+}
+
+/* ============ 条目编辑器 / 图片预览 独立窗口 ============
+ * 窗口在 tauri.conf.json 中 create:false，启动时由 from_config 统一创建，
+ * 命令只负责传递编辑目标 + 显示/隐藏，避免运行时建窗竞态。
+ */
+/// 编辑器当前目标条目 id（0 = 无）
+static EDITOR_TARGET: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+/// 测试种子是否已注入（进程内去重，前端 localStorage 也有一层）
+static SEEDED_ONCE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// 编辑器/预览窗是否打开（打开期间主窗不执行失焦自动隐藏）
+pub(crate) static OVERLAY_VISIBLE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[tauri::command]
+pub fn open_entry_editor(state: State<AppState>, id: i64) -> Result<(), String> {
+    EDITOR_TARGET.store(id, std::sync::atomic::Ordering::SeqCst);
+    OVERLAY_VISIBLE.store(true, std::sync::atomic::Ordering::SeqCst);
+    let app = state.app_handle.lock().map_err(|e| e.to_string())?;
+    if let Some(h) = app.as_ref() {
+        use tauri::Manager;
+        if let Some(win) = h.get_webview_window("entry-editor") {
+            let _ = win.unminimize();
+            let _ = win.show();
+            let _ = win.set_focus();
+            // 后端精确投递到目标窗口：前端 emit 在 WebView2 下跨窗口不可靠，
+            // 由后端发事件保证编辑器页面（长期监听）一定收到拉取信号。
+            let _ = h.emit_to("entry-editor", "editor-open", ());
+        } else {
+            crate::log::log("[editor] entry-editor 窗口不存在");
+        }
+    }
+    crate::log::log(&format!("[editor] open id={id}"));
+    Ok(())
+}
+
+/// 编辑器窗口挂载后取走目标 id（取后清空，避免重复打开旧内容）
+#[tauri::command]
+pub fn editor_take_target() -> Option<i64> {
+    let id = EDITOR_TARGET.swap(0, std::sync::atomic::Ordering::SeqCst);
+    if id > 0 { Some(id) } else { None }
+}
+
+#[tauri::command]
+pub fn close_entry_editor(state: State<AppState>) -> Result<(), String> {
+    EDITOR_TARGET.store(0, std::sync::atomic::Ordering::SeqCst);
+    OVERLAY_VISIBLE.store(false, std::sync::atomic::Ordering::SeqCst);
+    use tauri::Manager;
+    let app = state.app_handle.lock().map_err(|e| e.to_string())?;
+    if let Some(h) = app.as_ref() {
+        if let Some(win) = h.get_webview_window("entry-editor") {
+            let _ = win.hide();
+        }
+    }
+    Ok(())
+}
+
+/// 一次性注入各类型测试历史：只 INSERT，绝不 clear_all。
+/// release 构建直接返回错误（示例数据仅供开发/验收）；是否注入由 DB 侧的
+/// `kv.demo_seeded_v1` / `total_count()` 判定，前端 localStorage 不参与。
+pub fn reset_test_history(state: &AppState) -> Result<i64, String> {
+    if !cfg!(debug_assertions) {
+        return Err("示例数据仅 debug 构建可用".into());
+    }
+    // 磁盘标记强制注入（不再清空历史）：前端 localStorage 可能被历史版本写过。
+    let marker = crate::paths::data_root().join("force_reseed");
+    let forced = marker.exists();
+
+    // DB 侧判定：已有数据或已标记注入过就跳过，绝不覆盖用户历史。
+    {
+        let db = state.db.lock().map_err(|e| e.to_string())?;
+        let seeded = db.kv_get("demo_seeded_v1").ok().flatten().is_some();
+        let total = db.total_count().unwrap_or(0);
+        if !forced && (seeded || total > 0) {
+            crate::log::log(&format!(
+                "[seed] 跳过：seeded={seeded}, total={total}"
+            ));
+            return Ok(0);
+        }
+    }
+    if !forced && SEEDED_ONCE.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        return Ok(0);
+    }
+    SEEDED_ONCE.store(true, std::sync::atomic::Ordering::SeqCst);
+
+    // 准备一张测试图片：复制内置 128x128 图标到 images 目录
+    let images_dir = crate::paths::images_dir();
+    let _ = std::fs::create_dir_all(&images_dir);
+    let test_img = images_dir.join("ic_clip_test_sample.png");
+    let bundled = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("icons/128x128.png");
+    if let Ok(bytes) = std::fs::read(&bundled) {
+        let _ = std::fs::write(&test_img, bytes);
+    }
+    let test_img_str = test_img.to_string_lossy().into_owned();
+
+    // 再准备一张大图样例：验证“贴图画面过大时自动等比缩小到工作区内”。
+    let large_img = images_dir.join("ic_clip_test_large.png");
+    let big_w = 2400u32;
+    let big_h = 1500u32;
+    let big = image::RgbaImage::from_fn(big_w, big_h, |x, y| {
+        image::Rgba([
+            (x % 256) as u8,
+            (y % 256) as u8,
+            ((x + y) % 256) as u8,
+            255,
+        ])
+    });
+    if image::save_buffer(
+        &large_img,
+        big.as_raw(),
+        big_w,
+        big_h,
+        image::ColorType::Rgba8,
+    )
+    .is_err()
+    {
+        // 生成失败不影响其他样例
+    }
+    let large_img_str = large_img.to_string_lossy().into_owned();
+
+    // (kind, text, html, image_path, files_json, source)
+    let samples: Vec<(&str, &str, Option<&str>, Option<&str>, Option<&str>, &str)> = vec![
+        ("text", "这是一条普通文本历史记录，用于测试双击编辑。", None, None, None, "测试"),
+        ("rich", "加粗与标题的富文本样例", Some("<h2>富文本样例</h2><p>这一段包含 <strong>加粗</strong> 与 <em>斜体</em>，双击可用富文本编辑器打开。</p>"), None, None, "测试"),
+        ("email", "zhangsan@example.com", None, None, None, "测试"),
+        ("phone", "13800138000", None, None, None, "测试"),
+        ("url", "https://www.microsoft.com/zh-cn/", None, None, None, "测试"),
+        ("netdisk", "https://pan.baidu.com/s/1abcdefg 提取码: 8k2m", None, None, None, "测试"),
+        ("code:javascript", "function greet(name) {\n  const msg = `Hello, ${name}!`;\n  console.log(msg);\n  return msg;\n}", None, None, None, "测试"),
+        ("code:python", "def add(a, b):\n    # 计算两数之和\n    result = a + b\n    print(result)\n    return result", None, None, None, "测试"),
+        ("token", "示例令牌（非真实凭证）ghp_XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX", None, None, None, "测试"),
+        ("token", "示例凭证（非真实）Authorization: Bearer eyJXXXXXXXX.XXXXXXXX.XXXXXXXX", None, None, None, "测试"),
+        ("image", "", None, Some(&test_img_str), None, "测试"),
+        ("image", "", None, Some(&large_img_str), None, "测试"),
+        ("file", "C:\\Users\\Public\\Documents\\report.pdf\nC:\\Users\\Public\\Documents\\notes.txt", None, None, Some("[\"C:\\\\Users\\\\Public\\\\Documents\\\\report.pdf\",\"C:\\\\Users\\\\Public\\\\Documents\\\\notes.txt\"]"), "测试"),
+        ("text", "$$\\frac{a+b}{2} \\geq \\sqrt{ab}$$", None, None, None, "测试"),
+    ];
+
+    let now = Utc::now().timestamp_millis();
+    let mut count = 0i64;
+    {
+        let db = state.db.lock().map_err(|e| e.to_string())?;
+        for (i, (kind, text, html, image, files, source)) in samples.iter().enumerate() {
+            let hash = hash_text(text);
+            let tags = crate::clipboard::classify_tags(text, *html, kind, source);
+            let tags_json = serde_json::to_string(&tags).unwrap_or_else(|_| "[]".into());
+            let ts = now - (i as i64) * 1000; // 让样例按时间倒序错开
+            if let Ok(Some(id)) = db.upsert_entry(
+                kind, &hash, Some(text), *html, *image, *files, source, ts,
+                text.len() as i64, &tags_json,
+            ) {
+                let _ = state.search.upsert(id, kind, text, html.unwrap_or(""));
+                count += 1;
+            }
+        }
+    }
+    let _ = state.search.commit();
+    // 写入 DB 侧标记：只注入一次，与 localStorage 解耦。
+    {
+        let db = state.db.lock().map_err(|e| e.to_string())?;
+        let _ = db.kv_set("demo_seeded_v1", "1");
+        let _ = db.kv_set("first_run_at", &Utc::now().to_rfc3339());
+    }
+    notify_clipboard(&state);
+    if forced {
+        let _ = std::fs::remove_file(&marker);
+        crate::log::log("[seed] 磁盘标记触发：已注入示例（未清空历史）");
+    }
+    crate::log::log(&format!("[seed] 已注入 {count} 条各类型测试历史"));
+    Ok(count)
+}
+
+#[tauri::command]
+pub fn seed_test_entries(state: State<AppState>) -> Result<i64, String> {
+    reset_test_history(&state)
+}
+
+#[tauri::command]
+pub fn show_main_window(state: State<AppState>) -> Result<(), String> {
+    let app = state.app_handle.lock().map_err(|e| e.to_string())?;
+    if let Some(h) = app.as_ref() {
+        use tauri::Manager;
+        if let Some(win) = h.get_webview_window("main") {
+            let _ = win.show();
+            let _ = win.set_focus();
+            crate::nudge_repaint(&win);
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn hide_main_window(state: State<AppState>) -> Result<(), String> {
+    let app = state.app_handle.lock().map_err(|e| e.to_string())?;
+    if let Some(h) = app.as_ref() {
+        use tauri::Manager;
+        if let Some(win) = h.get_webview_window("main") {
+            // 收藏或设置窗打开时，主窗不自动隐藏
+            let recently_resized = crate::LAST_RESIZE
+                .lock()
+                .ok()
+                .and_then(|t| *t)
+                .map(|t| t.elapsed().as_millis() < 1200)
+                .unwrap_or(false);
+            if win.is_always_on_top().unwrap_or(false)
+                || crate::SETTINGS_VISIBLE.load(std::sync::atomic::Ordering::SeqCst)
+                || crate::TOAST_VISIBLE.load(std::sync::atomic::Ordering::SeqCst)
+                || crate::commands::OVERLAY_VISIBLE.load(std::sync::atomic::Ordering::SeqCst)
+                || crate::shot::is_capturing()
+                || recently_resized
+            {
+                return Ok(());
+            }
+            let _ = win.hide();
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn position_near_cursor(state: State<AppState>) -> Result<(), String> {
+    let app = state.app_handle.lock().map_err(|e| e.to_string())?;
+    if let Some(h) = app.as_ref() {
+        crate::place_main_near_cursor(h);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn toggle_topmost(state: State<AppState>) -> Result<bool, String> {
+    let app = state.app_handle.lock().map_err(|e| e.to_string())?;
+    if let Some(h) = app.as_ref() {
+        use tauri::Manager;
+        if let Some(win) = h.get_webview_window("main") {
+            let is_top = win.is_always_on_top().map_err(|e| e.to_string())?;
+            let _ = win.set_always_on_top(!is_top);
+            return Ok(!is_top);
+        }
+    }
+    Ok(false)
+}
+
+#[tauri::command]
+pub fn get_topmost(state: State<AppState>) -> Result<bool, String> {
+    let app = state.app_handle.lock().map_err(|e| e.to_string())?;
+    if let Some(h) = app.as_ref() {
+        use tauri::Manager;
+        if let Some(win) = h.get_webview_window("main") {
+            return win.is_always_on_top().map_err(|e| e.to_string());
+        }
+    }
+    Ok(false)
+}
+
+/// 旧数据重分类：把历史 `url` 条目里的网盘分享链接改为独立 `netdisk` 类型，
+/// 并按新类型重算标签（清除早期把 `pwd=/password=/提取码` 误判成「敏感信息·密码」的标签）。
+///
+/// 幂等；只扫 `kind IN ('url','netdisk')` 的文本条目，成本远小于全量 reclassify。
+/// 在“重建索引”时先调用，保证旧数据在索引重建后立刻按新类型参与筛选/计数/搜索。
+pub(crate) fn repair_netdisk_kinds(state: &AppState) -> Result<i64, String> {
+    let rows = {
+        let db = state.db.lock().map_err(|e| e.to_string())?;
+        db.netdisk_reclass_candidates().map_err(|e| e.to_string())?
+    };
+    let mut changed = 0i64;
+    let mut search_touched = false;
+    for (id, kind, text, html, source, old_tags_json) in rows {
+        let is_netdisk = crate::clipboard::is_netdisk_content(&text);
+        // 普通 url 且不是网盘 → 不动；已经是 netdisk 的条目必须保持 netdisk（不能因为
+        // 域名列表变化/文本被编辑过就降级回 url，否则敏感标签可能被重新加回来）。
+        if kind != "netdisk" && !is_netdisk {
+            continue;
+        }
+        let new_kind = if kind == "netdisk" || is_netdisk { "netdisk" } else { "url" };
+        let tags = crate::clipboard::classify_tags(&text, html.as_deref(), new_kind, &source);
+        let tags_json = serde_json::to_string(&tags).unwrap_or_else(|_| "[]".into());
+        if new_kind == kind && old_tags_json == tags_json {
+            continue;
+        }
+        {
+            let db = state.db.lock().map_err(|e| e.to_string())?;
+            db.set_kind(id, new_kind).map_err(|e| e.to_string())?;
+            db.set_tags(id, &tags_json).map_err(|e| e.to_string())?;
+        }
+        state
+            .search
+            .upsert(id, new_kind, &text, html.as_deref().unwrap_or(""))
+            .ok();
+        search_touched = true;
+        changed += 1;
+    }
+    if search_touched {
+        state.search.commit().ok();
+    }
+    Ok(changed)
+}
+
+#[tauri::command]
+pub fn rebuild_search_index(state: State<AppState>) -> Result<(), String> {
+    // 需求：重建索引时把旧网盘 link 重分类为 netdisk，并清掉错误的敏感密码标签。
+    let repaired = repair_netdisk_kinds(&state)?;
+    if repaired > 0 {
+        crate::log::log(&format!("[netdisk] reclassified {repaired} entries on rebuild"));
+    }
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+    state
+        .search
+        .force_rebuild_from_db(&db)
+        .map_err(|e| e.to_string())?;
+    state.search.commit().map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// 用当前分类逻辑重新识别所有历史条目的类型（修复旧版本误判），返回变更数量
+#[tauri::command]
+pub fn reclassify_all(state: State<AppState>) -> Result<i64, String> {
+    let rows = {
+        let db = state.db.lock().map_err(|e| e.to_string())?;
+        db.reclassify_source().map_err(|e| e.to_string())?
+    };
+    let mut changed = 0i64;
+    let mut needs_commit = false;
+    for (id, kind, text, html, source) in rows {
+        if kind == "image" || kind == "file" {
+            continue;
+        }
+        let Some(t) = text else { continue };
+        if t.trim().is_empty() {
+            continue;
+        }
+        let new_kind = crate::clipboard::classify_kind(&t, html.as_deref(), &source);
+        let tags = crate::clipboard::classify_tags(&t, html.as_deref(), &new_kind, &source);
+        let tags_json =
+            serde_json::to_string(&tags).unwrap_or_else(|_| "[]".into());
+        if new_kind != kind {
+            {
+                let db = state.db.lock().map_err(|e| e.to_string())?;
+                db.set_kind(id, &new_kind).map_err(|e| e.to_string())?;
+            }
+            state.search.upsert(id, &new_kind, &t, "").ok();
+            needs_commit = true;
+            changed += 1;
+        }
+        {
+            let db = state.db.lock().map_err(|e| e.to_string())?;
+            let old_tags = db.get_tags(id).unwrap_or_default();
+            if old_tags != tags {
+                db.set_tags(id, &tags_json).map_err(|e| e.to_string())?;
+                if new_kind == kind {
+                    changed += 1;
+                }
+            }
+        }
+    }
+    if needs_commit {
+        state.search.commit().ok();
+    }
+    Ok(changed)
+}
+
+#[tauri::command]
+pub fn get_image_edge_color(path: String) -> Result<String, String> {
+    let img = image::open(&path).map_err(|e| e.to_string())?;
+    let img = img.to_rgb8();
+    let (w, h) = img.dimensions();
+    if w < 3 || h < 3 {
+        return Ok("#808080".into());
+    }
+    let mut brightnesses: Vec<i32> = Vec::new();
+    // 采样四条边，跳过最外圈1像素（压缩伪影）
+    for x in 1..w - 1 {
+        let px = img.get_pixel(x, 1);
+        brightnesses.push(px[0] as i32 * 299 + px[1] as i32 * 587 + px[2] as i32 * 114);
+        let px = img.get_pixel(x, h - 2);
+        brightnesses.push(px[0] as i32 * 299 + px[1] as i32 * 587 + px[2] as i32 * 114);
+    }
+    for y in 2..h - 2 {
+        let px = img.get_pixel(1, y);
+        brightnesses.push(px[0] as i32 * 299 + px[1] as i32 * 587 + px[2] as i32 * 114);
+        let px = img.get_pixel(w - 2, y);
+        brightnesses.push(px[0] as i32 * 299 + px[1] as i32 * 587 + px[2] as i32 * 114);
+    }
+    brightnesses.sort_unstable();
+    let median = brightnesses[brightnesses.len() / 2] / 1000;
+    // 边缘接近灰色 → 切换对比色，否则保持灰色背景
+    let color = if (median - 128).abs() < 35 {
+        if median > 128 {
+            "#2a2a2a"
+        } else {
+            "#e0e0e0"
+        }
+    } else {
+        "#808080"
+    };
+    Ok(color.into())
+}
+
+
+
+/* ===================== 水印资源库（设置窗口管理，截图工具消费） ===================== */
+
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+pub struct WatermarkAsset {
+    pub id: String,
+    pub name: String,
+    /// "text" | "image"
+    pub kind: String,
+    #[serde(default)]
+    pub text: Option<String>,
+    #[serde(default)]
+    pub file: Option<String>,
+    /// 列表时临时填充：图片 data URL
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data_url: Option<String>,
+}
+
+fn wm_dir() -> std::path::PathBuf {
+    let dir = crate::paths::images_dir().join("watermarks");
+    let _ = std::fs::create_dir_all(&dir);
+    dir
+}
+
+fn wm_index_path() -> std::path::PathBuf {
+    wm_dir().join("index.json")
+}
+
+fn wm_load() -> Vec<WatermarkAsset> {
+    std::fs::read_to_string(wm_index_path())
+        .ok()
+        .and_then(|s| serde_json::from_str::<Vec<WatermarkAsset>>(&s).ok())
+        .unwrap_or_default()
+}
+
+fn wm_save(list: &[WatermarkAsset]) -> Result<(), String> {
+    let p = wm_index_path();
+    let tmp = p.with_extension("json.tmp");
+    let data = serde_json::to_string_pretty(list).map_err(|e| e.to_string())?;
+    std::fs::write(&tmp, data).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, &p).map_err(|e| e.to_string())
+}
+
+fn new_wm_id() -> String {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    let n = SEQ.fetch_add(1, Ordering::Relaxed);
+    format!("wm_{}_{}", Utc::now().timestamp_millis(), n)
+}
+
+/// 列出文字/图片水印资源；图片资源附带 data URL 供前端预览与 canvas 使用。
+#[tauri::command]
+pub fn list_watermarks() -> Result<Vec<WatermarkAsset>, String> {
+    let mut list = wm_load();
+    for a in &mut list {
+        if a.kind == "image" {
+            if let Some(f) = &a.file {
+                if let Ok(bytes) = std::fs::read(wm_dir().join(f)) {
+                    use base64::Engine as _;
+                    a.data_url = Some(format!(
+                        "data:image/png;base64,{}",
+                        base64::engine::general_purpose::STANDARD.encode(bytes)
+                    ));
+                }
+            }
+        }
+    }
+    Ok(list)
+}
+
+#[tauri::command]
+pub fn save_text_watermark(app: tauri::AppHandle, name: String, text: String) -> Result<WatermarkAsset, String> {
+    let name = name.trim();
+    let text = text.trim();
+    if name.is_empty() {
+        return Err("水印名称不能为空".into());
+    }
+    if text.is_empty() {
+        return Err("水印文字不能为空".into());
+    }
+    let mut list = wm_load();
+    if list.len() >= 80 {
+        return Err("水印资源最多 80 个".into());
+    }
+    let asset = WatermarkAsset {
+        id: new_wm_id(),
+        name: name.to_string(),
+        kind: "text".into(),
+        text: Some(text.to_string()),
+        file: None,
+        data_url: None,
+    };
+    list.push(asset.clone());
+    wm_save(&list)?;
+    let _ = app.emit("wm-changed", ());
+    crate::log::log(&format!("[wm] save text id={} name={}", asset.id, name));
+    Ok(asset)
+}
+
+#[tauri::command]
+pub fn save_image_watermark(app: tauri::AppHandle, name: String, data_url: String) -> Result<WatermarkAsset, String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err("水印名称不能为空".into());
+    }
+    let payload = data_url
+        .split_once(',')
+        .map(|(_, b)| b)
+        .unwrap_or(data_url.as_str());
+    use base64::Engine as _;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(payload.trim())
+        .map_err(|e| format!("图片 base64 解码失败: {e}"))?;
+    if bytes.is_empty() {
+        return Err("图片为空".into());
+    }
+    if bytes.len() > 12 * 1024 * 1024 {
+        return Err("图片不能超过 12MB".into());
+    }
+    let img = image::load_from_memory(&bytes).map_err(|e| format!("不支持的图片格式: {e}"))?;
+    let mut png = Vec::new();
+    img.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .map_err(|e| format!("图片转码失败: {e}"))?;
+    let mut list = wm_load();
+    if list.len() >= 80 {
+        return Err("水印资源最多 80 个".into());
+    }
+    let id = new_wm_id();
+    let file = format!("{id}.png");
+    std::fs::write(wm_dir().join(&file), &png).map_err(|e| e.to_string())?;
+    let asset = WatermarkAsset {
+        id,
+        name: name.to_string(),
+        kind: "image".into(),
+        text: None,
+        file: Some(file),
+        data_url: None,
+    };
+    list.push(asset.clone());
+    wm_save(&list)?;
+    let _ = app.emit("wm-changed", ());
+    crate::log::log(&format!("[wm] save image id={} name={}", asset.id, name));
+    Ok(asset)
+}
+
+/// 重命名水印资源（文字/图片均可，仅改显示名）。
+#[tauri::command]
+pub fn rename_watermark(app: tauri::AppHandle, id: String, name: String) -> Result<(), String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err("水印名称不能为空".into());
+    }
+    if name.chars().count() > 60 {
+        return Err("水印名称不能超过 60 个字符".into());
+    }
+    let mut list = wm_load();
+    let item = list.iter_mut().find(|x| x.id == id).ok_or("水印不存在")?;
+    item.name = name.to_string();
+    wm_save(&list)?;
+    let _ = app.emit("wm-changed", ());
+    Ok(())
+}
+
+#[tauri::command]
+pub fn delete_watermark(app: tauri::AppHandle, id: String) -> Result<(), String> {
+    let mut list = wm_load();
+    let target = list.iter().find(|a| a.id == id).cloned();
+    if let Some(a) = target {
+        if let Some(f) = a.file {
+            let _ = std::fs::remove_file(wm_dir().join(f));
+        }
+    }
+    list.retain(|a| a.id != id);
+    wm_save(&list)?;
+    let _ = app.emit("wm-changed", ());
+    crate::log::log(&format!("[wm] delete id={id}"));
+    Ok(())
+}
+
+const SHORTCUT_PS: &str = r#"param([string]$IconPath,[string]$TargetPath)
+$ErrorActionPreference = 'SilentlyContinue'
+$sh = New-Object -ComObject WScript.Shell
+$roots = @(
+  [Environment]::GetFolderPath('Desktop'),
+  [Environment]::GetFolderPath('CommonDesktopDirectory'),
+  (Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu'),
+  (Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu'),
+  (Join-Path $env:APPDATA 'Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar')
+)
+$changed = 0
+foreach ($root in $roots) {
+  if (-not (Test-Path $root)) { continue }
+  Get-ChildItem $root -Filter *.lnk -Recurse -ErrorAction SilentlyContinue | ForEach-Object {
+    $s = $sh.CreateShortcut($_.FullName)
+    if ($s.TargetPath -and $s.TargetPath -ieq $TargetPath) {
+      $s.IconLocation = "$IconPath,0"
+      try { $s.Save(); $changed++ } catch { }
+    }
+  }
+}
+Add-Type -Namespace IC -Name Shell -MemberDefinition '[DllImport("shell32.dll")] public static extern void SHChangeNotify(int eventId, uint flags, IntPtr item1, IntPtr item2);'
+[IC.Shell]::SHChangeNotify(0x08000000, 0, [IntPtr]::Zero, [IntPtr]::Zero)
+Write-Output $changed
+"#;
+
+/// 最近一次已完整应用（含快捷方式）的品牌配色，用于多窗口重复调用去重。
+static BRAND_APPLIED: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+/// 后台更新快捷方式图标；不阻塞配色切换 UI。
+fn update_shortcut_icons(_app: tauri::AppHandle, key: &str, shortcut_bytes: &'static [u8], force: bool) {
+    let target_exe = match std::env::current_exe() {
+        Ok(p) => p,
+        Err(e) => {
+            crate::log::log(&format!("[brand] current_exe failed: {e}"));
+            return;
+        }
+    };
+    let brand_dir = crate::paths::brand_dir();
+    if let Err(e) = std::fs::create_dir_all(&brand_dir) {
+        crate::log::log(&format!("[brand] create brand dir failed: {e}"));
+        return;
+    }
+    for (name, bytes) in [
+        ("shortcut-liquid.ico", include_bytes!("../brand-icons/shortcut-liquid.ico") as &[u8]),
+    ] {
+        let _ = std::fs::write(brand_dir.join(name), bytes);
+    }
+    let icon_path = brand_dir.join(format!("shortcut-{key}.ico"));
+    let _ = std::fs::write(&icon_path, shortcut_bytes);
+    let script_path = brand_dir.join("update-shortcuts.ps1");
+    let _ = std::fs::write(&script_path, SHORTCUT_PS);
+
+    let ps1 = script_path.to_string_lossy().to_string();
+    let icon_s = icon_path.to_string_lossy().to_string();
+    let target_s = target_exe.to_string_lossy().to_string();
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        match std::process::Command::new("powershell.exe")
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                &ps1,
+                "-IconPath",
+                &icon_s,
+                "-TargetPath",
+                &target_s,
+            ])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+        {
+            Ok(out) => {
+                let changed = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                crate::log::log(&format!(
+                    "[brand] shortcuts palette={key} changed={changed} status={}",
+                    out.status
+                ));
+            }
+            Err(e) => crate::log::log(&format!("[brand] shortcuts update failed: {e}")),
+        }
+        // 只有显式“修复图标”才做全局图标缓存刷新，避免每次换色卡顿。
+        if force {
+            let _ = std::process::Command::new("ie4uinit.exe")
+                .arg("-show")
+                .creation_flags(CREATE_NO_WINDOW)
+                .status();
+        }
+    }
+}
+
+/// 运行中根据配色切换窗口/托盘图标，并后台更新快捷方式图标。
+#[tauri::command]
+pub fn set_app_icon(
+    app: tauri::AppHandle,
+    palette: String,
+    force: Option<bool>,
+) -> Result<(), String> {
+    use tauri::Manager;
+    // 6 套主题色映射到 4 套已有的图标资源（取最接近色系）。
+    // 与前端 paletteIconKey() 保持一致：mint/forest→moss，twilight/graphite/custom→salt。
+    let key: &'static str = match palette.as_str() {
+        "mint" | "forest" => "moss",
+        "apricot" => "apricot",
+        "twilight" | "graphite" | "custom" => "salt",
+        _ => "liquid",
+    };
+    let force = force.unwrap_or(false);
+    let (icon_bytes, shortcut_bytes): (&[u8], &'static [u8]) = match key {
+        "moss" => (
+            include_bytes!("../brand-icons/moss.ico"),
+            include_bytes!("../brand-icons/shortcut-moss.ico"),
+        ),
+        "apricot" => (
+            include_bytes!("../brand-icons/apricot.ico"),
+            include_bytes!("../brand-icons/shortcut-apricot.ico"),
+        ),
+        "salt" => (
+            include_bytes!("../brand-icons/salt.ico"),
+            include_bytes!("../brand-icons/shortcut-salt.ico"),
+        ),
+        _ => (
+            include_bytes!("../brand-icons/liquid.ico"),
+            include_bytes!("../brand-icons/shortcut-liquid.ico"),
+        ),
+    };
+
+    let image = tauri::image::Image::from_bytes(icon_bytes).map_err(|e| e.to_string())?;
+    let mut count = 0usize;
+    for (_label, win) in app.webview_windows() {
+        if win.set_icon(image.clone()).is_ok() {
+            count += 1;
+        }
+    }
+    if let Some(tray) = app.tray_by_id("main-tray") {
+        if tray.set_icon(Some(image.clone())).is_ok() {
+            count += 1;
+        }
+    }
+
+    let already = !force
+        && BRAND_APPLIED
+            .lock()
+            .map(|g| g.as_deref() == Some(key))
+            .unwrap_or(false);
+    if already {
+        crate::log::log(&format!("[brand] app icon palette={palette} targets={count} (cached)"));
+        return Ok(());
+    }
+    if let Ok(mut guard) = BRAND_APPLIED.lock() {
+        *guard = Some(key.to_string());
+    }
+
+    // 快捷方式写盘 + PowerShell 全部放到后台线程；配色切换立即返回。
+    let app2 = app.clone();
+    let key2 = key.to_string();
+    std::thread::spawn(move || {
+        update_shortcut_icons(app2, &key2, shortcut_bytes, force);
+    });
+
+    crate::log::log(&format!("[brand] app icon palette={palette} targets={count}"));
+    Ok(())
+}
+
+/// 前端可见性守卫通过后上报（不写日志，供主窗自愈判断；替代已删除的 App visible 日志）。
+#[tauri::command]
+pub fn mark_main_visible() {
+    crate::MAIN_VISIBLE.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// 最近一条 toast，供刚挂载的 toast 页补读，避免首次事件丢失。
+static LAST_TOAST: std::sync::Mutex<Option<(String, String, i64)>> = std::sync::Mutex::new(None);
+/// 上一次 toast 隐藏后抓到的真实屏幕底图（本次显示直接复用，不阻塞 IPC）。
+static LAST_TOAST_BG: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+
+#[tauri::command]
+pub fn get_last_toast() -> Option<(String, String)> {
+    let now = chrono::Utc::now().timestamp_millis();
+    LAST_TOAST
+        .lock()
+        .ok()
+        .and_then(|g| {
+            g.as_ref().and_then(|(m, k, at)| {
+                if now - at < 2500 { Some((m.clone(), k.clone())) } else { None }
+            })
+        })
+}
+
+/// 主窗口外侧的浮动提示；不抢焦点、不进任务栏，自动消失。
+#[tauri::command]
+pub fn show_toast(app: tauri::AppHandle, message: String, kind: Option<String>) -> Result<(), String> {
+    use tauri::Manager;
+    let Some(toast) = app.get_webview_window("toast") else {
+        return Ok(());
+    };
+    let (mut x, mut y) = (0i32, 0i32);
+    if let Some(main) = app.get_webview_window("main") {
+        if let Ok(mp) = main.outer_position() {
+            use windows::Win32::Foundation::POINT;
+            use windows::Win32::Graphics::Gdi::{
+                GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+            };
+            let mut mi = MONITORINFO {
+                cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+                rcMonitor: Default::default(),
+                rcWork: Default::default(),
+                dwFlags: 0,
+            };
+            let center = POINT { x: mp.x, y: mp.y };
+            let got = unsafe {
+                GetMonitorInfoW(MonitorFromPoint(center, MONITOR_DEFAULTTONEAREST), &mut mi)
+            };
+            if got.as_bool() {
+                let r = mi.rcWork;
+                let tw = 360i32;
+                let th = 112i32;
+                x = r.left + ((r.right - r.left) - tw) / 2;
+                y = r.top + ((r.bottom - r.top) - th) / 2;
+            }
+        }
+    }
+    crate::TOAST_VISIBLE.store(true, std::sync::atomic::Ordering::SeqCst);
+    if let Ok(mut g) = LAST_TOAST.lock() {
+        *g = Some((message.clone(), kind.clone().unwrap_or_else(|| "info".into()), chrono::Utc::now().timestamp_millis()));
+    }
+    // 透明窗口的 backdrop-filter 采不到桌面像素 → 抓 Toast 将盖住的那块屏幕当底图。
+    // 抓屏延到本次隐藏后执行，既不阻塞 IPC/UI，也不会把 Toast 自己拍进底图；
+    // 本次先用上一次缓存的真实底图（无缓存时退化为中性玻璃）。
+    let (tw_phys, th_phys) = toast
+        .inner_size()
+        .map(|s| (s.width, s.height))
+        .unwrap_or((360, 112));
+    let bg = LAST_TOAST_BG
+        .lock()
+        .ok()
+        .map(|g| g.clone())
+        .unwrap_or_default();
+    let _ = toast.set_position(tauri::PhysicalPosition::new(x, y));
+    let _ = toast.show();
+    let _ = toast.set_always_on_top(true);
+    // 同上：show/收藏会重算窗口样式，Toast 显示后再标一次工具窗口
+    crate::mark_tool_window(&toast);
+    let k = kind.unwrap_or_else(|| "info".into());
+    let _ = app.emit_to("toast", "toast-message", (message, k, bg));
+
+    let app_hide = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(2200));
+        if let Some(t) = app_hide.get_webview_window("toast") {
+            let _ = t.hide();
+        }
+        crate::TOAST_VISIBLE.store(false, std::sync::atomic::Ordering::SeqCst);
+        // 隐藏后抓下一张底图；文件名带时间戳，避免 WebView 复用缓存图。
+        // 截图会话进行中跳过：抓屏会占用 D3D/GPU 并与截图冻结帧争抢资源。
+        if crate::shot::is_busy() {
+            return;
+        }
+        let stamp = chrono::Utc::now().timestamp_millis();
+        let bg_path = crate::paths::cache_dir().join(format!("infocard_toast_bg_{stamp}.png"));
+        if crate::shot::capture_region_png(x, y, tw_phys, th_phys, &bg_path).is_ok() {
+            if let Ok(mut g) = LAST_TOAST_BG.lock() {
+                let old = g.clone();
+                if !old.is_empty() {
+                    let _ = std::fs::remove_file(old);
+                }
+                *g = bg_path.to_string_lossy().to_string();
+            }
+        }
+    });
+    Ok(())
+}
+
+// ---------------- 贴图浮窗（pin） ----------------
+//
+// 设计：每个贴图一个独立无边框透明 Tauri 窗口（label = "pin-<n>"），窗口物理尺寸 =
+// 截图选区物理尺寸（紧贴图片，无透明留白）。
+// 前端 PinPage 负责交互（拖动/边角缩放/滚轮缩放/右键菜单），窗口移动与改尺寸全部通过
+// 下面的自定义命令完成，因此 pin 窗口不需要任何 core:window 能力。
+
+/// 贴图窗口留白（逻辑像素，须与 src/styles/pin.css 的 --pin-pad 保持一致）。
+/// 图片四周留 3px 极小透明边距，用于容纳 1px 描边与短投影（描边用 inset 不占布局）。
+pub const PIN_PAD_LOGICAL: f64 = 3.0;
+/// 贴图窗口最小显示宽度（逻辑像素）
+const PIN_MIN_WIDTH_LOGICAL: f64 = 64.0;
+/// 无显式选区时的“可读尺寸”下限（逻辑像素）：小图等比放大到这个量级，保证看得清。
+const PIN_READABLE_MIN_W_LOGICAL: f64 = 360.0;
+const PIN_READABLE_MIN_H_LOGICAL: f64 = 220.0;
+/// 小图放大上限：避免极小图被放到糊。
+const PIN_READABLE_MAX_UPSCALE: f64 = 5.0;
+/// 大图自动缩放时占显示器工作区的比例：整张图落在屏幕内才谈得上可读。
+const PIN_READABLE_WORKAREA_RATIO: f64 = 0.86;
+
+struct PinData {
+    /// 当前显示图（标注保存后直接替换为本图标注版，单图模型，不再保留原图切换）
+    path: std::path::PathBuf,
+    /// 是否为本次运行生成、可由本进程删除的临时文件
+    owned: bool,
+}
+
+fn pin_dir() -> std::path::PathBuf {
+    crate::paths::pin_dir()
+}
+
+fn pin_store() -> &'static std::sync::Mutex<std::collections::HashMap<String, PinData>> {
+    static STORE: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashMap<String, PinData>>,
+    > = std::sync::OnceLock::new();
+    STORE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+static PIN_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+fn next_pin_label() -> String {
+    format!(
+        "pin-{}",
+        PIN_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    )
+}
+
+fn is_pin_label(label: &str) -> bool {
+    // tauri.conf.json 的静态窗口 "pin"（首个贴图复用）+ 运行时 "pin-<n>" 多实例。
+    // pin-menu 是独立的置顶菜单窗，不能算贴图，否则会被 close_all_pins / 磁吸误伤。
+    label == "pin" || (label.starts_with("pin-") && label != "pin-menu")
+}
+
+/// 预热池大小：常驻 2 个隐藏 WebView2，贴图直接复用（贴图快的关键）
+pub const PIN_POOL_SIZE: usize = 2;
+const PIN_POOL_PREFIX: &str = "pin-pool-";
+/// 当前是否处于截图会话（仅诊断用，池本身常驻不再随会话销毁）
+static PIN_POOL_ACTIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// 贴图池常驻开关：应用启动即开启
+static PIN_POOL_ENABLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+/// 延迟补池任务去重（避免连续贴图 spawn 多个补池线程）
+static PIN_REFILL_PENDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// 造一个隐藏的 pin 窗口（池窗口与运行时窗口共用同一套属性）
+fn build_pin_webview(app: &tauri::AppHandle, label: &str) -> Result<tauri::WebviewWindow, String> {
+    let builder = tauri::WebviewWindowBuilder::new(
+        app,
+        label,
+        tauri::WebviewUrl::App("index.html".into()),
+    );
+    let builder = if let Some(directory) = crate::webview_data_directory() {
+        builder.data_directory(directory)
+    } else {
+        builder
+    };
+    builder
+        .title("InfoCard 贴图")
+        .decorations(false)
+        .transparent(true)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .shadow(false)
+        .resizable(false)
+        .focused(false)
+        .visible(false)
+        .inner_size(1.0, 1.0)
+        .position(0.0, 0.0)
+        .build()
+        .map_err(|e| format!("创建贴图窗口失败: {e}"))
+}
+
+/// 当前空闲（未绑定任何贴图数据）的预热池窗口
+fn idle_pin_pool(app: &tauri::AppHandle) -> Vec<String> {
+    use tauri::Manager;
+    let busy: Vec<String> = pin_store()
+        .lock()
+        .map(|s| s.keys().cloned().collect())
+        .unwrap_or_default();
+    app.webview_windows()
+        .into_iter()
+        .filter(|(label, _)| label.starts_with(PIN_POOL_PREFIX))
+        .filter(|(label, _)| !busy.iter().any(|b| b == label))
+        .map(|(label, _)| label)
+        .collect()
+}
+
+/// 往预热池补到 target 个（只补不删，幂等）。池常驻，启动/贴图后均可调用。
+pub fn refill_pin_pool(app: &tauri::AppHandle, target: usize) {
+    if !PIN_POOL_ENABLED.load(std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
+    let idle = idle_pin_pool(app).len();
+    for _ in idle..target {
+        let label = format!(
+            "{PIN_POOL_PREFIX}{}",
+            PIN_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        );
+        match build_pin_webview(app, &label) {
+            Ok(win) => {
+                crate::mark_tool_window(&win);
+                crate::log::log(&format!("[pin] pool warm label={label}"));
+            }
+            Err(e) => {
+                crate::log::log(&format!("[pin] pool warm failed label={label} err={e}"));
+                break;
+            }
+        }
+    }
+}
+
+/// 主线程异步补池：不占贴图路径上的等待时间
+pub fn schedule_pin_pool_refill(app: &tauri::AppHandle) {
+    if !PIN_POOL_ENABLED.load(std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || refill_pin_pool(&handle, PIN_POOL_SIZE));
+}
+
+/// 延迟补池：后台线程 sleep 后回主线程建窗，完全避开贴图/截图的关键路径。
+/// 连续贴图只保留一个待执行任务（PIN_REFILL_PENDING 去重）。
+pub fn schedule_delayed_refill(app: &tauri::AppHandle, delay_ms: u64) {
+    if !PIN_POOL_ENABLED.load(std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
+    if PIN_REFILL_PENDING.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
+    let handle = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(delay_ms));
+        let h2 = handle.clone();
+        if handle
+            .run_on_main_thread(move || {
+                PIN_REFILL_PENDING.store(false, std::sync::atomic::Ordering::SeqCst);
+                refill_pin_pool(&h2, PIN_POOL_SIZE);
+            })
+            .is_err()
+        {
+            PIN_REFILL_PENDING.store(false, std::sync::atomic::Ordering::SeqCst);
+        }
+    });
+}
+
+/// 应用启动后预热贴图池：延迟执行，不与启动/截图争主线程。
+pub fn warm_pin_pool(app: &tauri::AppHandle) {
+    PIN_POOL_ENABLED.store(true, std::sync::atomic::Ordering::SeqCst);
+    schedule_delayed_refill(app, 600);
+}
+
+/// 截图会话开始：只置诊断位（池已在启动时常驻预热，此处不建窗，避免拖慢截图激活）
+pub fn begin_pin_pool(_app: &tauri::AppHandle) {
+    PIN_POOL_ACTIVE.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// 截图会话结束/取消：池常驻保留，下一次贴图直接复用预热窗口。
+pub fn end_pin_pool(_app: &tauri::AppHandle) {
+    PIN_POOL_ACTIVE.store(false, std::sync::atomic::Ordering::SeqCst);
+}
+
+fn pin_window(app: &tauri::AppHandle, label: &str) -> Result<tauri::WebviewWindow, String> {
+    use tauri::Manager;
+    if !is_pin_label(label) {
+        return Err(format!("非法贴图窗口 label: {label}"));
+    }
+    app.get_webview_window(label)
+        .ok_or_else(|| format!("贴图窗口不存在: {label}"))
+}
+
+fn pin_path_of(label: &str) -> Result<std::path::PathBuf, String> {
+    let store = pin_store().lock().map_err(|e| e.to_string())?;
+    store
+        .get(label)
+        .map(|d| d.path.clone())
+        .ok_or_else(|| format!("贴图不存在: {label}"))
+}
+
+/// 把 data URL / 绝对路径落成磁盘 PNG 文件。
+/// 返回 (路径, 是否临时生成, 宽, 高)。
+/// 性能：前端已用 canvas 合成 PNG，这里直接写原始字节，不再 load_from_memory + save 重编码一遍
+/// （原先一次贴图要在后端多做一次完整 PNG 解码/编码，是 api 段耗时的大头之一）。
+fn materialize_pin_image(input: &str) -> Result<(std::path::PathBuf, bool, u32, u32), String> {
+    let input = input.trim();
+    if input.is_empty() {
+        return Err("贴图数据为空".into());
+    }
+    if let Some(rest) = input.strip_prefix("data:") {
+        use base64::Engine as _;
+        let (meta, b64) = rest
+            .split_once(',')
+            .ok_or_else(|| "无效的 data URL".to_string())?;
+        if !meta.contains("base64") {
+            return Err("仅支持 base64 data URL".into());
+        }
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(b64.trim())
+            .map_err(|e| format!("贴图 base64 解码失败: {e}"))?;
+        // 尺寸从 PNG IHDR 直接读（只读 24 字节头，不解码整图）
+        let (w, h) = png_size(&bytes).ok_or_else(|| "贴图 PNG 数据无效".to_string())?;
+        let dir = pin_dir();
+        std::fs::create_dir_all(&dir).map_err(|e| format!("创建贴图临时目录失败: {e}"))?;
+        let path = dir.join(format!(
+            "ic_pin_{}_{}.png",
+            chrono::Utc::now().timestamp_millis(),
+            PIN_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
+        std::fs::write(&path, &bytes).map_err(|e| format!("贴图写入失败: {e}"))?;
+        Ok((path, true, w, h))
+    } else {
+        let path = std::path::PathBuf::from(input);
+        if !path.is_file() {
+            return Err(format!("贴图文件不存在: {}", path.display()));
+        }
+        let (w, h) = image::image_dimensions(&path)
+            .map_err(|e| format!("读取贴图尺寸失败: {e}"))?;
+        Ok((path, false, w, h))
+    }
+}
+
+/// 读 PNG IHDR 的宽高（大端 u32，位于字节 16..24），避免为拿尺寸解码整图。
+fn png_size(bytes: &[u8]) -> Option<(u32, u32)> {
+    const SIG: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
+    if bytes.len() < 24 || bytes[..8] != SIG || &bytes[12..16] != b"IHDR" {
+        return None;
+    }
+    let w = u32::from_be_bytes(bytes[16..20].try_into().ok()?);
+    let h = u32::from_be_bytes(bytes[20..24].try_into().ok()?);
+    if w == 0 || h == 0 { None } else { Some((w, h)) }
+}
+
+#[derive(serde::Serialize)]
+pub struct PinInfo {
+    pub label: String,
+    /// 当前显示图（单图模型：标注后即为标注版，不再区分原图/标注图）
+    pub path: String,
+    /// CSS 阴影留白（逻辑像素），前端据此定位图像区域
+    pub pad: f64,
+}
+
+#[derive(serde::Serialize)]
+pub struct PinBounds {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+/// 把截图贴到桌面：创建独立收藏透明小窗，返回窗口 label。
+///
+/// `x/y/width/height` 均为**物理像素**（与 ShotWindowInfo / 截图选区几何一致）；
+/// 传 null 时按图像 1:1 尺寸、贴到光标所在显示器工作区居中。
+///
+/// ⚠️ 必须是 async：Tauri v2 的同步命令在主线程执行，命令内
+/// `WebviewWindowBuilder::build()`（运行时新建 pin-<n> 窗口）需要事件循环，
+/// 二者互锁会让 invoke 永不返回（2026-10-15 在 `shot::pin_image` 上踩过同一个坑；
+/// 复用静态 pin 窗口时不建新窗，所以此前只有“第二次及以后贴图”会卡死）。
+#[tauri::command]
+pub async fn show_pin(
+    app: tauri::AppHandle,
+    image: String,
+    x: Option<f64>,
+    y: Option<f64>,
+    width: Option<f64>,
+    height: Option<f64>,
+) -> Result<String, String> {
+    let (path, owned, img_w, img_h) = materialize_pin_image(&image)?;
+    let cleanup = |owned: bool, path: &std::path::Path| {
+        if owned {
+            let _ = std::fs::remove_file(path);
+        }
+    };
+    // 先取显示器与 DPI：无显式选区时要按逻辑像素判断“可读尺寸”。
+    let (mut px, mut py) = (x.unwrap_or(f64::NAN), y.unwrap_or(f64::NAN));
+    let probe = if px.is_finite() && py.is_finite() {
+        (px, py)
+    } else {
+        (0.0, 0.0)
+    };
+    let monitor = app
+        .monitor_from_point(probe.0, probe.1)
+        .ok()
+        .flatten()
+        .or_else(|| app.primary_monitor().ok().flatten());
+    let scale = monitor
+        .as_ref()
+        .map(|m| m.scale_factor())
+        .filter(|s| *s > 0.0)
+        .unwrap_or(1.0);
+    let pad = (PIN_PAD_LOGICAL * scale).round();
+    let work_area = monitor
+        .as_ref()
+        .map(|m| {
+            let wa = m.work_area();
+            (wa.size.width as f64, wa.size.height as f64)
+        })
+        .unwrap_or((1920.0 * scale, 1080.0 * scale));
+
+    // 目标显示尺寸（物理像素）：
+    // - 显式选区（截图贴到桌面）严格尊重用户选择；
+    // - 无选区（双击条目图 / 导入图预览）：小图放大到可读下限，大图缩到工作区内，等比。
+    let explicit_w = width.filter(|v| v.is_finite() && *v >= 1.0);
+    let mut disp_w = explicit_w.unwrap_or(img_w as f64);
+    if explicit_w.is_none() && img_w > 0 && img_h > 0 {
+        let min_w = PIN_READABLE_MIN_W_LOGICAL * scale;
+        let min_h = PIN_READABLE_MIN_H_LOGICAL * scale;
+        let max_w = work_area.0 * PIN_READABLE_WORKAREA_RATIO;
+        let max_h = work_area.1 * PIN_READABLE_WORKAREA_RATIO;
+        let up = (min_w / img_w as f64)
+            .max(min_h / img_h as f64)
+            .min(PIN_READABLE_MAX_UPSCALE)
+            .max(1.0);
+        // down 只会 <= 1：超大图按工作区等比缩小；否则用放大系数。
+        let down = (max_w / img_w as f64).min(max_h / img_h as f64).min(1.0);
+        let factor = if down < 1.0 { down } else { up };
+        disp_w = img_w as f64 * factor;
+    }
+    let mut disp_h = height.filter(|v| v.is_finite() && *v >= 1.0).unwrap_or(0.0);
+    if disp_h < 1.0 {
+        disp_h = disp_w * img_h as f64 / img_w as f64;
+    }
+    if disp_w < 1.0 || disp_h < 1.0 {
+        cleanup(owned, &path);
+        return Err("贴图目标尺寸无效".into());
+    }
+    let win_w = disp_w + pad * 2.0;
+    let win_h = disp_h + pad * 2.0;
+    if !px.is_finite() || !py.is_finite() {
+        let (mx, my, mw, mh) = monitor
+            .as_ref()
+            .map(|m| {
+                let wa = m.work_area();
+                (
+                    wa.position.x as f64,
+                    wa.position.y as f64,
+                    wa.size.width as f64,
+                    wa.size.height as f64,
+                )
+            })
+            .unwrap_or((0.0, 0.0, 1920.0, 1080.0));
+        px = mx + (mw - win_w) / 2.0;
+        py = my + (mh - win_h) / 2.0;
+    } else {
+        // 传入的是截图选区左上角（物理像素），窗口整体需减去阴影留白
+        px -= pad;
+        py -= pad;
+    }
+    // 优先复用 tauri.conf.json 里的静态 "pin" 窗口（首个贴图；页面启动时已挂载，
+    // 用 pin-attached 事件 + 轮询双通道感知），之后的贴图再运行时创建 pin-<n>。
+    use tauri::Manager;
+    let reuse_static = app.get_webview_window("pin").filter(|_| {
+        pin_store()
+            .lock()
+            .map(|s| !s.contains_key("pin"))
+            .unwrap_or(false)
+    });
+    // 先确定 label 并写入 pin_store，再建窗/复用之：
+    // 运行时 pin-<n> 的页面可能在建窗后立刻 get_pin_info，若此时 store 里还没有数据，
+    // PinPage 会误判为“贴图加载失败”并立即显示一个空白错误窗口（且不会重试）。
+    let pool_label = idle_pin_pool(&app).into_iter().next();
+    let label = if reuse_static.is_some() {
+        "pin".to_string()
+    } else if let Some(l) = pool_label {
+        // 命中预热池：页面早已挂载，只换图 + 重新定位，无需建 WebView2（这是「贴图快」的关键）
+        l
+    } else {
+        next_pin_label()
+    };
+    let is_pool = label.starts_with(PIN_POOL_PREFIX);
+    if let Ok(mut store) = pin_store().lock() {
+        store.insert(label.clone(), PinData { path: path.clone(), owned });
+    }
+    let (win, reused_static) = if let Some(win) = reuse_static {
+        (win, true)
+    } else if is_pool {
+        match app.get_webview_window(&label) {
+            Some(w) => (w, false),
+            None => {
+                if let Ok(mut store) = pin_store().lock() {
+                    store.remove(&label);
+                }
+                cleanup(owned, &path);
+                return Err("预热池窗口已失效".to_string());
+            }
+        }
+    } else {
+        match build_pin_webview(&app, &label) {
+            Ok(w) => (w, false),
+            Err(e) => {
+                if let Ok(mut store) = pin_store().lock() {
+                    store.remove(&label);
+                }
+                cleanup(owned, &path);
+                return Err(e);
+            }
+        }
+    };
+    // 按物理像素精确定位（多屏混合 DPI 下避免逻辑坐标换算误差）
+    // 贴图是辅助窗口：标记为工具窗口，不进任务栏、不出现在 Alt+Tab（运行时新建的
+    // pin-<n> 不在启动时的 setup 标记范围内，这里逐个补标）。
+    crate::mark_tool_window(&win);
+    let _ = win.set_size(tauri::PhysicalSize::new(
+        win_w.round() as u32,
+        win_h.round() as u32,
+    ));
+    let _ = win.set_position(tauri::PhysicalPosition::new(px, py));
+    if reused_static || is_pool {
+        // 页面早已挂载（静态窗口 / 预热池）；用事件唤醒立即读取 get_pin_info
+        //（隐藏窗的定时器可能被系统节流，事件通道更快）
+        let _ = app.emit_to(&label, "pin-attached", ());
+    }
+    // 不再后台补池：预热会抢主线程并拖慢下一次截图；贴图窗口本身保持复用。
+    crate::log::log(&format!(
+        "[pin] show label={label} reuse_static={reused_static} pool={is_pool} img={img_w}x{img_h} disp={disp_w:.0}x{disp_h:.0} pos=({px:.0},{py:.0}) scale={scale}"
+    ));
+    // 池窗口被用掉一个：后台延迟补回，保证下一张贴图仍命中预热窗口
+    schedule_delayed_refill(&app, 1200);
+    Ok(label)
+}
+
+/// PinPage 挂载/图片就绪后调用：显示窗口（保持不抢焦点）并强制重绘一帧。
+#[tauri::command]
+pub fn pin_ready(app: tauri::AppHandle, label: String) -> Result<(), String> {
+    let win = pin_window(&app, &label)?;
+    // ⚠️ 2026-11-25 实测根因：show() 之后再改 GWL_EXSTYLE / SetWindowPos(SWP_FRAMECHANGED)
+    // 会让 WebView2 的合成层失效——窗口 IsWindowVisible=true、尺寸/置顶都正确，
+    // 但屏幕上完全不绘制（只剩下面的窗口）。pin-menu 也曾因此“看不到”。
+    // 所以工具窗口标记必须在 show() 之前完成；显示后只做置顶 + 强制重绘，不再动样式。
+    crate::mark_tool_window(&win);
+    let _ = win.set_always_on_top(true);
+    let _ = win.show();
+    let _ = win.set_always_on_top(true);
+    crate::nudge_repaint(&win);
+    crate::log::log(&format!("[pin] ready label={label}"));
+    Ok(())
+}
+
+#[tauri::command]
+pub fn get_pin_info(label: String) -> Result<PinInfo, String> {
+    let store = pin_store().lock().map_err(|e| e.to_string())?;
+    let d = store.get(&label).ok_or_else(|| format!("贴图不存在: {label}"))?;
+    Ok(PinInfo {
+        label,
+        path: d.path.to_string_lossy().into_owned(),
+        pad: PIN_PAD_LOGICAL,
+    })
+}
+
+/// 把标注烘焙图（data URL）落盘并直接替换当前显示图（单图模型：原图不再保留供切换）。
+#[tauri::command]
+pub fn set_pin_annotation(
+    app: tauri::AppHandle,
+    label: String,
+    data: String,
+) -> Result<PinInfo, String> {
+    use base64::Engine as _;
+    if data.len() > 120 * 1024 * 1024 {
+        return Err("标注图片过大（>120MB）".into());
+    }
+    let b64 = data
+        .split_once(',')
+        .map(|(_, body)| body)
+        .ok_or("无效的图片数据")?;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(b64.trim())
+        .map_err(|e| format!("标注图解码失败: {e}"))?;
+    if bytes.is_empty() {
+        return Err("标注图片为空".into());
+    }
+    let dir = pin_dir();
+    std::fs::create_dir_all(&dir).map_err(|e| format!("创建贴图目录失败: {e}"))?;
+    let path = dir.join(format!(
+        "ic_pin_annot_{}_{}.png",
+        chrono::Utc::now().timestamp_millis(),
+        PIN_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    ));
+    std::fs::write(&path, &bytes).map_err(|e| format!("标注图写入失败: {e}"))?;
+    {
+        let mut store = pin_store().lock().map_err(|e| e.to_string())?;
+        let d = store
+            .get_mut(&label)
+            .ok_or_else(|| format!("贴图不存在: {label}"))?;
+        // 单图模型：标注图直接替换当前图。旧图若是本进程生成的临时文件则删除；
+        // 历史导入图（owned=false）不删用户原文件。标注产物落在 pin_dir，归本进程管理。
+        if d.owned {
+            let _ = std::fs::remove_file(&d.path);
+        }
+        d.path = path;
+        d.owned = true;
+    }
+    crate::log::log(&format!("[pin] annotate label={label} bytes={}", bytes.len()));
+    // 唤醒页面读取新的展示路径（贴图窗口不重建）
+    let _ = app.emit_to(&label, "pin-attached", ());
+    get_pin_info(label)
+}
+
+#[tauri::command]
+pub fn get_pin_bounds(app: tauri::AppHandle, label: String) -> Result<PinBounds, String> {
+    let win = pin_window(&app, &label)?;
+    let pos = win.outer_position().map_err(|e| e.to_string())?;
+    let size = win.outer_size().map_err(|e| e.to_string())?;
+    Ok(PinBounds {
+        x: pos.x as f64,
+        y: pos.y as f64,
+        width: size.width as f64,
+        height: size.height as f64,
+    })
+}
+
+/// R5：软磁吸目标（物理像素）：屏幕工作区 + 其他可见贴图 + 其他可见窗口。
+#[derive(serde::Serialize, Clone, Copy)]
+pub struct SnapRect {
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+}
+
+#[derive(serde::Serialize)]
+pub struct SnapTargets {
+    pub work_area: SnapRect,
+    pub pins: Vec<SnapRect>,
+    pub windows: Vec<SnapRect>,
+}
+
+#[tauri::command]
+pub fn list_snap_targets(app: tauri::AppHandle, label: String) -> Result<SnapTargets, String> {
+    use tauri::Manager;
+    let win = pin_window(&app, &label)?;
+    let work_area = win
+        .current_monitor()
+        .ok()
+        .flatten()
+        .map(|m| {
+            let wa = m.work_area();
+            SnapRect {
+                x: wa.position.x as f64,
+                y: wa.position.y as f64,
+                w: wa.size.width as f64,
+                h: wa.size.height as f64,
+            }
+        })
+        .unwrap_or(SnapRect { x: 0.0, y: 0.0, w: 1920.0, h: 1080.0 });
+    let mut pins = Vec::new();
+    for (l, w) in app.webview_windows() {
+        if l == label || !is_pin_label(&l) {
+            continue;
+        }
+        if !w.is_visible().unwrap_or(false) {
+            continue;
+        }
+        if let (Ok(p), Ok(s)) = (w.outer_position(), w.outer_size()) {
+            pins.push(SnapRect {
+                x: p.x as f64,
+                y: p.y as f64,
+                w: s.width as f64,
+                h: s.height as f64,
+            });
+        }
+    }
+    let windows = crate::shot::snap_external_window_rects()
+        .into_iter()
+        .map(|(x, y, w, h)| SnapRect { x, y, w, h })
+        .collect();
+    Ok(SnapTargets { work_area, pins, windows })
+}
+
+/// 定位/缩放贴图窗口（物理像素，左上角锚点）。前端拖动/边角缩放/滚轮缩放都走这里。
+#[tauri::command]
+pub fn set_pin_bounds(
+    app: tauri::AppHandle,
+    label: String,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+) -> Result<(), String> {
+    if !x.is_finite() || !y.is_finite() || !width.is_finite() || !height.is_finite() {
+        return Err("贴图窗口坐标/尺寸无效".into());
+    }
+    let win = pin_window(&app, &label)?;
+    let scale = win.scale_factor().unwrap_or(1.0).max(0.1);
+    let min = (PIN_MIN_WIDTH_LOGICAL * scale).round().max(16.0);
+    let w = width.max(min).round() as u32;
+    let h = height.max(min).round() as u32;
+    let _ = win.set_size(tauri::PhysicalSize::new(w, h));
+    let _ = win.set_position(tauri::PhysicalPosition::new(x, y));
+    Ok(())
+}
+
+/// 关闭单个贴图（删除窗口 + 清理临时文件）。窗口已不存在时也返回成功（幂等）。
+#[tauri::command]
+pub fn close_pin(app: tauri::AppHandle, label: String) -> Result<(), String> {
+    use tauri::Manager;
+    if !is_pin_label(&label) {
+        return Err(format!("非法贴图窗口 label: {label}"));
+    }
+    let data = pin_store()
+        .lock()
+        .ok()
+        .and_then(|mut store| store.remove(&label));
+    if let Some(win) = app.get_webview_window(&label) {
+        let _ = win.destroy();
+    }
+    if let Some(d) = data {
+        if d.owned {
+            let _ = std::fs::remove_file(&d.path);
+        }
+    }
+    // R4：截图会话期间才补池；非常驻（会话结束由 shot 收尾统一销毁）
+    schedule_pin_pool_refill(&app);
+    crate::log::log(&format!("[pin] close label={label}"));
+    Ok(())
+}
+
+/// 隐藏所有贴图（保留窗口与图片，可再次显示）。
+#[tauri::command]
+pub fn hide_all_pins(app: tauri::AppHandle) {
+    use tauri::Manager;
+    for (label, win) in app.webview_windows() {
+        if is_pin_label(&label) {
+            let _ = win.hide();
+        }
+    }
+    crate::log::log("[pin] hide_all");
+}
+
+/// 关闭所有贴图并清理临时文件。
+#[tauri::command]
+pub fn close_all_pins(app: tauri::AppHandle) {
+    use tauri::Manager;
+    hide_pin_menu(&app);
+    let labels: Vec<String> = app
+        .webview_windows()
+        .keys()
+        .filter(|l| is_pin_label(l))
+        .cloned()
+        .collect();
+    for label in &labels {
+        if let Some(win) = app.get_webview_window(label) {
+            let _ = win.destroy();
+        }
+    }
+    if let Ok(mut store) = pin_store().lock() {
+        for (_label, data) in store.drain() {
+            if data.owned {
+                let _ = std::fs::remove_file(&data.path);
+            }
+        }
+    }
+    crate::log::log(&format!("[pin] close_all n={}", labels.len()));
+    // 会话内补池（非常驻）；会话已结束时 schedule 内部会直接跳过
+    schedule_pin_pool_refill(&app);
+}
+
+/// 复制贴图到系统剪贴板（复用现有图片剪贴板实现）。
+#[tauri::command]
+pub fn copy_pin_image(label: String) -> Result<bool, String> {
+    let path = pin_path_of(&label)?;
+    Ok(crate::clipboard::write_image_to_clipboard(
+        &path.to_string_lossy(),
+    ))
+}
+
+/// 保存贴图到“图片\InfoCard”目录，返回保存后的完整路径。
+#[tauri::command]
+pub fn save_pin_image(label: String) -> Result<String, String> {
+    let src = pin_path_of(&label)?;
+    let base = std::env::var_os("USERPROFILE")
+        .map(std::path::PathBuf::from)
+        .map(|p| p.join("Pictures"))
+        .unwrap_or_else(std::env::temp_dir);
+    let dir = base.join("InfoCard");
+    std::fs::create_dir_all(&dir).map_err(|e| format!("创建图片目录失败: {e}"))?;
+    let stem = format!("InfoCard_{}", chrono::Local::now().format("%Y%m%d_%H%M%S"));
+    let mut dst = dir.join(format!("{stem}.png"));
+    let mut n = 1;
+    while dst.exists() {
+        dst = dir.join(format!("{stem}_{n}.png"));
+        n += 1;
+        if n > 999 {
+            return Err("保存文件名冲突过多".into());
+        }
+    }
+    std::fs::copy(&src, &dst).map_err(|e| format!("保存贴图失败: {e}"))?;
+    crate::log::log(&format!("[pin] saved {}", dst.display()));
+    Ok(dst.to_string_lossy().into_owned())
+}
+
+/* ---------------- 贴图右键菜单：独立置顶窗口 ----------------
+   菜单过去渲染在贴图 WebView 内，CSS z-index 无法越出窗口边界：别的贴图/主窗盖上来
+   时菜单就“落在贴图里面”。现在改成独立的 always-on-top 透明窗 pin-menu，永远在贴图之上。 */
+
+fn pin_menu_target_store() -> &'static std::sync::Mutex<Option<String>> {
+    static TARGET: std::sync::OnceLock<std::sync::Mutex<Option<String>>> = std::sync::OnceLock::new();
+    TARGET.get_or_init(|| std::sync::Mutex::new(None))
+}
+
+/// 供截图启动时收起菜单，避免菜单混入截图会话。
+pub fn hide_pin_menu(app: &tauri::AppHandle) {
+    use tauri::Manager;
+    if let Some(win) = app.get_webview_window("pin-menu") {
+        let _ = win.hide();
+    }
+    if let Ok(mut t) = pin_menu_target_store().lock() {
+        *t = None;
+    }
+}
+
+/// 打开贴图右键菜单。x/y 为物理屏幕坐标（前端 screenX/Y × DPI）。
+#[tauri::command]
+pub fn open_pin_menu(app: tauri::AppHandle, label: String, x: f64, y: f64) -> Result<(), String> {
+    use tauri::Manager;
+    // 目标必须是仍然存在的贴图，避免菜单操作失效窗口。
+    let _ = pin_window(&app, &label)?;
+    let win = app
+        .get_webview_window("pin-menu")
+        .ok_or_else(|| "右键菜单窗口不存在".to_string())?;
+    let size = win.outer_size().map_err(|e| e.to_string())?;
+    let monitor = app
+        .monitor_from_point(x, y)
+        .ok()
+        .flatten()
+        .or_else(|| app.primary_monitor().ok().flatten());
+    let (px, py) = if let Some(m) = monitor {
+        let wa = m.work_area();
+        let left = wa.position.x as f64;
+        let top = wa.position.y as f64;
+        let right = left + wa.size.width as f64;
+        let bottom = top + wa.size.height as f64;
+        (
+            x.max(left).min((right - size.width as f64).max(left)),
+            y.max(top).min((bottom - size.height as f64).max(top)),
+        )
+    } else {
+        (x.max(0.0), y.max(0.0))
+    };
+    // 1) 先写 target：前端任何动作都能通过 pinMenuTarget()（invoke，可靠）拿到目标，
+    //    不再依赖跨窗 emit —— WebView2 下 emit 丢失会让菜单所有按钮失效。
+    if let Ok(mut t) = pin_menu_target_store().lock() {
+        *t = Some(label.clone());
+    }
+    // 2) 先改 exstyle（TOOLWINDOW），再置顶、再显示：show 之后改 exstyle 会破坏置顶 Z 序，
+    //    导致菜单被贴图盖住（“看不到”）。
+    crate::mark_tool_window(&win);
+    let _ = win.set_position(tauri::PhysicalPosition::new(px, py));
+    let _ = win.set_always_on_top(true);
+    let _ = win.show();
+    // show() 在部分 WebView2 场景会重置 Z 序，显示后重申一次置顶，确保菜单盖在贴图之上。
+    let _ = win.set_always_on_top(true);
+    let _ = win.set_focus();
+    // 3) emit 仅作前端 info 快速刷新，不再是 label 的唯一来源。
+    let _ = app.emit_to("pin-menu", "pin-menu-open", &label);
+    crate::log::log(&format!("[pin-menu] open target={label} at ({px:.0},{py:.0})"));
+    Ok(())
+}
+
+/// 菜单动作由后端按当前 target 精确投递到目标贴图窗。
+/// 前端只调这条命令，不再自己跨窗 emitTo（WebView2 下不可靠且错误被吞）。
+#[tauri::command]
+pub fn pin_menu_action(
+    app: tauri::AppHandle,
+    action: String,
+    tool: Option<String>,
+    value: Option<f64>,
+) -> Result<(), String> {
+    use tauri::Emitter;
+    let target = pin_menu_target_store()
+        .lock()
+        .map_err(|e| e.to_string())?
+        .clone()
+        .ok_or_else(|| "菜单目标已失效".to_string())?;
+    let _ = pin_window(&app, &target)?;
+    let payload = serde_json::json!({ "action": action, "tool": tool, "value": value });
+    crate::log::log(&format!("[pin-menu] dispatch action={action} -> {target}"));
+    app.emit_to(&target, "pin-menu-action", payload)
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn close_pin_menu(app: tauri::AppHandle) -> Result<(), String> {
+    hide_pin_menu(&app);
+    Ok(())
+}
+
+/// 菜单页面挂载/重新打开时取当前目标贴图 label。
+#[tauri::command]
+pub fn pin_menu_target() -> Result<Option<String>, String> {
+    Ok(pin_menu_target_store()
+        .lock()
+        .map_err(|e| e.to_string())?
+        .clone())
+}
+
+/// 启动时清理上一进程遗留的贴图临时文件（只动 `ic_pin_` 命名，超过 24h 才删）。
+pub fn pin_cleanup_stale() {
+    let dir = pin_dir();
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        return;
+    };
+    let now = std::time::SystemTime::now();
+    let mut removed = 0usize;
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if !p.is_file() {
+            continue;
+        }
+        let name = p.file_name().and_then(|s| s.to_str()).unwrap_or("");
+        if !name.starts_with("ic_pin_") {
+            continue;
+        }
+        let stale = entry
+            .metadata()
+            .ok()
+            .and_then(|m| m.modified().ok())
+            .and_then(|t| now.duration_since(t).ok())
+            .map(|d| d.as_secs() > 24 * 3600)
+            .unwrap_or(true);
+        if stale && std::fs::remove_file(&p).is_ok() {
+            removed += 1;
+        }
+    }
+    if removed > 0 {
+        crate::log::log(&format!("[pin] 清理遗留贴图 {removed} 个"));
+    }
+}

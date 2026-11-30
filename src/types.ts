@@ -1,0 +1,355 @@
+export type EntryKind =
+  | "text"
+  | "rich"
+  | "rtf"
+  | "image"
+  | "file"
+  | "url"
+  | "email"
+  | "phone"
+  | "code"
+  | "token"
+  | `code:${string}`;
+
+/**
+ * 网盘分享链接的独立类型（不是普通 link）。
+ *
+ * 注意：目前 `EntryItem.kindIcons/kindLabel` 仍按 EntryKind 穷举，网盘 badge 由
+ * Lead 在 EntryItem 中接入；为避免跨人冲突，这里先不并入 `EntryKind`，
+ * 而是单独导出给 store/api/filter 使用。EntryItem 接好后可合并进 EntryKind。
+ */
+export const NETDISK_KIND = "netdisk" as const;
+export type NetdiskKind = typeof NETDISK_KIND;
+/** 剪贴板条目在 UI/API 层可出现的全部类型（含网盘） */
+export type AnyEntryKind = EntryKind | NetdiskKind;
+
+export const isCodeKind = (k: AnyEntryKind): k is "code" | `code:${string}` =>
+  k === "code" || k.startsWith("code:");
+
+export const codeLang = (k: AnyEntryKind): string | null => (k.startsWith("code:") ? k.slice(5) : null);
+
+export interface ClipboardEntry {
+  id: number;
+  kind: EntryKind;
+  text?: string;
+  html?: string;
+  image_path?: string;
+  files?: string[];
+  file_names?: string[];
+  source: string;
+  ts: number;
+  favorite: boolean;
+  size: number;
+  snippet: string;
+  tags: string[];
+}
+
+export interface SearchResult {
+  entries: ClipboardEntry[];
+  total: number;
+  page: number;
+  page_size: number;
+  elapsed_ms: number;
+  kinds: [string, number][];
+  /**
+   * 仅 `get_entries(include_days=true)` 返回：历史记录中存在的日期（本地时区
+   * `YYYY-MM-DD`，升序）+ 当日数量。日期筛选面板用它只突出有记录的日期。
+   */
+  days?: [string, number][];
+}
+
+/** 剪贴板日期筛选区间（毫秒时间戳，已按本地日界展开为闭区间） */
+export interface DateRange {
+  from: number;
+  to: number;
+}
+
+export type PasteMode = "paste" | "path" | "filename" | "file";
+
+export interface Settings {
+  mask_sensitive: boolean;
+  autohide: boolean;
+  winv_takeover: boolean;
+  ocr_lang: string;
+  autostart: boolean;
+  /** 截图水印默认资源 id（空字符串 = 内置 InfoCard） */
+  default_watermark_id: string;
+  /** 截图水印默认模式：tile = 文档式平铺 / single = 单独一个 */
+  default_watermark_mode: "tile" | "single";
+  /** 窗口尺寸（逻辑像素，平铺字段，缺省用写死默认） */
+  clipboard_w?: number | null;
+  clipboard_h?: number | null;
+  infocard_narrow_w?: number | null;
+  infocard_narrow_h?: number | null;
+  infocard_wide_w?: number | null;
+  infocard_wide_h?: number | null;
+}
+
+export interface ShotInit {
+  path: string;
+  /** 内存直传的冻结帧 JPEG data URL；为空时回退 path 文件 URL */
+  data_url?: string;
+  width: number;
+  height: number;
+  x: number;
+  y: number;
+  scale: number;
+}
+
+/**
+ * 可截图窗口（后端 list_shot_windows 返回）
+ *
+ * 几何字段均为**物理像素**，虚拟屏幕坐标（多屏可为负数），与 ShotInit 的显示器几何同一坐标系：
+ * 覆盖层内 CSS 坐标 = (x - init.x) / init.scale、(y - init.y) / init.scale。
+ * id/title/app_name 为旧字段，保持兼容。
+ */
+export interface ShotWindowInfo {
+  id: number;
+  title: string;
+  app_name: string;
+  /** 窗口左上角 X（物理像素，虚拟屏幕坐标） */
+  x: number;
+  /** 窗口左上角 Y（物理像素，虚拟屏幕坐标） */
+  y: number;
+  /** 窗口宽度（物理像素） */
+  w: number;
+  /** 窗口高度（物理像素） */
+  h: number;
+}
+
+/** 设置窗口管理的水印资源（文字 / 图片） */
+export interface WatermarkAsset {
+  id: string;
+  name: string;
+  kind: "text" | "image";
+  text?: string | null;
+  file?: string | null;
+  /** 仅 list_watermarks 返回：图片 data URL */
+  data_url?: string | null;
+}
+
+export interface ImportFailure {
+  index: number;
+  name: string;
+  reason: string;
+}
+
+export interface ImportResult {
+  added: number;
+  updated?: number;
+  skipped: number;
+  cards_added?: number;
+  cards_updated?: number;
+  failed?: number;
+  failures?: ImportFailure[];
+}
+
+export interface BackupOptions {
+  entries: boolean;
+  cards: boolean;
+  watermarks: boolean;
+  background: boolean;
+}
+
+/** 背景图库单张（V3） */
+export interface BackgroundAsset {
+  id: string;
+  file: string;
+  size: number;
+  /** 用户可重命名的显示名 */
+  name: string;
+  added_at: number;
+  path: string;
+}
+
+export interface BackgroundList {
+  items: BackgroundAsset[];
+  selected_id: string;
+}
+
+/** 备份面板统计（V3） */
+export interface SubStat {
+  key: string;
+  label: string;
+  count: number;
+  bytes: number;
+}
+
+export interface CategoryStat {
+  count: number;
+  bytes: number;
+  parts: SubStat[];
+}
+
+export interface BackupStats {
+  entries: CategoryStat;
+  cards: CategoryStat;
+  watermarks: CategoryStat;
+  background: CategoryStat;
+}
+
+/** 导出进度事件负载 */
+export interface BackupProgress {
+  phase: "start" | "entries" | "done" | "cancelled" | "warning";
+  done?: number;
+  total?: number;
+  percent?: number;
+  message?: string;
+}
+
+export interface CompanyInfo {
+  name: string;
+  credit_code: string;
+  credit_code_short: string;
+  legal_person: string;
+  address: string;
+  registered_capital: string;
+  establish_date: string;
+  status: string;
+  scope: string;
+  registration_authority: string;
+  company_type: string;
+  approval_date: string;
+  industry: string;
+}
+
+export interface LegalPersonInfo {
+  name: string;
+  id_card: string;
+  position: string;
+  phone: string;
+  address: string;
+}
+
+export interface Shareholder {
+  name: string;
+  ratio: string;
+  amount: string;
+  method: string;
+  type: string;
+  date: string;
+}
+
+export interface FinanceInfo {
+  registered_capital: string;
+  paid_capital: string;
+  annual_report: string;
+}
+
+export interface ChangeRecord {
+  date: string;
+  item: string;
+  before: string;
+  after: string;
+}
+
+export interface CompanyCard {
+  id?: number;
+  company: CompanyInfo;
+  legal_person?: LegalPersonInfo;
+  shareholders: Shareholder[];
+  finance?: FinanceInfo;
+  history: ChangeRecord[];
+  relations?: unknown;
+}
+
+export interface CardList {
+  cards: CompanyCard[];
+  total: number;
+}
+
+export const emptyCompany = (): CompanyInfo => ({
+  name: "",
+  credit_code: "",
+  credit_code_short: "",
+  legal_person: "",
+  address: "",
+  registered_capital: "",
+  establish_date: "",
+  status: "存续",
+  scope: "",
+  registration_authority: "",
+  company_type: "有限责任公司",
+  approval_date: "",
+  industry: "",
+});
+
+export const emptyCard = (): CompanyCard => ({
+  company: emptyCompany(),
+  legal_person: {
+    name: "",
+    id_card: "",
+    position: "",
+    phone: "",
+    address: "",
+  },
+  shareholders: [],
+  finance: { registered_capital: "", paid_capital: "", annual_report: "" },
+  history: [],
+});
+
+/* =========================================================
+   贴图浮窗（pin）—— 截图“贴到桌面”
+   ========================================================= */
+
+/** 单个贴图窗口的信息（后端 get_pin_info 返回） */
+export interface PinInfo {
+  /** 窗口 label：pin-<n>（前端用 getCurrentWindow().label 自取） */
+  label: string;
+  /** 当前显示图的绝对路径（单图模型：标注后即为标注版） */
+  path: string;
+  /** CSS 阴影留白（逻辑像素，与 pin.css 的 --pin-pad 一致） */
+  pad: number;
+}
+
+/** R5 软磁吸矩形（物理像素） */
+export interface SnapRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/** R5 软磁吸目标 */
+export interface SnapTargets {
+  work_area: SnapRect;
+  pins: SnapRect[];
+  windows: SnapRect[];
+}
+
+/** 贴图窗口位置/尺寸（物理像素；与截图选区几何同一坐标系） */
+export interface PinBounds {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/** show_pin 的可选几何参数（物理像素；省略时 1:1 尺寸并居中） */
+export interface PinRect {
+  x?: number;
+  y?: number;
+  width?: number;
+  height?: number;
+}
+
+/* =========================================================
+   OCR（R7）—— 结构化结果
+   ========================================================= */
+
+/** OCR 识别行（包围盒为图片物理像素） */
+export interface OcrLine {
+  text: string;
+  score: number;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/** OCR 结构化结果（后端 ocr_image_doc / ocr_data_url_doc 返回，不写剪贴板） */
+export interface OcrDoc {
+  text: string;
+  lang: string;
+  lines: OcrLine[];
+}

@@ -1,0 +1,143 @@
+/* 共用富文本编辑器：编辑条目 / OCR 结果窗口 */
+.rich-editor-host {
+  position: relative;
+  min-height: 0;
+}
+
+.rich-editor-host .ProseMirror {
+  outline: none;
+}
+
+.rich-editor-host .ProseMirror table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: auto;
+  margin: 0.6em 0;
+  font-size: 0.94em;
+}
+
+.rich-editor-host .ProseMirror th,
+.rich-editor-host .ProseMirror td {
+  min-width: 42px;
+  padding: 6px 9px;
+  border: 1px solid var(--border, #dbe4df);
+  /* OCR 表格以单元格为单位居中显示（2026-11-26 用户要求） */
+  text-align: center;
+  vertical-align: middle;
+  position: relative;
+  word-break: break-word;
+}
+
+.rich-editor-host .ProseMirror th {
+  background: color-mix(in srgb, var(--text-2, #587066) 9%, transparent);
+  font-weight: 600;
+}
+
+.rich-editor-host .ProseMirror tr:nth-child(even) td {
+  background: color-mix(in srgb, var(--text-2, #587066) 4%, transparent);
+}
+
+.rich-editor-host .ProseMirror .selectedCell::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: color-mix(in srgb, var(--accent, #2f8f6b) 18%, transparent);
+  pointer-events: none;
+}
+
+.rich-editor-host .ProseMirror .column-resize-handle {
+  position: absolute;
+  right: -2px;
+  top: 0;
+  bottom: 0;
+  width: 4px;
+  background: var(--accent, #2f8f6b);
+  pointer-events: none;
+}
+
+.rich-editor-host .ProseMirror p {
+  margin: 0.4em 0;
+}
+
+.rich-editor-host .ProseMirror ul,
+.rich-editor-host .ProseMirror ol {
+  margin: 0.4em 0;
+  padding-left: 1.8em;
+}
+
+/* 菜单 portal 到窗口 body，fixed 定位 + 最高 z-index：
+   彻底脱离 .ee-rich-scroll 的 overflow 裁剪与内容区层叠，浮在编辑窗口所有内容之上。 */
+.rich-table-menu {
+  position: fixed;
+  z-index: 2147483000;
+  display: flex;
+  flex-direction: column;
+  min-width: 148px;
+  max-height: 380px;
+  overflow-y: auto;
+  padding: 5px;
+  border: 1px solid var(--border, #e2e8e4);
+  border-radius: 10px;
+  background: var(--surface, #fff);
+  box-shadow: 0 14px 38px rgba(0, 0, 0, 0.28);
+}
+/* 玻璃主题：菜单需要足够实的底色，否则会透出下方表格文字看不清。
+   明/暗分别向白/黑混合到 90% 实底，既跟随主题色相又不透字。 */
+html[data-theme="light"] .rich-table-menu {
+  background-color: color-mix(in srgb, var(--ds-fill-transient) 88%, white) !important;
+}
+html[data-theme="dark"] .rich-table-menu {
+  background-color: color-mix(in srgb, var(--ds-fill-transient) 88%, #0c1420) !important;
+}
+
+.rich-table-menu button {
+  display: block;
+  width: 100%;
+  padding: 6px 9px;
+  border: 0;
+  border-radius: var(--ds-radius-control);
+  background: transparent;
+  color: var(--text-1, #1b2a24);
+  font-size: 13px;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.rich-table-menu button:hover {
+  background: var(--surface-hover, #eef3f0);
+  color: var(--accent, #2f8f6b);
+}
+
+.rich-table-menu-sep {
+  display: block;
+  height: 1px;
+  margin: 3px 4px;
+  background: var(--border, #e2e8e4);
+}
+
+/* 图片节点（v4 阶段 7）：不撑破编辑区，选中态可辨识 */
+.rich-editor-prosemirror img {
+  max-width: 100%;
+  height: auto;
+  border-radius: var(--ds-radius-control, 4px);
+}
+
+.rich-editor-prosemirror .ProseMirror-selectednode img {
+  outline: 2px solid var(--accent, #2f8f6b);
+  outline-offset: 2px;
+}
+
+/* 公式节点：点击即可打开 LaTeX 编辑弹窗 */
+.rich-editor-prosemirror .tiptap-mathematics-render--editable {
+  cursor: pointer;
+  border-radius: 4px;
+  transition: background .12s ease, box-shadow .12s ease;
+}
+.rich-editor-prosemirror .tiptap-mathematics-render--editable:hover {
+  background: rgba(9, 105, 218, .08);
+  box-shadow: 0 0 0 2px rgba(9, 105, 218, .24);
+}
+.rich-editor-prosemirror .ProseMirror-selectednode .tiptap-mathematics-render {
+  box-shadow: 0 0 0 2px var(--accent, #2f8f6b);
+}

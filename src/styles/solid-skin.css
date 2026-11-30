@@ -1,0 +1,349 @@
+/* ==========================================================
+   InfoCard · 非玻璃实色皮肤（2026-11-28）
+   ----------------------------------------------------------
+   与液态玻璃正交的第二套材质：面板不透明、零 backdrop-filter，
+   但仍保留边框 / 阴影 / 圆角 / 间距的层次感，不做成廉价平板。
+
+   入口：html[data-surface="solid"]（见 App.tsx / main.tsx）。
+   明暗各一套，跟随 html[data-theme]；palette 强调色继续贯穿。
+
+   施工纪律：
+   1. 本文件最后导入，选择器统一带 html[data-surface="solid"]，
+      并用 !important 稳压 glass-surfaces.css / glass-clear.css 的材质层。
+   2. 只改"材质"（背景 / 模糊 / 阴影），不改布局、字号、命中尺寸。
+   3. shot / pin / toast 三个功能例外窗在 App.tsx 强制 data-surface=glass，
+      本文件不会作用到它们，透明截图/贴图能力不受影响。
+   4. 玻璃变量名（--ds-fill-* 等）由 applyGlassVars 在 solid 模式下
+      主动 removeProperty，避免内联样式盖住这里的实色配方。
+   ========================================================== */
+
+/* ---------- 0. 实色配方 token ----------
+   设计依据：GitHub Primer 的功能色阶 + Radix Colors 的 12 阶语义分层。
+   - 中性灰跟随当前主题色色相（蓝→冷灰、青→青灰、橙→暖灰、紫→紫灰…），
+     避免"纯灰 + 鲜艳强调色"的割裂感。
+   - 层次靠「背景 / 面板 / 控件 / 边框」四级明度递进 + 1px 边框，
+     不靠渐变、彩色高光或多层阴影（那是 AI 装饰套路，已被用户否决）。
+   - 强调色只出现在交互态：激活 chip、hover 边框、选中单元格、焦点圈。
+   - 阴影只保留一层极淡的浮层投影（菜单/弹窗），面板本身不用阴影。
+
+   灰阶变量（每套 6 级，明暗各一）：
+   --n0 背景外框 / --n1 面板 / --n2 控件 / --n3 描边 / --n4 强描边 / --n5 次级文字
+   ------------------------------------------------------------------------ */
+
+/* ===== 通用映射：把语义 token 指向当前 palette 的灰阶 ===== */
+html[data-surface="solid"] {
+  --solid-bg: var(--n0);
+  --solid-panel: var(--n1);
+  --solid-nav: var(--n1);
+  --solid-control: var(--n2);
+  --solid-transient: var(--n1);
+  --solid-edge: var(--n3);
+  --solid-edge-strong: var(--n4);
+  --solid-veil: transparent;
+  --solid-text-2: var(--n5);
+  --solid-text-3: var(--n4);
+  /* 单层极淡浮层投影：只有菜单/弹窗用，面板不用 */
+  --solid-shadow-menu: 0 12px 28px -14px rgba(0, 0, 0, .22), 0 2px 6px rgba(0, 0, 0, .06);
+  --solid-shadow: none;
+  --solid-highlight: none;
+}
+
+/* ===== 极光蓝 liquid → 冷灰 Slate ===== */
+html[data-surface="solid"][data-palette="liquid"][data-theme="light"] {
+  --n0: #F0F3F8; --n1: #FFFFFF; --n2: #F4F7FB; --n3: #D8E0EB; --n4: #A9B8CC; --n5: #4A5A70;
+  color-scheme: light;
+}
+html[data-surface="solid"][data-palette="liquid"][data-theme="dark"] {
+  --n0: #141922; --n1: #1E2530; --n2: #272F3C; --n3: #394457; --n4: #59677E; --n5: #B4C2D6;
+  color-scheme: dark;
+}
+/* ===== 薄荷青 mint → 青灰 Sage/Teal ===== */
+html[data-surface="solid"][data-palette="mint"][data-theme="light"] {
+  --n0: #EEF4F2; --n1: #FFFFFF; --n2: #F2F8F6; --n3: #D2E2DE; --n4: #A2BCB6; --n5: #405952;
+  color-scheme: light;
+}
+html[data-surface="solid"][data-palette="mint"][data-theme="dark"] {
+  --n0: #131C1B; --n1: #1D2826; --n2: #263330; --n3: #37504A; --n4: #55736B; --n5: #AFC6C0;
+  color-scheme: dark;
+}
+/* ===== 暖杏橙 apricot → 暖灰 Sand ===== */
+html[data-surface="solid"][data-palette="apricot"][data-theme="light"] {
+  --n0: #F6F2EE; --n1: #FFFFFF; --n2: #FAF6F2; --n3: #E6DBD0; --n4: #C4AE9B; --n5: #5C4E42;
+  color-scheme: light;
+}
+html[data-surface="solid"][data-palette="apricot"][data-theme="dark"] {
+  --n0: #1C1815; --n1: #28221D; --n2: #322A23; --n3: #4A3D33; --n4: #6E5A4A; --n5: #C9B8A8;
+  color-scheme: dark;
+}
+/* ===== 暮光紫 twilight → 紫灰 Mauve ===== */
+html[data-surface="solid"][data-palette="twilight"][data-theme="light"] {
+  --n0: #F2F0F7; --n1: #FFFFFF; --n2: #F6F4FA; --n3: #DED9EA; --n4: #B3A9CC; --n5: #4C4560;
+  color-scheme: light;
+}
+html[data-surface="solid"][data-palette="twilight"][data-theme="dark"] {
+  --n0: #191620; --n1: #24202E; --n2: #2E293A; --n3: #413A52; --n4: #605678; --n5: #C0B6D4;
+  color-scheme: dark;
+}
+/* ===== 墨绿 forest → 橄榄灰 Olive ===== */
+html[data-surface="solid"][data-palette="forest"][data-theme="light"] {
+  --n0: #EFF3EF; --n1: #FFFFFF; --n2: #F3F7F3; --n3: #D5E0D6; --n4: #A5BBAA; --n5: #445448;
+  color-scheme: light;
+}
+html[data-surface="solid"][data-palette="forest"][data-theme="dark"] {
+  --n0: #151B17; --n1: #1F2821; --n2: #28332B; --n3: #394A3E; --n4: #58705F; --n5: #B2C5B6;
+  color-scheme: dark;
+}
+/* ===== 石墨灰 graphite → 中性灰 Gray（带轻微冷调） ===== */
+html[data-surface="solid"][data-palette="graphite"][data-theme="light"] {
+  --n0: #F1F3F5; --n1: #FFFFFF; --n2: #F5F7F9; --n3: #D9DEE3; --n4: #AAB3BD; --n5: #4B5561;
+  color-scheme: light;
+}
+html[data-surface="solid"][data-palette="graphite"][data-theme="dark"] {
+  --n0: #171A1E; --n1: #21262C; --n2: #2A3038; --n3: #3C444F; --n4: #5B6673; --n5: #B7C1CC;
+  color-scheme: dark;
+}
+
+/* ===== 历史玻璃变量 → 实色：pages.css / base.css 里 var(--glass*) 自动变实色 ===== */
+html[data-surface="solid"] {
+  --glass: var(--n1);
+  --glass-content: var(--n1);
+  --glass-modal: var(--n1);
+  --glass-solid: var(--n1);
+  --glass-border: var(--n3);
+  --glass-blur: 0px;
+  --glass-content-blur: 0px;
+  --surface: var(--n1);
+  --surface-2: var(--n2);
+  --surface-hover: var(--n2);
+  --sticky-bg: var(--n1);
+  --settings-glass-bg: var(--n1);
+  --settings-glass-veil: transparent;
+  --settings-glass-edge: var(--n3);
+  --settings-menu-bg: var(--n1);
+  --settings-control-bg: var(--n2);
+  --settings-control-hover: var(--n3);
+  --bg-image: none;
+}
+
+/* ---------- 1. 窗口底：去掉壁纸与毛玻璃蒙版，改纯色 ---------- */
+html[data-surface="solid"] body,
+html[data-surface="solid"].editor-transparent .editor-app-shell {
+  background-color: var(--solid-bg) !important;
+  background-image: none !important;
+}
+html[data-surface="solid"] body::before {
+  display: none !important;
+}
+/* 光斑在实色皮肤下保留但压到极淡，避免"塑料渐变"感 */
+html[data-surface="solid"] .app-shell::before,
+html[data-surface="solid"] .app-shell::after {
+  opacity: .10 !important;
+  filter: blur(120px) !important;
+}
+html[data-surface="solid"][data-theme="dark"] .app-shell::before,
+html[data-surface="solid"][data-theme="dark"] .app-shell::after {
+  opacity: .06 !important;
+}
+
+/* ---------- 2. L2 内容承载面：不透明面板 + 层次阴影 ---------- */
+html[data-surface="solid"] :is(
+  .list-slot .card,
+  .card-list-item,
+  .card-editor-pane,
+  .detail-sticky,
+  .card-detail,
+  .info-card-detail,
+  .settings-window .st-section,
+  .cardpage .card-view,
+  .ee-body,
+  .ocr-editor
+) {
+  background-color: var(--solid-panel) !important;
+  background-image: none !important;
+  border-color: var(--solid-edge) !important;
+  /* 层次靠 1px 边框，不靠阴影/高光 */
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  color: var(--text-1) !important;
+}
+
+/* 卡片 hover / active：靠边框与底色分层；强调色只在 active 的 1px 边框上出现 */
+html[data-surface="solid"] .cardpage .card-list-item:hover {
+  background-color: var(--solid-control) !important;
+  border-color: var(--solid-edge-strong) !important;
+  box-shadow: none !important;
+}
+/* 选中态：卡片内部与右侧内容面板同色（--solid-panel），选中标识加强为
+   2px 高饱和描边 + 4px 左侧竖条 + 外圈，确保一眼看清。 */
+html[data-surface="solid"] .cardpage .card-list-item.active {
+  background-color: var(--solid-panel) !important;
+  border: 2px solid var(--accent) !important;
+  box-shadow: inset 4px 0 0 var(--accent), 0 0 0 1px var(--accent) !important;
+}
+
+/* ---------- 3. L1 结构层：标题栏 / 工具栏 / 底栏 ---------- */
+html[data-surface="solid"] :is(
+  .titlebar,
+  .clipboard-footer,
+  .cardpage-toolbar,
+  .settings-window .st-titlebar,
+  .tag-column,
+  .ee-titlebar,
+  .ee-toolbar,
+  .ee-view-switch,
+  .ee-footer,
+  .ocr-titlebar,
+  .ocr-toolbar,
+  .ocr-footer
+) {
+  background-color: var(--solid-nav) !important;
+  background-image: none !important;
+  border-color: var(--solid-edge) !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  color: var(--text-1) !important;
+}
+
+/* ---------- 4. L3 控件层：输入 / 按钮 / 选择卡 ---------- */
+html[data-surface="solid"] :is(
+  .st-input,
+  textarea:where(:not(.shot-textarea):not(.pin-text-input)),
+  .st-color-hex,
+  .select-field-trigger,
+  .st-seg,
+  .btn-secondary,
+  .btn-ghost,
+  .st-palette-card,
+  .st-bg-card,
+  .ds-choice-card,
+  .search-input,
+  .ee-toolbar-btn,
+  .ocr-tool-btn
+) {
+  background-color: var(--solid-control) !important;
+  background-image: none !important;
+  border-color: var(--solid-edge) !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  color: var(--text-1) !important;
+}
+html[data-surface="solid"] .card-editor-pane :is(input, textarea, select) {
+  background-color: var(--solid-control) !important;
+  border-color: var(--solid-edge) !important;
+  box-shadow: none !important;
+}
+html[data-surface="solid"] :is(.btn-secondary:hover, .btn-ghost:hover, .ee-toolbar-btn:hover, .ocr-tool-btn:hover) {
+  background-color: var(--solid-edge) !important;
+}
+
+/* ---------- 5. 筛选 chip：实色下的激活 / 未激活 ---------- */
+html[data-surface="solid"] :is(.st-filter-chip, .sec-nav-chip, .chip):not(.active) {
+  background-color: var(--solid-control) !important;
+  background-image: none !important;
+  border-color: var(--solid-edge) !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  color: var(--solid-text-2) !important;
+}
+html[data-surface="solid"] :is(.st-filter-chip, .sec-nav-chip, .chip):not(.active):hover {
+  background-color: var(--solid-edge) !important;
+  color: var(--text-1) !important;
+}
+html[data-surface="solid"] :is(.st-filter-chip, .sec-nav-chip, .chip).active {
+  background-color: var(--active-bg) !important;
+  background-image: none !important;
+  border-color: var(--active-bg) !important;
+  box-shadow: none !important;
+  color: var(--active-fg) !important;
+  text-shadow: none !important;
+}
+
+/* ---------- 6. L4 临时浮层：菜单 / 弹窗 / 下拉 ---------- */
+html[data-surface="solid"] :is(
+  .ctx-menu,
+  .paste-menu,
+  .skin-pop,
+  .date-panel,
+  .cmd-palette,
+  .prefs-box,
+  .st-popover,
+  .select-field-menu,
+  .rich-table-menu,
+  .ee-export-menu,
+  .modal
+) {
+  background-color: var(--solid-transient) !important;
+  background-image: none !important;
+  border-color: var(--solid-edge) !important;
+  box-shadow: var(--solid-shadow-menu) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  color: var(--text-1) !important;
+}
+
+/* ---------- 7. 详情字段值 / 行卡：统一实色层级 ---------- */
+html[data-surface="solid"] .cardpage .cv-val {
+  background-color: var(--solid-control) !important;
+  border-color: var(--solid-edge) !important;
+  box-shadow: none !important;
+}
+html[data-surface="solid"] .cardpage .row-card {
+  background-color: var(--solid-control) !important;
+  background-image: none !important;
+  border-color: var(--solid-edge) !important;
+}
+html[data-surface="solid"] .cardpage .detail-filter-card,
+html[data-surface="solid"] .cardpage .detail-content-card {
+  background: transparent !important;
+  background-image: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+/* ---------- 8. 兜底：任何残留的 backdrop-filter 一律关闭 ----------
+   放在最后，压过前面所有样式表里漏网的 blur。注意排除 shot/pin/toast：
+   它们在 App.tsx 已强制 data-surface=glass，这里不会命中。 */
+html[data-surface="solid"] * {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+/* ---------- 9. 文字渲染：实色面板上不需要玻璃投影 ---------- */
+html[data-surface="solid"] body {
+  text-shadow: none !important;
+}
+html[data-surface="solid"] :is(.entry-meta, .entry-source-tag, .clipboard-count, .st-row-sub, .st-hint) {
+  color: var(--solid-text-2) !important;
+}
+
+/* ---------- 10. 实色模式编辑器表格：语义灰阶，强调色只在选中态 ----------
+   覆盖 editor-readability.css 的玻璃版配方，改用中性灰（--n2 表头 / --n3 边框）。 */
+html[data-surface="solid"] .rich-editor-host .ProseMirror th {
+  background-color: var(--n2) !important;
+  color: var(--text-1) !important;
+}
+html[data-surface="solid"] .rich-editor-host .ProseMirror tr:nth-child(even) td {
+  background-color: color-mix(in srgb, var(--n2) 50%, var(--n1)) !important;
+}
+html[data-surface="solid"] .rich-editor-host .ProseMirror th,
+html[data-surface="solid"] .rich-editor-host .ProseMirror td {
+  border-color: var(--n3) !important;
+}
+/* 表头保持实心白底/深灰底，不被斑马纹规则波及 */
+html[data-surface="solid"] .rich-editor-host .ProseMirror th {
+  background-color: var(--n2) !important;
+}
+/* 选中单元格：强调色淡染（唯一允许强调色的表格态） */
+html[data-surface="solid"] .rich-editor-host .ProseMirror .selectedCell::after {
+  background: color-mix(in srgb, var(--accent) 18%, transparent) !important;
+}
+/* 实色模式下行号 gutter 用面板色，竖线用 n3 */
+html[data-surface="solid"] .ee-rich-scroll .editor-prosemirror > *::before {
+  background-color: var(--n1) !important;
+  border-right-color: var(--n3) !important;
+  color: var(--n5) !important;
+}

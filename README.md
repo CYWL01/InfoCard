@@ -8,15 +8,7 @@
 
 
 
-![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)
-
-
-
-![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-lightgrey)
-
-
-
-![Tauri](https://img.shields.io/badge/Tauri-2.x-24C8D8)
+![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)  ![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-lightgrey)  ![Tauri](https://img.shields.io/badge/Tauri-2.x-24C8D8)
 
 > A local-first clipboard manager with screenshot annotation, image pinning and
 > business-info card editing for Windows. Built with Tauri 2 + Rust + React 18.

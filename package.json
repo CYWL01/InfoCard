@@ -12,8 +12,12 @@
     "tauri": "tauri",
     "tauri:dev": "tauri dev",
     "tauri:build": "tauri build",
+    "tauri:build:fast": "node scripts/tauri-build.mjs zlib",
+    "tauri:build:small": "node scripts/tauri-build.mjs lzma",
+    "tauri:build:none": "node scripts/tauri-build.mjs none",
     "verify:export": "python scripts/verify_export.py",
     "icon": "tauri icon",
+    "icon:gen": "node scripts/gen-brand-icons.mjs",
     "check": "tsc --noEmit && node scripts/verify-export.mjs && vitest run",
     "check:rust": "cd src-tauri && cargo test",
     "check:all": "npm run check && npm run check:rust",
@@ -49,8 +53,8 @@
     "html-to-image": "1.11.13",
     "ink-on": "^0.1.0",
     "jspdf": "4.2.1",
-    "katex": "0.16.22",
-    "mathlive": "^0.108.0",
+    "katex": "0.18.2",
+    "mathlive": "0.111.4",
     "mathml2omml": "^0.5.0",
     "monaco-editor": "^0.58.0",
     "react": "^18.3.1",
@@ -67,13 +71,20 @@
     "@vscode/vscode-languagedetection": "^1.0.23",
     "autoprefixer": "^10.4.20",
     "jszip": "^3.10.2",
+    "opentype.js": "^2.0.0",
     "patch-package": "^8.0.1",
+    "sharp": "^0.35.6",
     "postcss": "^8.4.49",
     "tailwindcss": "^3.4.14",
     "terser": "^5.51.2",
     "typescript": "^5.6.3",
-    "vite": "^6.0.0",
+    "vite": "^6.4.6",
     "vite-plugin-static-copy": "^4.1.1",
-    "vitest": "^2.1.9"
+    "vitest": "^5.1.2"
+  },
+  "overrides": {
+    "source-map-js": "1.2.2",
+    "uuid": "11.1.1",
+    "postcss-selector-parser": "6.1.6"
   }
 }

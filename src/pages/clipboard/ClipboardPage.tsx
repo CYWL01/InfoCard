@@ -171,15 +171,19 @@ export default function ClipboardPage({ onCards }: { onCards: () => void }) {
     const win = getCurrentWindow();
     let lastMouseDown = 0;
     const onPointerDown = () => { lastMouseDown = Date.now(); };
-    const onBlur = async () => {
+    const onBlur = () => {
       if (!autohideRef.current) return;
       if (Date.now() - lastMouseDown < 300) return;
-      const pinned = await win.isAlwaysOnTop();
-      if (pinned) return;
       if (blurTimer.current) clearTimeout(blurTimer.current);
+      // 先同步挂定时器，pin 检查放到回调里做：
+      // 原来 await isAlwaysOnTop() 是一次 IPC 往返，会推迟定时器挂载时机；
+      // 500ms → 220ms 让"点别处自动收起"更跟手，仍留足防误触窗口的缓冲。
       blurTimer.current = setTimeout(() => {
-        void api.hideWindow();
-      }, 500);
+        void win.isAlwaysOnTop().then((pinned) => {
+          if (pinned) return;
+          void api.hideWindow();
+        });
+      }, 220);
     };
     const onFocus = () => {
       if (blurTimer.current) {

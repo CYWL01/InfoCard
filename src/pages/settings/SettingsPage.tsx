@@ -723,6 +723,16 @@ export default function SettingsPage() {
       </header>
 
       <div className="st-body">
+        <button
+          className="st-home-banner"
+          title="打开 infocard官网（系统默认浏览器）"
+          onClick={() => {
+            void api.openHomepage().catch((e) => push(String(e), "err"));
+          }}
+        >
+          <House size={15} />
+          <span>{"infocard官网"}</span>
+        </button>
         <nav className="st-filterbar" aria-label={"设置分类"}>
           {SECTION_NAV.map(([id, label]) => (
             <button
@@ -739,16 +749,6 @@ export default function SettingsPage() {
             </button>
           ))}
         </nav>
-        <button
-          className="st-home-banner"
-          title="打开 infocard官网（系统默认浏览器）"
-          onClick={() => {
-            void api.openHomepage().catch((e) => push(String(e), "err"));
-          }}
-        >
-          <House size={15} />
-          <span>{"infocard官网"}</span>
-        </button>
         <div className="st-scroll">
         {/* 外观 */}
         <SettingSection id="st-appearance" title="外观">
@@ -1184,21 +1184,21 @@ export default function SettingsPage() {
               />
             </label>
           </div>
-          <SettingRow label="截图默认水印">
+          <SettingRow label="默认水印资源">
             <SelectField
               className="st-input"
               value={settings.default_watermark_id || ""}
               onChange={(v) => {
                 void patch({ default_watermark_id: v }, { default_watermark_id: v });
               }}
-              ariaLabel="截图默认水印"
+              ariaLabel="默认水印资源"
               options={[
                 { value: "", label: "InfoCard（内置）" },
                 ...wmAssets.map((a) => ({ value: a.id, label: a.name })),
               ]}
             />
           </SettingRow>
-          <SettingRow label="截图水印默认模式">
+          <SettingRow label="水印默认模式">
             <SelectField
               className="st-input"
               value={settings.default_watermark_mode === "single" ? "single" : "tile"}
@@ -1206,7 +1206,7 @@ export default function SettingsPage() {
                 const v = value === "single" ? "single" : "tile";
                 void patch({ default_watermark_mode: v }, { default_watermark_mode: v });
               }}
-              ariaLabel="截图水印默认模式"
+              ariaLabel="水印默认模式"
               options={[
                 { value: "tile", label: "平铺（文档式排列）" },
                 { value: "single", label: "单独一个" },
@@ -1215,7 +1215,7 @@ export default function SettingsPage() {
           </SettingRow>
           {wmAssets.length === 0 ? (
             <div className="st-wm-empty">
-              {"暂无资源，添加后可在截图水印工具中选择"}
+              {"暂无资源，添加后可在截图/贴图水印工具中选择"}
             </div>
           ) : (
             <div className="st-wm-list">
@@ -1286,15 +1286,15 @@ export default function SettingsPage() {
 
         {/* 维护 */}
         <SettingSection id="st-maintenance" title="维护">
-          <SettingRow label="infocard官网" sub="打开 InfoCard 官网介绍页（随应用附带，使用系统默认浏览器）">
+          <SettingRow label="GitHub 仓库" sub="打开 InfoCard 开源仓库（使用系统默认浏览器）">
             <button
               className="btn btn-secondary"
               onClick={() => {
-                void api.openHomepage().catch((e) => push(String(e), "err"));
+                void api.openUrl("https://github.com/CYWL01/InfoCard").catch((e) => push(String(e), "err"));
               }}
             >
               <House size={13} />
-              {"infocard官网"}
+              {"GitHub 仓库"}
             </button>
           </SettingRow>
           <ActionBar>

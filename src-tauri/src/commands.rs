@@ -1431,8 +1431,16 @@ pub fn import_backup(state: State<AppState>, json: String) -> Result<ImportResul
                 else { "jpg" }));
             std::fs::write(&path, bytes).ok().map(|_| path.to_string_lossy().to_string())
         } else {
+            // 备份里的 image_path 只允许指向应用数据根内的文件，避免导入任意本地路径。
+            let root = crate::paths::data_root();
             item.get("image_path").and_then(|v| v.as_str())
-                .filter(|p| std::path::Path::new(p).is_file()).map(|p| p.to_string())
+                .filter(|p| {
+                    let path = std::path::Path::new(p);
+                    if !path.is_file() { return false; }
+                    let canonical = path.canonicalize().ok();
+                    let root_canonical = root.canonicalize().unwrap_or_else(|_| root.clone());
+                    canonical.map(|c| c.starts_with(&root_canonical)).unwrap_or(false)
+                }).map(|p| p.to_string())
         };
         if kind == "image" && image_path.is_none() {
             res.skipped += 1;
@@ -2125,7 +2133,16 @@ pub fn reclassify_all(state: State<AppState>) -> Result<i64, String> {
 
 #[tauri::command]
 pub fn get_image_edge_color(path: String) -> Result<String, String> {
-    let img = image::open(&path).map_err(|e| e.to_string())?;
+    // 只允许读取应用数据目录内的图片：该命令只用于 UI 取色，
+    // 无需要访问数据根之外的任意本地文件。
+    let root = crate::paths::data_root();
+    let root_canonical = root.canonicalize().unwrap_or_else(|_| root.clone());
+    let target = std::path::Path::new(&path).canonicalize()
+        .map_err(|_| "图片路径无效".to_string())?;
+    if !target.starts_with(&root_canonical) {
+        return Err("只允许读取应用数据目录内的图片".into());
+    }
+    let img = image::open(&target).map_err(|e| e.to_string())?;
     let img = img.to_rgb8();
     let (w, h) = img.dimensions();
     if w < 3 || h < 3 {
@@ -2330,7 +2347,14 @@ pub fn delete_watermark(app: tauri::AppHandle, id: String) -> Result<(), String>
     let target = list.iter().find(|a| a.id == id).cloned();
     if let Some(a) = target {
         if let Some(f) = a.file {
-            let _ = std::fs::remove_file(wm_dir().join(f));
+            // 只允许删除水印目录内的普通文件名，防止被篡改的索引指向任意路径。
+            let file = std::path::Path::new(&f);
+            let safe = file.file_name().and_then(|n| n.to_str())
+                .map(|n| n == f && !n.contains("..") && n.to_ascii_lowercase().ends_with(".png"))
+                .unwrap_or(false);
+            if safe {
+                let _ = std::fs::remove_file(wm_dir().join(file));
+            }
         }
     }
     list.retain(|a| a.id != id);
@@ -2383,12 +2407,8 @@ fn update_shortcut_icons(_app: tauri::AppHandle, key: &str, shortcut_bytes: &'st
         crate::log::log(&format!("[brand] create brand dir failed: {e}"));
         return;
     }
-    for (name, bytes) in [
-        ("shortcut-liquid.ico", include_bytes!("../brand-icons/shortcut-liquid.ico") as &[u8]),
-    ] {
-        let _ = std::fs::write(brand_dir.join(name), bytes);
-    }
-    let icon_path = brand_dir.join(format!("shortcut-{key}.ico"));
+    let _ = key; // 品牌统一后不再按配色区分图标，key 仅保留签名兼容
+    let icon_path = brand_dir.join("app-icon.ico");
     let _ = std::fs::write(&icon_path, shortcut_bytes);
     let script_path = brand_dir.join("update-shortcuts.ps1");
     let _ = std::fs::write(&script_path, SHORTCUT_PS);
@@ -2435,41 +2455,22 @@ fn update_shortcut_icons(_app: tauri::AppHandle, key: &str, shortcut_bytes: &'st
     }
 }
 
-/// 运行中根据配色切换窗口/托盘图标，并后台更新快捷方式图标。
+/// 设置窗口 / 托盘图标为固定的橄榄绿 IC 标记，并确保桌面快捷方式指向该图标。
+///
+/// 2026-12-01 品牌统一：图标不再随配色主题变化（palette 参数保留仅为兼容旧调用方）。
+/// force=true 时强制重写快捷方式（用于设置页「修复图标」）。
 #[tauri::command]
 pub fn set_app_icon(
     app: tauri::AppHandle,
-    palette: String,
+    _palette: String,
     force: Option<bool>,
 ) -> Result<(), String> {
     use tauri::Manager;
-    // 6 套主题色映射到 4 套已有的图标资源（取最接近色系）。
-    // 与前端 paletteIconKey() 保持一致：mint/forest→moss，twilight/graphite/custom→salt。
-    let key: &'static str = match palette.as_str() {
-        "mint" | "forest" => "moss",
-        "apricot" => "apricot",
-        "twilight" | "graphite" | "custom" => "salt",
-        _ => "liquid",
-    };
+    const KEY: &str = "olive";
     let force = force.unwrap_or(false);
-    let (icon_bytes, shortcut_bytes): (&[u8], &'static [u8]) = match key {
-        "moss" => (
-            include_bytes!("../brand-icons/moss.ico"),
-            include_bytes!("../brand-icons/shortcut-moss.ico"),
-        ),
-        "apricot" => (
-            include_bytes!("../brand-icons/apricot.ico"),
-            include_bytes!("../brand-icons/shortcut-apricot.ico"),
-        ),
-        "salt" => (
-            include_bytes!("../brand-icons/salt.ico"),
-            include_bytes!("../brand-icons/shortcut-salt.ico"),
-        ),
-        _ => (
-            include_bytes!("../brand-icons/liquid.ico"),
-            include_bytes!("../brand-icons/shortcut-liquid.ico"),
-        ),
-    };
+    // 四套 brand-icons 内容已统一为同一份橄榄绿素材，这里固定取 liquid 一份即可。
+    let icon_bytes: &[u8] = include_bytes!("../brand-icons/liquid.ico");
+    let shortcut_bytes: &'static [u8] = include_bytes!("../brand-icons/shortcut-liquid.ico");
 
     let image = tauri::image::Image::from_bytes(icon_bytes).map_err(|e| e.to_string())?;
     let mut count = 0usize;
@@ -2487,24 +2488,23 @@ pub fn set_app_icon(
     let already = !force
         && BRAND_APPLIED
             .lock()
-            .map(|g| g.as_deref() == Some(key))
+            .map(|g| g.as_deref() == Some(KEY))
             .unwrap_or(false);
     if already {
-        crate::log::log(&format!("[brand] app icon palette={palette} targets={count} (cached)"));
+        crate::log::log(&format!("[brand] app icon fixed=olive targets={count} (cached)"));
         return Ok(());
     }
     if let Ok(mut guard) = BRAND_APPLIED.lock() {
-        *guard = Some(key.to_string());
+        *guard = Some(KEY.to_string());
     }
 
-    // 快捷方式写盘 + PowerShell 全部放到后台线程；配色切换立即返回。
+    // 快捷方式写盘 + PowerShell 放到后台线程；启动/修复不被阻塞。
     let app2 = app.clone();
-    let key2 = key.to_string();
     std::thread::spawn(move || {
-        update_shortcut_icons(app2, &key2, shortcut_bytes, force);
+        update_shortcut_icons(app2, KEY, shortcut_bytes, force);
     });
 
-    crate::log::log(&format!("[brand] app icon palette={palette} targets={count}"));
+    crate::log::log(&format!("[brand] app icon fixed=olive targets={count}"));
     Ok(())
 }
 
@@ -2633,8 +2633,9 @@ const PIN_READABLE_MIN_W_LOGICAL: f64 = 360.0;
 const PIN_READABLE_MIN_H_LOGICAL: f64 = 220.0;
 /// 小图放大上限：避免极小图被放到糊。
 const PIN_READABLE_MAX_UPSCALE: f64 = 5.0;
-/// 大图自动缩放时占显示器工作区的比例：整张图落在屏幕内才谈得上可读。
-const PIN_READABLE_WORKAREA_RATIO: f64 = 0.86;
+/// 无选区贴图默认占用的最大工作区比例：整图完整装入屏幕的 1/4，
+/// 避免长条图按高度放大后宽度冲出屏幕（用户后续可自行拖动调节大小）。
+const PIN_DEFAULT_MAX_RATIO: f64 = 0.25;
 
 struct PinData {
     /// 当前显示图（标注保存后直接替换为本图标注版，单图模型，不再保留原图切换）
@@ -2833,6 +2834,10 @@ fn materialize_pin_image(input: &str) -> Result<(std::path::PathBuf, bool, u32, 
         let bytes = base64::engine::general_purpose::STANDARD
             .decode(b64.trim())
             .map_err(|e| format!("贴图 base64 解码失败: {e}"))?;
+        // 与其余图片入口一致设置上限，避免超大 data URL 一次解码打满内存。
+        if bytes.len() > 64 * 1024 * 1024 {
+            return Err("贴图数据超过 64MB".into());
+        }
         // 尺寸从 PNG IHDR 直接读（只读 24 字节头，不解码整图）
         let (w, h) = png_size(&bytes).ok_or_else(|| "贴图 PNG 数据无效".to_string())?;
         let dir = pin_dir();
@@ -2935,21 +2940,27 @@ pub async fn show_pin(
 
     // 目标显示尺寸（物理像素）：
     // - 显式选区（截图贴到桌面）严格尊重用户选择；
-    // - 无选区（双击条目图 / 导入图预览）：小图放大到可读下限，大图缩到工作区内，等比。
+    // - 无选区（双击条目图 / 导入图预览）：默认最多占工作区 1/4，整图完整装入屏幕，等比。
+    //   小图放大到可读下限后，仍必须用工作区上限二次收敛——否则长条图按最小高度放大，
+    //   宽度会冲出屏幕。用户后续可自行拖动调节，这里只管初始贴出尺寸。
     let explicit_w = width.filter(|v| v.is_finite() && *v >= 1.0);
     let mut disp_w = explicit_w.unwrap_or(img_w as f64);
     if explicit_w.is_none() && img_w > 0 && img_h > 0 {
         let min_w = PIN_READABLE_MIN_W_LOGICAL * scale;
         let min_h = PIN_READABLE_MIN_H_LOGICAL * scale;
-        let max_w = work_area.0 * PIN_READABLE_WORKAREA_RATIO;
-        let max_h = work_area.1 * PIN_READABLE_WORKAREA_RATIO;
+        // 默认最大尺寸 = 工作区的 1/4（等比），保证长条图也完整落在屏幕内
+        let max_w = work_area.0 * PIN_DEFAULT_MAX_RATIO;
+        let max_h = work_area.1 * PIN_DEFAULT_MAX_RATIO;
+        // 放大系数：把小图抬到可读下限，不超过放大上限
         let up = (min_w / img_w as f64)
             .max(min_h / img_h as f64)
             .min(PIN_READABLE_MAX_UPSCALE)
             .max(1.0);
-        // down 只会 <= 1：超大图按工作区等比缩小；否则用放大系数。
-        let down = (max_w / img_w as f64).min(max_h / img_h as f64).min(1.0);
-        let factor = if down < 1.0 { down } else { up };
+        // 收敛系数：图缩放到 1/4 工作区所需的比例（cap 可能 >1 = 图本就小于 1/4 屏）。
+        // factor 取 up 与 cap 的较小者：既抬到可读下限，又绝不越过 1/4 屏。
+        // 长条图 cap < 1（受宽度约束），factor=cap，宽高都装进 1/4 屏，不再超屏。
+        let cap = (max_w / img_w as f64).min(max_h / img_h as f64);
+        let factor = up.min(cap);
         disp_w = img_w as f64 * factor;
     }
     let mut disp_h = height.filter(|v| v.is_finite() && *v >= 1.0).unwrap_or(0.0);

@@ -72,9 +72,9 @@ export interface Settings {
   winv_takeover: boolean;
   ocr_lang: string;
   autostart: boolean;
-  /** 截图水印默认资源 id（空字符串 = 内置 InfoCard） */
+  /** 默认水印资源 id（截图与贴图共用；空字符串 = 内置 InfoCard） */
   default_watermark_id: string;
-  /** 截图水印默认模式：tile = 文档式平铺 / single = 单独一个 */
+  /** 默认水印模式（截图与贴图共用）：tile = 文档式平铺 / single = 单独一个 */
   default_watermark_mode: "tile" | "single";
   /** 窗口尺寸（逻辑像素，平铺字段，缺省用写死默认） */
   clipboard_w?: number | null;

@@ -13,12 +13,16 @@ export type Surface = "glass" | "solid";
 
 const KEY = "ic_surface_mode";
 
-/** 默认玻璃；读不到或非法一律回落 glass，保证老用户界面像素不变 */
+/** 全新安装默认实色 solid；已保存过的值原样尊重（老用户玻璃偏好不丢失）。 */
 export function resolveInitialSurface(): Surface {
   try {
-    return localStorage.getItem(KEY) === "solid" ? "solid" : "glass";
+    const saved = localStorage.getItem(KEY);
+    if (saved === "solid" || saved === "glass") return saved;
+    // 无历史值 → 新安装，落库为实色
+    localStorage.setItem(KEY, "solid");
+    return "solid";
   } catch {
-    return "glass";
+    return "solid";
   }
 }
 

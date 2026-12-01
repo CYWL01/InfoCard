@@ -332,6 +332,7 @@ export default function EntryEditorPage() {
     if (mode !== "code" || !codeHostRef.current || !content) return;
     let disposed = false;
     let resizeObs: ResizeObserver | null = null;
+    let layoutRaf = 0;
     void getMonaco().then((monaco) => {
       if (disposed || !codeHostRef.current) return;
       defineIcCodeTheme(monaco);
@@ -341,7 +342,9 @@ export default function EntryEditorPage() {
         value: codeTextRef.current,
         language,
         theme: IC_CODE_THEME,
-        automaticLayout: true,
+        // 关闭 automaticLayout：它内部也用 ResizeObserver，与下方手写观察器重复，
+        // 窗口拖动时会双重触发布局重算造成卡顿。这里只保留一处并用 rAF 节流。
+        automaticLayout: false,
         fontSize: Math.round(15 * codeZoom),
         lineHeight: Math.round(24 * codeZoom),
         lineNumbers: "on",
@@ -349,18 +352,27 @@ export default function EntryEditorPage() {
         scrollBeyondLastLine: false,
         renderLineHighlight: "all",
         tabSize: 4,
-        wordWrap: "off",
+        // 自动换行：长行不再横向溢出，内容可读（用户反馈“看不清”的根因之一）
+        wordWrap: "on",
         fontFamily: IC_CODE_FONT,
       });
       monacoRef.current = editor;
       editor.onDidChangeModelContent(() => {
         codeTextRef.current = editor.getValue();
       });
-      resizeObs = new ResizeObserver(() => editor.layout());
+      // 单一尺寸观察器 + rAF 节流：拖动窗口每帧最多布局一次，消除卡顿
+      resizeObs = new ResizeObserver(() => {
+        if (layoutRaf) return;
+        layoutRaf = requestAnimationFrame(() => {
+          layoutRaf = 0;
+          if (monacoRef.current) monacoRef.current.layout();
+        });
+      });
       resizeObs.observe(codeHostRef.current);
     });
     return () => {
       disposed = true;
+      if (layoutRaf) cancelAnimationFrame(layoutRaf);
       resizeObs?.disconnect();
       monacoRef.current?.dispose();
       monacoRef.current = null;

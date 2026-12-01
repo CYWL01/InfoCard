@@ -111,6 +111,75 @@ export type WatermarkSpec = {
   offsetY: number;
 };
 
+/** 水印默认参数（平铺模式：斜向铺满选区）— 截图与贴图共用，保证观感一致 */
+export const WM_DEFAULTS = {
+  text: "InfoCard",
+  size: 28,
+  color: "#808080",
+  alpha: 0.18,
+  angle: 30,
+  gapX: 120,
+  gapY: 80,
+  mode: "tile" as "tile" | "single",
+  offsetX: 0,
+  offsetY: 0,
+};
+
+/**
+ * 水印图层：每个图层是一份独立完整参数（可多层叠加，各自 tile/single）。
+ * 截图与贴图共用同一图层模型，行为保持一致。
+ */
+export type WmLayer = {
+  id: string;
+  mode: "tile" | "single";
+  text: string;
+  size: number;
+  color: string;
+  alpha: number;
+  angle: number;
+  gapX: number;
+  gapY: number;
+  image?: string;
+  assetId?: string;
+  offsetX: number;
+  offsetY: number;
+};
+
+/** 用默认值补齐一个水印图层 */
+export function wmLayerOf(base: Partial<WmLayer> & { id: string }): WmLayer {
+  return {
+    mode: WM_DEFAULTS.mode,
+    text: WM_DEFAULTS.text,
+    size: WM_DEFAULTS.size,
+    color: WM_DEFAULTS.color,
+    alpha: WM_DEFAULTS.alpha,
+    angle: WM_DEFAULTS.angle,
+    gapX: WM_DEFAULTS.gapX,
+    gapY: WM_DEFAULTS.gapY,
+    offsetX: WM_DEFAULTS.offsetX,
+    offsetY: WM_DEFAULTS.offsetY,
+    ...base,
+  };
+}
+
+/** 水印图层 → drawWatermark 参数 */
+export function wmSpecOf(l: WmLayer): WatermarkSpec {
+  return {
+    text: l.text,
+    size: l.size,
+    color: l.color,
+    alpha: l.alpha,
+    angle: l.angle,
+    gapX: l.gapX,
+    gapY: l.gapY,
+    mode: l.mode,
+    ...(l.image ? { image: l.image } : {}),
+    ...(l.assetId ? { assetId: l.assetId } : {}),
+    offsetX: l.offsetX,
+    offsetY: l.offsetY,
+  };
+}
+
 export const TEXT_SIZE = 20;
 
 export type Bounds = { x: number; y: number; w: number; h: number };

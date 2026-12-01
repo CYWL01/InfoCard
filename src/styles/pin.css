@@ -461,8 +461,21 @@ html.pin-window #root {
   border-radius: var(--ds-radius-control);
   background: transparent;
 }
-.pin-wm-row .pin-wm-select {
+/* 共享水印面板的资源/文字行：与 pin-wm-row 同布局 */
+.pin-wm-text-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.pin-wm-text-row > span {
   flex: 0 0 auto;
+  min-width: 46px;
+  color: var(--text-2, rgba(255, 255, 255, 0.68));
+  opacity: 0.78;
+}
+.pin-wm-select {
+  flex: 0 0 auto;
+  max-width: 62%;
 }
 .pin-wm-text {
   flex: 1 1 auto;
@@ -483,6 +496,104 @@ html.pin-window #root {
   font-size: 10px;
   color: var(--text-2, rgba(255, 255, 255, 0.5));
   opacity: 0.72;
+}
+/* 水印图层条（多层叠加，与截图水印一致） */
+.pin-wm-layers {
+  flex-wrap: wrap;
+}
+.pin-wm-layer-chips {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.pin-wm-layer,
+.pin-wm-add {
+  flex: 0 0 auto;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 5px;
+  border: 1px solid var(--ds-edge, rgba(255, 255, 255, 0.3));
+  border-radius: var(--ds-radius-control);
+  background: var(--ds-fill-control, rgba(10, 15, 26, 0.55));
+  color: var(--text-1, #fff);
+  font-size: 11px;
+  cursor: pointer;
+}
+.pin-wm-layer.active {
+  border-color: #7cc4ff;
+  background: rgba(124, 196, 255, 0.28);
+}
+.pin-wm-add {
+  color: #7cc4ff;
+  font-size: 14px;
+  line-height: 1;
+}
+.pin-wm-del,
+.pin-wm-clear {
+  flex: 0 0 auto;
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid var(--ds-edge, rgba(255, 255, 255, 0.3));
+  border-radius: var(--ds-radius-control);
+  background: transparent;
+  color: var(--text-2, rgba(255, 255, 255, 0.82));
+  font-size: 11px;
+  cursor: pointer;
+}
+.pin-wm-clear {
+  width: 100%;
+}
+/* 模式按钮（共享水印面板：平铺/单个、清除全部） */
+.pin-mode-btn {
+  flex: 1;
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--ds-edge, rgba(255, 255, 255, 0.28));
+  border-radius: 999px;
+  background: var(--ds-fill-control, rgba(10, 15, 26, 0.55));
+  color: var(--text-2, rgba(255, 255, 255, 0.82));
+  font-size: 11px;
+  cursor: pointer;
+}
+.pin-mode-btn.active {
+  border-color: rgba(124, 196, 255, 0.8);
+  background: rgba(124, 196, 255, 0.28);
+  color: #fff;
+}
+.pin-wm-modes {
+  display: flex;
+  gap: 6px;
+}
+/* 色板（共享水印面板） */
+.pin-wm-colors {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+.pin-wm-swatch {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 2px solid rgba(255, 255, 255, 0.5);
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px rgba(10, 22, 42, 0.22);
+  cursor: pointer;
+}
+.pin-wm-swatch.active {
+  border-color: #fff;
+  box-shadow: 0 0 0 2px rgba(124, 196, 255, 0.9);
+}
+.pin-wm-color-input {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid var(--ds-edge, rgba(255, 255, 255, 0.3));
+  border-radius: var(--ds-radius-control);
+  background: transparent;
+  cursor: pointer;
 }
 
 /* 文字工具输入框：字形由内联样式控制（与 canvas 绘制同源），

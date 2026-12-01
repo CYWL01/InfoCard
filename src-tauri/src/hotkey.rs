@@ -390,7 +390,9 @@ pub fn start_polling(
             if WIN_V_FIRED.load(Ordering::SeqCst) && !win_phys_down() && !phys_down(VK_V) {
                 WIN_V_FIRED.store(false, Ordering::SeqCst);
             }
-            std::thread::sleep(std::time::Duration::from_millis(20));
+            // 轮询间隔直接影响 Win+V 唤出/响应的跟手程度：20ms → 8ms，
+            // 循环体仅几次原子读，开销可忽略，但能减少最多 12ms 的唤出延迟。
+            std::thread::sleep(std::time::Duration::from_millis(8));
         }
     });
 }

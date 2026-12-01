@@ -24,5 +24,8 @@
 *.bat text eol=crlf
 *.nsi text eol=crlf
 
+# 导出回归 fixture：模拟应用真实导出的 CSV（BOM + CRLF），checkout 时勿转成 LF
+scripts/fixtures/export/*.csv text eol=crlf
+
 # 本仓库的补丁文件按文本处理
 *.patch text eol=lf

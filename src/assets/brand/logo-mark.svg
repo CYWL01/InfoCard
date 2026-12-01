@@ -1,16 +1,15 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
-  <defs>
-    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#ACC1A2"/>
-      <stop offset="1" stop-color="#3F5A42"/>
-    </linearGradient>
-    <clipPath id="r"><rect width="256" height="256" rx="62"/></clipPath>
-  </defs>
-  <g clip-path="url(#r)">
-    <rect width="256" height="256" fill="url(#g)"/>
-    <ellipse cx="70" cy="60" rx="130" ry="95" fill="#ffffff" opacity=".12"/>
-    <text x="64" y="176" font-family="Georgia, 'Times New Roman', serif" font-weight="700" font-size="150" fill="#F8F3E8">i</text>
-    <text x="102" y="176" font-family="Georgia, 'Times New Roman', serif" font-weight="700" font-size="150" fill="#E8D8B9">C</text>
-  </g>
-  <rect x="1" y="1" width="254" height="254" rx="62" fill="none" stroke="#ffffff" stroke-opacity=".45" stroke-width="2"/>
+<!-- Noto Serif SC — SIL Open Font License 1.1 (https://scripts.sil.org/OFL) — 字形已转为 path，无字体依赖 -->
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+<defs>
+  <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0" stop-color="#ACC1A2"/>
+    <stop offset="1" stop-color="#3F5A42"/>
+  </linearGradient>
+  <clipPath id="rc"><rect width="256" height="256" rx="62"/></clipPath>
+</defs>
+<g clip-path="url(#rc)"><rect width="256" height="256" fill="url(#g)"/><ellipse cx="69.12" cy="58.88" rx="130.56" ry="94.72" fill="#ffffff" opacity=".12"/><g transform="scale(1)">
+      <g transform="translate(54.39999999999999,176.64) scale(1.292929292929293)"><path d="M34 0L5.60 0L5.60-2.90L18.80-4L20.70-4L34-2.90L34 0M23.30 0L16.20 0Q16.40-8.30 16.40-16.60Q16.40-24.90 16.40-33.30L16.40-39Q16.40-47.40 16.40-55.75Q16.40-64.10 16.20-72.30L23.30-72.30Q23.20-64.10 23.15-55.75Q23.10-47.40 23.10-39L23.10-33.30Q23.10-24.90 23.15-16.60Q23.20-8.30 23.30 0M18.80-68.40L5.60-69.40L5.60-72.30L34-72.30L34-69.40L20.70-68.40" fill="#F8F3E8"/></g>
+      <g transform="translate(114.56,176.64) scale(1.268804664723032)"><path d="M41.70 1.50Q33.70 1.50 27.15-1.15Q20.60-3.80 15.85-8.75Q11.10-13.70 8.55-20.65Q6-27.60 6-36.10Q6-44.50 8.65-51.45Q11.30-58.40 16.10-63.45Q20.90-68.50 27.45-71.20Q34-73.90 41.70-73.90Q47.60-73.90 52.40-72.60Q57.20-71.30 62.10-68.40L62.50-52.90L58.40-52.90L55.80-69.20L60-67.80L60-64.30Q55.70-67.60 51.65-69Q47.60-70.40 42.60-70.40Q34-70.40 27.40-66.30Q20.80-62.20 17.05-54.55Q13.30-46.90 13.30-36.10Q13.30-25.30 17-17.60Q20.70-9.90 27.20-5.85Q33.70-1.80 42-1.80Q47-1.80 51.60-3.15Q56.20-4.50 60.50-7.70L60.50-4.50L56.50-3.50L59.20-19.40L63.30-19.40L63-4Q57.80-0.90 52.70 0.30Q47.60 1.50 41.70 1.50" fill="#E8D8B9"/></g>
+    </g></g>
+<rect x="2" y="2" width="252" height="252" rx="60" fill="none" stroke="#FFFFFF" stroke-opacity=".45" stroke-width="2"/>
 </svg>

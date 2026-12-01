@@ -34,16 +34,21 @@ import {
   setAnnotationFontFamily,
   textEditHandles,
   textPadOf,
+  WM_DEFAULTS,
+  wmLayerOf,
+  wmSpecOf,
   type Bounds,
   type FillStyle,
   type Shape,
   type ShadowStyle,
   type TextStyle,
-  type WatermarkSpec,
+  type WmLayer,
 } from "./annot";
 import "./shot.css";
 import { SliderNum } from "./SliderNum";
 import SelectField from "../../components/SelectField";
+import AnnotIcon from "../../components/annotation/AnnotIcon";
+import WatermarkPanel, { type WmPanelPatch } from "../../components/annotation/WatermarkPanel";
 import {
   DEFAULT_MIXED,
   ensureFontsLoaded,
@@ -103,8 +108,6 @@ function invalidateWmSettings() {
 }
 
 type Tool = "select" | "pen" | "rect" | "ellipse" | "arrow" | "text" | "mosaic" | "watermark";
-type IconName = Tool | "undo" | "redo" | "check" | "x" | "style" | "pin" | "long" | "ocr";
-
 const TOOLS: { id: Tool; labelKey: I18nKey }[] = [
   { id: "select", labelKey: "shotToolSelect" },
   { id: "pen", labelKey: "shotToolPen" },
@@ -115,70 +118,6 @@ const TOOLS: { id: Tool; labelKey: I18nKey }[] = [
   { id: "mosaic", labelKey: "shotToolMosaic" },
   { id: "watermark", labelKey: "shotToolWatermark" },
 ];
-
-/** 水印默认参数（平铺模式：斜向铺满选区） */
-const WM_DEFAULTS = {
-  text: "InfoCard",
-  size: 28,
-  color: "#808080",
-  alpha: 0.18,
-  angle: 30,
-  gapX: 120,
-  gapY: 80,
-  mode: "tile" as "tile" | "single",
-  offsetX: 0,
-  offsetY: 0,
-};
-
-/**
- * 水印图层：每个图层是一份独立的完整参数（可多层叠加，各自 tile/single）。
- * 画布按图层顺序逐个绘制，所以水印可以反复添加多次。
- */
-type WmLayer = {
-  id: string;
-  mode: "tile" | "single";
-  text: string;
-  size: number;
-  color: string;
-  alpha: number;
-  angle: number;
-  gapX: number;
-  gapY: number;
-  image?: string;
-  assetId?: string;
-  offsetX: number;
-  offsetY: number;
-};
-
-const wmLayerOf = (base: Partial<WmLayer> & { id: string }): WmLayer => ({
-  mode: WM_DEFAULTS.mode,
-  text: WM_DEFAULTS.text,
-  size: WM_DEFAULTS.size,
-  color: WM_DEFAULTS.color,
-  alpha: WM_DEFAULTS.alpha,
-  angle: WM_DEFAULTS.angle,
-  gapX: WM_DEFAULTS.gapX,
-  gapY: WM_DEFAULTS.gapY,
-  offsetX: WM_DEFAULTS.offsetX,
-  offsetY: WM_DEFAULTS.offsetY,
-  ...base,
-});
-
-/** 图层 → drawWatermark 的参数 */
-const wmSpecOf = (l: WmLayer): WatermarkSpec => ({
-  text: l.text,
-  size: l.size,
-  color: l.color,
-  alpha: l.alpha,
-  angle: l.angle,
-  gapX: l.gapX,
-  gapY: l.gapY,
-  mode: l.mode,
-  ...(l.image ? { image: l.image } : {}),
-  ...(l.assetId ? { assetId: l.assetId } : {}),
-  offsetX: l.offsetX,
-  offsetY: l.offsetY,
-});
 
 /**
  * 预览画布像素预算：16K（15360×8640 ≈ 1.3 亿像素）一次性按 dpr 渲染会直接吃掉数 GB 显存，
@@ -557,101 +496,6 @@ function findVerticalShiftAuto(prev: ImageData, next: ImageData, maxShift: numbe
   if (bestCost > baseCost * 0.7) return 0;
   if (bestCost > 26) return 0;
   return best;
-}
-
-function Icon({ name }: { name: IconName }) {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      width="18"
-      height="18"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.8"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      {name === "select" && <path d="M5 3l14 8-6 1.5L10 19z" />}
-      {name === "pin" && (
-        <>
-          <path d="M9 3h6l-1 6 4 3v2H6v-2l4-3z" />
-          <path d="M12 14v7" />
-        </>
-      )}
-
-      {name === "pen" && (
-        <>
-          <path d="M4 20l4-1L18.5 8.5l-3-3L5 16z" />
-          <path d="M14 6l3 3" />
-        </>
-      )}
-      {name === "rect" && <rect x="4" y="5" width="16" height="14" rx="1.5" />}
-      {name === "ellipse" && <circle cx="12" cy="12" r="8" />}
-      {name === "arrow" && (
-        <>
-          <path d="M5 19L19 5" />
-          <path d="M11 5h8v8" />
-        </>
-      )}
-      {name === "text" && (
-        <>
-          <path d="M5 6V4h14v2" />
-          <path d="M12 4v16" />
-          <path d="M9 20h6" />
-        </>
-      )}
-      {name === "mosaic" && (
-        <>
-          <rect x="4" y="4" width="7" height="7" />
-          <rect x="13" y="4" width="7" height="7" />
-          <rect x="4" y="13" width="7" height="7" />
-          <rect x="13" y="13" width="7" height="7" />
-        </>
-      )}
-      {name === "watermark" && (
-        <>
-          <path d="M12 3s6 6.2 6 10.2A6 6 0 0 1 6 13.2C6 9.2 12 3 12 3z" />
-          <path d="M9.5 13.5a2.5 2.5 0 0 0 2.5 2.5" />
-        </>
-      )}
-      {name === "long" && (
-        <>
-          <rect x="6" y="3" width="12" height="18" rx="1.5" />
-          <path d="M12 7v10" />
-          <path d="M9 14l3 3 3-3" />
-        </>
-      )}
-      {name === "undo" && (
-        <>
-          <path d="M8 8L3 12l5 4" />
-          <path d="M3 12h10a5 5 0 0 1 5 5v1" />
-        </>
-      )}
-      {name === "redo" && (
-        <>
-          <path d="M16 8l5 4-5 4" />
-          <path d="M21 12H11a5 5 0 0 0-5 5v1" />
-        </>
-      )}
-      {name === "check" && <path d="M5 12.5l4.5 4.5L19 7.5" />}
-      {name === "x" && <path d="M6 6l12 12M18 6L6 18" />}
-      {name === "ocr" && (
-        <>
-          <path d="M5 4h11l3 3v13H5z" />
-          <path d="M8 10h8M8 13h8M8 16h5" />
-        </>
-      )}
-      {name === "style" && (
-        <>
-          <path d="M12 3a9 9 0 1 0 0 18h1.2a2 2 0 0 0 1.6-3.2 2 2 0 0 1 1.6-3.2H19a3 3 0 0 0 3-3A8.6 8.6 0 0 0 12 3z" />
-          <circle cx="7.5" cy="10.5" r="1" />
-          <circle cx="11" cy="7" r="1" />
-          <circle cx="15.5" cy="7.8" r="1" />
-        </>
-      )}
-    </svg>
-  );
 }
 
 /** 数值输入框：滑杆负责快速调，这里可键入任意正整数（界面上限已取消，仅做安全钳制） */
@@ -3455,7 +3299,7 @@ export default function ShotPage() {
                   aria-label={t(item.labelKey)}
                   onClick={() => selectTool(item.id)}
                 >
-                  <Icon name={item.id} />
+                  <AnnotIcon name={item.id} size={18} />
                 </button>
               ))}
               <span className="shot-sep" />
@@ -3472,7 +3316,7 @@ export default function ShotPage() {
                 aria-label="长截图"
                 onClick={toggleLongMode}
               >
-                <Icon name="long" />
+                <AnnotIcon name="long" size={18} />
               </button>
               <span className="shot-sep" />
               <button
@@ -3483,7 +3327,7 @@ export default function ShotPage() {
                 disabled={historyPos <= 0}
                 onClick={undo}
               >
-                <Icon name="undo" />
+                <AnnotIcon name="undo" size={18} />
               </button>
               <button
                 type="button"
@@ -3493,7 +3337,7 @@ export default function ShotPage() {
                 disabled={historyPos >= historyLen - 1}
                 onClick={redo}
               >
-                <Icon name="redo" />
+                <AnnotIcon name="redo" size={18} />
               </button>
               <span className="shot-sep" />
               <button
@@ -3503,7 +3347,7 @@ export default function ShotPage() {
                 aria-label={"OCR 识别"}
                 onClick={() => void finish("ocr")}
               >
-                <Icon name="ocr" />
+                <AnnotIcon name="ocr" size={18} />
               </button>
               <button
                 type="button"
@@ -3512,7 +3356,7 @@ export default function ShotPage() {
                 aria-label={"贴到桌面"}
                 onClick={() => void finish("pin")}
               >
-                <Icon name="pin" />
+                <AnnotIcon name="pin" size={18} />
               </button>
               <button
                 ref={confirmBtnRef}
@@ -3522,7 +3366,7 @@ export default function ShotPage() {
                 aria-label={t("confirm")}
                 onClick={() => void finish()}
               >
-                <Icon name="check" />
+                <AnnotIcon name="check" size={18} />
               </button>
               <button
                 ref={cancelBtnRef}
@@ -3532,7 +3376,7 @@ export default function ShotPage() {
                 aria-label={t("cancel")}
                 onClick={() => void cancel()}
               >
-                <Icon name="x" />
+                <AnnotIcon name="x" size={18} />
               </button>
             </div>
 
@@ -3594,169 +3438,62 @@ export default function ShotPage() {
               </div>
             )}
             {shownTool === "watermark" && (
-              <div className="shot-wm-panel">
-                <div className="shot-wm-layers">
-                  <div className="shot-wm-layer-chips">
-                    {wmLayers.map((l, i) => (
-                      <button
-                        key={l.id}
-                        type="button"
-                        className={`shot-wm-layer${l.id === wmSelId ? " active" : ""}`}
-                        onClick={() => selectWmLayer(l.id)}
-                        title={l.text || "图片"}
-                      >
-                        {i + 1}
-                      </button>
-                    ))}
-                    <button
-                      type="button"
-                      className="shot-wm-add"
-                      onClick={() => addWmLayer()}
-                      title={"再叠加一层水印"}
-                    >
-                      +
-                    </button>
-                  </div>
-                  {selWm && (
-                    <button
-                      type="button"
-                      className="shot-wm-del"
-                      onClick={() => removeWmLayer(selWm.id)}
-                    >
-                      {"删除本层"}
-                    </button>
-                  )}
-                </div>
-                <div className="shot-wm-modes">
-                  <button
-                    type="button"
-                    className={`shot-mode-btn${effWmMode === "tile" ? " active" : ""}`}
-                    onClick={() => applyWm({ mode: "tile" })}
-                  >
-                    {t("wmTile")}
-                  </button>
-                  <button
-                    type="button"
-                    className={`shot-mode-btn${effWmMode === "single" ? " active" : ""}`}
-                    onClick={() => applyWm({ mode: "single" })}
-                  >
-                    {t("wmSingle")}
-                  </button>
-                </div>
-                <label className="shot-wm-text-row">
-                  <span>资源</span>
-                  <SelectField
-                    className="shot-font-select"
-                    value={effWmAssetId ?? "custom"}
-                    onChange={(value) => void chooseWmAsset(value)}
-                    ariaLabel="水印资源"
-                    variant="shot"
-                    options={[
-                      { value: "custom", label: "自定义文字" },
-                      ...wmAssets.map((a) => ({
-                        value: a.id,
-                        label: `${a.kind === "image" ? "[图片] " : "[文字] "}${a.name}`,
-                      })),
-                    ]}
-                  />
-                </label>
-                {!effWmImage && (
-                  <label className="shot-wm-text-row">
-                    <span>{t("wmText")}</span>
-                    <input
-                      className="shot-wm-text"
-                      value={effWmText}
-                      onChange={(e) => applyWm({ text: e.target.value })}
-                    />
-                  </label>
-                )}
-                {!effWmImage && (
-                  <div className="shot-wm-colors">
-                    {presetColors.map((c) => (
-                      <button
-                        key={c}
-                        type="button"
-                        className={`shot-swatch${c.toUpperCase() === LIGHT_SWATCH ? " shot-swatch-light" : ""}${effWmColor.toLowerCase() === c.toLowerCase() ? " active" : ""}`}
-                        style={{ background: c }}
-                        title={c}
-                        aria-label={c}
-                        onClick={() => applyWm({ color: c })}
-                      />
-                    ))}
-                    <input
-                      className="shot-color-input"
-                      type="color"
-                      value={effWmColor}
-                      aria-label={t("shotColor")}
-                      onChange={(e) => applyWm({ color: e.target.value })}
-                    />
+              <WatermarkPanel
+                variant="shot"
+                layers={wmLayers}
+                selId={wmSelId}
+                selWm={selWm}
+                assets={wmAssets}
+                eff={{
+                  mode: effWmMode,
+                  text: effWmText,
+                  size: effWmSize,
+                  color: effWmColor,
+                  alpha: effWmAlpha,
+                  angle: effWmAngle,
+                  gapX: effWmGapX,
+                  gapY: effWmGapY,
+                  image: effWmImage,
+                  assetId: effWmAssetId,
+                }}
+                labels={{
+                  tile: t("wmTile"),
+                  single: t("wmSingle"),
+                  resource: "资源",
+                  customText: "自定义文字",
+                  text: t("wmText"),
+                  color: t("shotColor"),
+                  clearAll: "清除全部水印",
+                  hint: "水印始终铺满选区并被选区裁切；+ 叠加新图层，编号切换要编辑的那层：拖动画布移动图案，滚轮调大小",
+                }}
+                presetColors={presetColors}
+                lightSwatch={LIGHT_SWATCH}
+                renderNums={() => (
+                  <div className="shot-wm-nums">
+                    <StyleNum label={t("wmSize")} value={effWmSize} min={8} max={400} unit="px" onChange={(v) => applyWm({ size: v })} />
+                    <StyleNum label={t("wmAlpha")} value={Math.round(effWmAlpha * 100)} min={0} max={100} unit="%" onChange={(v) => applyWm({ alpha: v / 100 })} />
+                    <StyleNum label={t("wmAngle")} value={effWmAngle} min={-180} max={180} unit="°" onChange={(v) => applyWm({ angle: v })} />
+                    {effWmMode === "tile" && (
+                      <>
+                        <StyleNum label={t("wmGapX")} value={effWmGapX} min={0} max={400} unit="px" onChange={(v) => applyWm({ gapX: v })} />
+                        <StyleNum label={t("wmGapY")} value={effWmGapY} min={0} max={400} unit="px" onChange={(v) => applyWm({ gapY: v })} />
+                      </>
+                    )}
                   </div>
                 )}
-                <div className="shot-wm-nums">
-                  <StyleNum
-                    label={t("wmSize")}
-                    value={effWmSize}
-                    min={8}
-                    max={400}
-                    unit="px"
-                    onChange={(v) => applyWm({ size: v })}
-                  />
-                  <StyleNum
-                    label={t("wmAlpha")}
-                    value={Math.round(effWmAlpha * 100)}
-                    min={0}
-                    max={100}
-                    unit="%"
-                    onChange={(v) => applyWm({ alpha: v / 100 })}
-                  />
-                  <StyleNum
-                    label={t("wmAngle")}
-                    value={effWmAngle}
-                    min={-180}
-                    max={180}
-                    unit="°"
-                    onChange={(v) => applyWm({ angle: v })}
-                  />
-                  {effWmMode === "tile" && (
-                    <>
-                      <StyleNum
-                        label={t("wmGapX")}
-                        value={effWmGapX}
-                        min={0}
-                        max={400}
-                        unit="px"
-                        onChange={(v) => applyWm({ gapX: v })}
-                      />
-                      <StyleNum
-                        label={t("wmGapY")}
-                        value={effWmGapY}
-                        min={0}
-                        max={400}
-                        unit="px"
-                        onChange={(v) => applyWm({ gapY: v })}
-                      />
-                    </>
-                  )}
-                </div>
-                <div className="shot-wm-modes">
-                  <button
-                    type="button"
-                    className="shot-mode-btn"
-                    onClick={() => {
-                      setWmLayers([]);
-                      setWmSelId(null);
-                      setWmEnabled(false);
-                      wmConfiguredRef.current = false;
-                      selectTool("select");
-                    }}
-                  >
-                    {"清除全部水印"}
-                  </button>
-                </div>
-                <div className="shot-wm-hint">
-                  {"水印始终铺满选区并被选区裁切；+ 叠加新图层，编号切换要编辑的那层：拖动画布移动图案，滚轮调大小"}
-                </div>
-              </div>
+                onSelectLayer={selectWmLayer}
+                onAddLayer={() => addWmLayer()}
+                onRemoveLayer={removeWmLayer}
+                onClearAll={() => {
+                  setWmLayers([]);
+                  setWmSelId(null);
+                  setWmEnabled(false);
+                  wmConfiguredRef.current = false;
+                  selectTool("select");
+                }}
+                onApply={(patch: WmPanelPatch) => applyWm(patch)}
+                onChooseAsset={(value) => void chooseWmAsset(value)}
+              />
             )}
             {shownTool && (
               <div className="shot-bar-settings shot-ctx-fields">

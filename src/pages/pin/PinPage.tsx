@@ -3,22 +3,34 @@ import type { PointerEvent as ReactPointerEvent } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { listen } from "@tauri-apps/api/event";
 import { api, toLocalUrl } from "../../lib/api";
-import SelectField from "../../components/SelectField";
+import AnnotIcon from "../../components/annotation/AnnotIcon";
+import WatermarkPanel, { type WmPanelPatch } from "../../components/annotation/WatermarkPanel";
 import { useI18nStore } from "../../store/i18n";
-import type { OcrDoc, PinBounds, PinInfo, SnapRect, SnapTargets } from "../../types";
+import type {
+  OcrDoc,
+  PinBounds,
+  PinInfo,
+  SnapRect,
+  SnapTargets,
+  WatermarkAsset,
+} from "../../types";
 import {
   DEFAULT_TEXT_STYLE,
   TEXT_SIZE,
+  WM_DEFAULTS,
   drawSelection,
   drawShapes,
   drawWatermark,
   hitHandle,
   hitTestShape,
+  loadWatermarkImage,
   moveShape,
   resizeShape,
+  wmLayerOf,
+  wmSpecOf,
   type Bounds,
   type Shape,
-  type WatermarkSpec,
+  type WmLayer,
 } from "../shot/annot";
 import { mixedFontCss } from "../../lib/shotFonts";
 import "../../styles/pin.css";
@@ -46,18 +58,6 @@ type DrawTool = "pen" | "rect" | "ellipse" | "arrow" | "mosaic" | "ocr";
 
 const ANNOT_COLORS = ["#ff3b30", "#ffcc00", "#34c759", "#0a84ff", "#af52de", "#ffffff", "#111827"];
 const ANNOT_STROKES = [2, 3, 5, 8];
-
-/** 水印默认参数（与截图覆盖层一致的观感） */
-const WM_DEFAULTS = {
-  text: "InfoCard",
-  size: 28,
-  color: "#808080",
-  alpha: 0.18,
-  angle: 30,
-  gapX: 120,
-  gapY: 80,
-  mode: "tile" as "tile" | "single",
-};
 
 /** 命中的边（可组合：靠角时同时命中两条边） */
 type Edge = { left: boolean; right: boolean; top: boolean; bottom: boolean };
@@ -163,84 +163,6 @@ interface WmGesture {
 }
 
 /** 工具按钮图标（内联 SVG，避免为小窗口再拉一套图标依赖） */
-function ToolIcon({ name }: { name: Tool | "undo" | "redo" | "check" | "x" | "trash" | "grip" }) {
-  return (
-    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      {name === "select" && <path d="M5 3l6.5 16 2.3-6.2 6.2-2.3L5 3z" />}
-      {name === "pen" && (
-        <>
-          <path d="M4 20l4.2-1 10-10a2.1 2.1 0 0 0-3-3l-10 10L4 20z" />
-          <path d="M13.5 6.5l3 3" />
-        </>
-      )}
-      {name === "rect" && <rect x="4" y="5" width="16" height="14" rx="1.5" />}
-      {name === "ellipse" && <circle cx="12" cy="12" r="8" />}
-      {name === "arrow" && (
-        <>
-          <path d="M5 19L19 5" />
-          <path d="M11 5h8v8" />
-        </>
-      )}
-      {name === "text" && (
-        <>
-          <path d="M5 6V4h14v2" />
-          <path d="M12 4v16" />
-          <path d="M9 20h6" />
-        </>
-      )}
-      {name === "mosaic" && (
-        <>
-          <rect x="4" y="4" width="7" height="7" />
-          <rect x="13" y="4" width="7" height="7" />
-          <rect x="4" y="13" width="7" height="7" />
-          <rect x="13" y="13" width="7" height="7" />
-        </>
-      )}
-      {name === "watermark" && (
-        <>
-          <path d="M12 3s6 6.2 6 10.2A6 6 0 0 1 6 13.2C6 9.2 12 3 12 3z" />
-          <path d="M9.5 13.5a2.5 2.5 0 0 0 2.5 2.5" />
-        </>
-      )}
-      {name === "ocr" && (
-        <>
-          <path d="M4 8V5h3M17 5h3v3M20 16v3h-3M7 19H4v-3" />
-          <path d="M8 9h3M8 12h8M8 15h5" />
-        </>
-      )}
-      {name === "undo" && (
-        <>
-          <path d="M8 8L3 12l5 4" />
-          <path d="M3 12h10a5 5 0 0 1 5 5v1" />
-        </>
-      )}
-      {name === "redo" && (
-        <>
-          <path d="M16 8l5 4-5 4" />
-          <path d="M21 12H11a5 5 0 0 0-5 5v1" />
-        </>
-      )}
-      {name === "check" && <path d="M5 12.5l4.5 4.5L19 7.5" />}
-      {name === "x" && <path d="M6 6l12 12M18 6L6 18" />}
-      {name === "trash" && (
-        <>
-          <path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13" />
-        </>
-      )}
-      {name === "grip" && (
-        <>
-          <circle cx="9" cy="7" r="1.1" fill="currentColor" stroke="none" />
-          <circle cx="15" cy="7" r="1.1" fill="currentColor" stroke="none" />
-          <circle cx="9" cy="12" r="1.1" fill="currentColor" stroke="none" />
-          <circle cx="15" cy="12" r="1.1" fill="currentColor" stroke="none" />
-          <circle cx="9" cy="17" r="1.1" fill="currentColor" stroke="none" />
-          <circle cx="15" cy="17" r="1.1" fill="currentColor" stroke="none" />
-        </>
-      )}
-    </svg>
-  );
-}
-
 /** 最近吸附线：返回使窗口图像边缘对齐所需的位移（物理像素） */
 function snapDelta(
   rect: { x: number; y: number; w: number; h: number },
@@ -345,15 +267,37 @@ export default function PinPage() {
   const [histLen, setHistLen] = useState(1);
   const [imgReady, setImgReady] = useState(false);
   const [canvasSize, setCanvasSize] = useState({ w: 0, h: 0 });
-  /** 水印参数（贴图里只有一层水印，参数随工具面板实时生效） */
-  // 默认无水印：右键“标注”只进入标注工具，点“水印”才启用默认文字。
-  const [wmText, setWmText] = useState("");
+  /** 水印参数（与截图一致的多层模型，参数随工具面板实时生效） */
+  // 默认无水印：右键“标注”只进入标注工具，点“水印”才按设置默认资源铺第一层。
+  const [wmMode, setWmMode] = useState<"tile" | "single">(WM_DEFAULTS.mode);
+  const [wmText, setWmText] = useState(WM_DEFAULTS.text);
   const [wmSize, setWmSize] = useState(WM_DEFAULTS.size);
   const [wmColor, setWmColor] = useState(WM_DEFAULTS.color);
   const [wmAlpha, setWmAlpha] = useState(WM_DEFAULTS.alpha);
   const [wmAngle, setWmAngle] = useState(WM_DEFAULTS.angle);
-  const [wmMode, setWmMode] = useState<"tile" | "single">(WM_DEFAULTS.mode);
-  const [wmOffset, setWmOffset] = useState({ x: 0, y: 0 });
+  const [wmGapX, setWmGapX] = useState(WM_DEFAULTS.gapX);
+  const [wmGapY, setWmGapY] = useState(WM_DEFAULTS.gapY);
+  const [wmOffset, setWmOffset] = useState({ x: WM_DEFAULTS.offsetX, y: WM_DEFAULTS.offsetY });
+  /** 设置窗口维护的水印资源库（与截图共用同一套资源） */
+  const [wmAssets, setWmAssets] = useState<WatermarkAsset[]>([]);
+  const [wmAssetId, setWmAssetId] = useState<string | undefined>(undefined);
+  const [wmImage, setWmImage] = useState<string | undefined>(undefined);
+  /** 已添加的水印图层（可多层叠加，与截图一致） */
+  const [wmLayers, setWmLayers] = useState<WmLayer[]>([]);
+  /** 当前面板正在编辑的图层 id（null = 还没有图层） */
+  const [wmSelId, setWmSelId] = useState<string | null>(null);
+  const wmSeqRef = useRef(0);
+  const wmLayersRef = useRef<WmLayer[]>([]);
+  wmLayersRef.current = wmLayers;
+  const wmSelIdRef = useRef<string | null>(null);
+  wmSelIdRef.current = wmSelId;
+  /** 设置里选择的默认水印资源 / 模式（截图与贴图共用） */
+  const [defaultWmId, setDefaultWmId] = useState("");
+  const [defaultWmMode, setDefaultWmMode] = useState<"tile" | "single">("tile");
+  /** 水印参数是否已初始化（关闭后再开会话内保留用户上一次设置） */
+  const wmConfiguredRef = useRef(false);
+  /** 供右键菜单 effect 引用（effect 定义在 enableWatermark 之前，避免依赖重排） */
+  const enableWatermarkRef = useRef<() => void>(() => {});
 
   const rootRef = useRef<HTMLDivElement>(null);
   const cardRef = useRef<HTMLDivElement>(null);
@@ -383,9 +327,6 @@ export default function PinPage() {
   /** 进入标注前用户看到的图（切视图时用于兜底恢复） */
   const annotatingRef = useRef(false);
   annotatingRef.current = annotating;
-  const wmTextRef = useRef(wmText);
-  wmTextRef.current = wmText;
-
   const dpr = () => window.devicePixelRatio || 1;
 
   const showStatus = useCallback((msg: string) => {
@@ -421,6 +362,10 @@ export default function PinPage() {
           historyRef.current = historyRef.current.map((h) => h.map((s) => scaleShapeForZoom(s, k)));
           setDraft((d) => (d ? scaleShapeForZoom(d, k) : d));
           setOcrRect((r) => (r ? { ...r, x: r.x * k, y: r.y * k, w: r.w * k, h: r.h * k } : r));
+          // 水印各图层的相位同步等比缩放，避免窗口变大后水印错位
+          setWmLayers((prev) =>
+            prev.map((l) => ({ ...l, offsetX: l.offsetX * k, offsetY: l.offsetY * k })),
+          );
           setWmOffset((o) => ({ x: o.x * k, y: o.y * k }));
         }
       }
@@ -508,6 +453,11 @@ export default function PinPage() {
     textDraftRef.current = null;
     setTextDraft(null);
     setWmOffset({ x: 0, y: 0 });
+    // 水印层随标注会话重置：进入标注从干净状态开始，保存烘焙后也不残留
+    setWmLayers([]);
+    setWmSelId(null);
+    wmSeqRef.current = 0;
+    wmConfiguredRef.current = false;
     shapesRef.current = [];
     moveRef.current = null;
     drawRef.current = null;
@@ -579,8 +529,12 @@ export default function PinPage() {
     async (openWindow: boolean): Promise<OcrDoc | null> => {
       const path = info?.path ?? "";
       if (!path) return null;
-      if (!openWindow && vlmDocRef.current && vlmPathRef.current === path) {
-        return vlmDocRef.current;
+      // 命中缓存（同一张图已识别过）：直接复用结果，绝不重复识别。
+      // 打开窗口时用缓存显示已识别完的结果；仅在无缓存时才现场识别。
+      if (vlmDocRef.current && vlmPathRef.current === path) {
+        const cached = vlmDocRef.current;
+        if (openWindow && cached.text) await api.ocrOpenResult(cached);
+        return cached;
       }
       if (vlmBusy) return vlmDocRef.current;
       setVlmBusy(true);
@@ -643,9 +597,10 @@ export default function PinPage() {
         // 透明度滑块需连续调节，菜单保持打开；其余动作点完即关。
         if (a.action !== "opacity") void api.closePinMenu();
         if (a.action === "annotate") {
-          // “标注”只进入标注工具；只有“水印”才铺默认水印文字。
-          if (a.tool === "watermark" && !wmTextRef.current.trim()) setWmText(WM_DEFAULTS.text);
+          // “标注”只进入标注工具；只有“水印”才按设置默认资源铺第一层。
+          // enterAnnotation 会重置水印层，所以这里直接铺第一层（无需判断图层数）。
           enterAnnotation(a.tool === "watermark" ? "watermark" : "select");
+          if (a.tool === "watermark") enableWatermarkRef.current();
         } else if (a.action === "opacity" && typeof a.value === "number") {
           setOpacity(Math.min(1, Math.max(0, a.value)));
         } else if (a.action === "ocr-open") {
@@ -744,20 +699,202 @@ export default function PinPage() {
     return () => ro.disconnect();
   }, [annotating]);
 
-  const wmSpec = useCallback(
-    (): WatermarkSpec => ({
+  // 水印资源 / 默认设置：挂载时取一次，设置页变更通过 wm-changed 事件刷新（与截图共用同一套设置）
+  useEffect(() => {
+    let cancelled = false;
+    let unlisten: (() => void) | undefined;
+    const apply = () => {
+      void Promise.all([api.listWatermarks(), api.getSettings()])
+        .then(([list, cfg]) => {
+          if (cancelled) return;
+          setWmAssets(list);
+          setDefaultWmId(cfg.default_watermark_id || "");
+          setDefaultWmMode(cfg.default_watermark_mode === "single" ? "single" : "tile");
+        })
+        .catch(() => {
+          /* 水印资源读取失败不阻断贴图 */
+        });
+    };
+    apply();
+    void listen("wm-changed", apply).then((f) => {
+      if (cancelled) f();
+      else unlisten = f;
+    });
+    return () => {
+      cancelled = true;
+      unlisten?.();
+    };
+  }, []);
+
+  /** 新增一层水印（沿用当前模板参数），并选中它 */
+  const addWmLayer = useCallback((init?: Partial<WmLayer>) => {
+    wmSeqRef.current += 1;
+    const id = `wm${wmSeqRef.current}`;
+    const layer = wmLayerOf({
+      id,
+      mode: wmMode,
       text: wmText,
       size: wmSize,
       color: wmColor,
       alpha: wmAlpha,
       angle: wmAngle,
-      gapX: WM_DEFAULTS.gapX,
-      gapY: WM_DEFAULTS.gapY,
-      mode: wmMode,
+      gapX: wmGapX,
+      gapY: wmGapY,
       offsetX: wmOffset.x,
       offsetY: wmOffset.y,
-    }),
-    [wmText, wmSize, wmColor, wmAlpha, wmAngle, wmMode, wmOffset],
+      ...(wmImage ? { image: wmImage } : {}),
+      ...(wmAssetId ? { assetId: wmAssetId } : {}),
+      ...init,
+    });
+    setWmLayers((prev) => [...prev, layer]);
+    setWmSelId(id);
+    wmConfiguredRef.current = true;
+    return id;
+  }, [wmMode, wmText, wmSize, wmColor, wmAlpha, wmAngle, wmGapX, wmGapY, wmOffset, wmImage, wmAssetId]);
+
+  /** 删除一层；删完则清空水印 */
+  const removeWmLayer = useCallback((id: string) => {
+    const rest = wmLayersRef.current.filter((l) => l.id !== id);
+    setWmLayers(rest);
+    if (rest.length === 0) {
+      wmConfiguredRef.current = false;
+      setWmSelId(null);
+      setTool("select");
+      return;
+    }
+    if (wmSelIdRef.current === id) selectWmLayerRef.current(rest[rest.length - 1].id);
+  }, []);
+
+  /** 选中某层并把它的参数载入面板 */
+  const selectWmLayer = useCallback((id: string) => {
+    const l = wmLayersRef.current.find((x) => x.id === id);
+    if (!l) return;
+    setWmSelId(id);
+    setWmMode(l.mode);
+    setWmText(l.text);
+    setWmSize(l.size);
+    setWmColor(l.color);
+    setWmAlpha(l.alpha);
+    setWmAngle(l.angle);
+    setWmGapX(l.gapX);
+    setWmGapY(l.gapY);
+    setWmImage(l.image);
+    setWmAssetId(l.assetId);
+    setWmOffset({ x: l.offsetX, y: l.offsetY });
+  }, []);
+  const selectWmLayerRef = useRef(selectWmLayer);
+  selectWmLayerRef.current = selectWmLayer;
+
+  /** 清空全部水印图层 */
+  const clearWmLayers = useCallback(() => {
+    setWmLayers([]);
+    setWmSelId(null);
+    wmConfiguredRef.current = false;
+    setTool("select");
+  }, []);
+
+  /**
+   * 启用画布水印：默认资源与模式取自设置（截图与贴图共用）。
+   * 水印铺满整个贴图并被裁切，没有独立矩形框。首次启用 = 添加第一层。
+   */
+  const enableWatermark = useCallback(
+    async (assetOverride?: WatermarkAsset | null) => {
+      const asset =
+        assetOverride !== undefined
+          ? assetOverride
+          : defaultWmId
+            ? wmAssets.find((a) => a.id === defaultWmId) ?? null
+            : null;
+      let text = WM_DEFAULTS.text;
+      let image: string | undefined;
+      let assetId: string | undefined;
+      if (asset?.kind === "text" && asset.text) {
+        text = asset.text;
+        assetId = asset.id;
+      } else if (asset?.kind === "image" && asset.data_url) {
+        image = asset.data_url;
+        assetId = asset.id;
+        try {
+          await loadWatermarkImage(image);
+        } catch {
+          image = undefined;
+          assetId = undefined;
+        }
+      }
+      const mode: "tile" | "single" = defaultWmMode === "single" ? "single" : "tile";
+      const alpha = mode === "single" ? 0.55 : WM_DEFAULTS.alpha;
+      const angle = mode === "single" ? 0 : WM_DEFAULTS.angle;
+      setWmText(text);
+      setWmImage(image);
+      setWmAssetId(assetId);
+      setWmMode(mode);
+      setWmAlpha(alpha);
+      setWmAngle(angle);
+      setWmGapX(WM_DEFAULTS.gapX);
+      setWmGapY(WM_DEFAULTS.gapY);
+      setWmOffset({ x: 0, y: 0 });
+      setWmColor(WM_DEFAULTS.color);
+      setWmSize(WM_DEFAULTS.size);
+      addWmLayer({
+        mode,
+        text,
+        alpha,
+        angle,
+        size: WM_DEFAULTS.size,
+        color: WM_DEFAULTS.color,
+        gapX: WM_DEFAULTS.gapX,
+        gapY: WM_DEFAULTS.gapY,
+        offsetX: 0,
+        offsetY: 0,
+        ...(image ? { image } : {}),
+        ...(assetId ? { assetId } : {}),
+      });
+    },
+    [defaultWmId, defaultWmMode, wmAssets, addWmLayer],
+  );
+  enableWatermarkRef.current = () => {
+    void enableWatermark();
+  };
+
+  /** 面板修改参数：写回当前选中图层 */
+  const applyWm = useCallback((patch: Partial<WmLayer>) => {
+    if (patch.mode !== undefined) setWmMode(patch.mode);
+    if (patch.text !== undefined) setWmText(patch.text);
+    if (patch.size !== undefined) setWmSize(patch.size);
+    if (patch.color !== undefined) setWmColor(patch.color);
+    if (patch.alpha !== undefined) setWmAlpha(patch.alpha);
+    if (patch.angle !== undefined) setWmAngle(patch.angle);
+    if (patch.gapX !== undefined) setWmGapX(patch.gapX);
+    if (patch.gapY !== undefined) setWmGapY(patch.gapY);
+    if ("image" in patch) setWmImage(patch.image);
+    if ("assetId" in patch) setWmAssetId(patch.assetId);
+    const id = wmSelIdRef.current;
+    if (id == null) return;
+    setWmLayers((prev) => prev.map((l) => (l.id === id ? { ...l, ...patch } : l)));
+  }, []);
+
+  /** 从设置窗口维护的资源库选择文字/图片水印 */
+  const chooseWmAsset = useCallback(
+    async (id: string) => {
+      if (id === "custom") {
+        applyWm({ image: undefined, assetId: undefined });
+        return;
+      }
+      const asset = wmAssets.find((a) => a.id === id);
+      if (!asset) return;
+      if (asset.kind === "text") {
+        applyWm({ text: asset.text ?? "", image: undefined, assetId: asset.id });
+        return;
+      }
+      if (!asset.data_url) return;
+      try {
+        await loadWatermarkImage(asset.data_url);
+        applyWm({ image: asset.data_url, assetId: asset.id });
+      } catch {
+        /* 图片加载失败：保持原状态 */
+      }
+    },
+    [wmAssets, applyWm],
   );
 
   // 马赛克底图：与截图一致，用同源 ImageBitmap 采样，避免 asset.localhost 图片污染画布
@@ -824,7 +961,8 @@ export default function PinPage() {
         ? { skipMosaic, mosaicHint: "rgba(10, 132, 255, 0.22)" }
         : undefined,
     );
-    if (wmText.trim()) drawWatermark(ctx, wmSpec(), { x: 0, y: 0, w: cw, h: ch });
+    // 水印画在最上层，逐层叠加（与截图一致）
+    for (const layer of wmLayers) drawWatermark(ctx, wmSpecOf(layer), { x: 0, y: 0, w: cw, h: ch });
     if (sel != null && shapes[sel]) drawSelection(ctx, shapes[sel]);
     if (ocrRect && (ocrRect.w > 1 || ocrRect.h > 1)) {
       ctx.save();
@@ -835,7 +973,7 @@ export default function PinPage() {
       ctx.setLineDash([]);
       ctx.restore();
     }
-  }, [annotating, canvasSize, shapes, draft, sel, ocrRect, imgReady, wmText, wmSpec, bitmapTick]);
+  }, [annotating, canvasSize, shapes, draft, sel, ocrRect, imgReady, wmLayers, bitmapTick]);
 
   // Esc / Delete / Ctrl+Z 等标注快捷键；非标注态 Esc 关菜单/贴图
   useEffect(() => {
@@ -916,7 +1054,28 @@ export default function PinPage() {
     return () => ro.disconnect();
   }, [annotating]);
 
+  // 水印工具：滚轮调整当前水印图层的大小（捕获阶段拦截，面板内不拦截），与截图一致
+  useEffect(() => {
+    if (tool !== "watermark" || wmLayers.length === 0) return;
+    const onWheel = (e: WheelEvent) => {
+      const t = e.target;
+      if (t instanceof Element && t.closest(".pin-wm-panel")) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const factor = Math.exp(-e.deltaY * 0.0015);
+      const id = wmSelIdRef.current;
+      setWmLayers((prev) =>
+        prev.map((l) =>
+          l.id === id ? { ...l, size: Math.max(8, Math.min(400, Math.round(l.size * factor))) } : l,
+        ),
+      );
+    };
+    window.addEventListener("wheel", onWheel, { passive: false, capture: true });
+    return () => window.removeEventListener("wheel", onWheel, true);
+  }, [tool, wmLayers.length]);
+
   // 滚轮缩放：标注态同样可用；标注内容在 scheduleBounds 中按比例跟随。
+  // 水印工具下滚轮交给上面的水印处理器（已 stopPropagation），这里不再缩放窗口。
   useEffect(() => {
     const el = rootRef.current;
     if (!el) return;
@@ -1082,12 +1241,14 @@ export default function PinPage() {
       return;
     }
     if (tool === "watermark") {
+      // 水印：拖动只改变当前图层的图案相位（offset），不创建标注、不显示矩形框
+      const cur = wmLayersRef.current.find((l) => l.id === wmSelIdRef.current);
       wmRef.current = {
         pointerId: e.pointerId,
         startX: p.x,
         startY: p.y,
-        ox: wmOffset.x,
-        oy: wmOffset.y,
+        ox: cur?.offsetX ?? 0,
+        oy: cur?.offsetY ?? 0,
       };
       return;
     }
@@ -1171,7 +1332,13 @@ export default function PinPage() {
     }
     const wg = wmRef.current;
     if (wg && wg.pointerId === e.pointerId) {
-      setWmOffset({ x: wg.ox + (p.x - wg.startX), y: wg.oy + (p.y - wg.startY) });
+      const id = wmSelIdRef.current;
+      const ox = wg.ox + (p.x - wg.startX);
+      const oy = wg.oy + (p.y - wg.startY);
+      setWmOffset({ x: ox, y: oy });
+      setWmLayers((prev) =>
+        prev.map((l) => (l.id === id ? { ...l, offsetX: ox, offsetY: oy } : l)),
+      );
     }
   };
 
@@ -1208,7 +1375,9 @@ export default function PinPage() {
     const scale = natW / cw;
     ctx.setTransform(scale, 0, 0, scale, 0, 0);
     drawShapes(ctx, shapesRef.current, source, natW, natH, scale);
-    if (wmText.trim()) drawWatermark(ctx, wmSpec(), { x: 0, y: 0, w: cw, h: ch });
+    // 水印逐层叠加烘焙进图片（与截图一致）
+    for (const layer of wmLayersRef.current)
+      drawWatermark(ctx, wmSpecOf(layer), { x: 0, y: 0, w: cw, h: ch });
     setAnnotating(false);
     shrinkDock();
     try {
@@ -1223,7 +1392,7 @@ export default function PinPage() {
       setAnnotating(true);
       showStatus(String(e));
     }
-  }, [info, label, shownSrc, wmText, wmSpec, resetAnnotationState, shrinkDock, showStatus, L]);
+  }, [info, label, shownSrc, resetAnnotationState, shrinkDock, showStatus, L]);
 
   const runOcr = useCallback(
     async (rect: Bounds) => {
@@ -1442,8 +1611,6 @@ export default function PinPage() {
     scheduleBounds({ x: nextLeft - pad, y: nextTop - pad, width, height });
   };
 
-  const close = () => void api.closePin(label).catch(() => {});
-
   const commitText = () => {
     const td = textDraftRef.current;
     if (textCancelRef.current) {
@@ -1485,6 +1652,19 @@ export default function PinPage() {
   ];
   const showStyleBar = tool === "pen" || tool === "rect" || tool === "ellipse" || tool === "arrow" || tool === "text";
 
+  // 水印参数：面板读写「当前选中的那一层」；没有图层时退回模板参数
+  const selWm = wmLayers.find((l) => l.id === wmSelId) ?? null;
+  const effWmMode = selWm?.mode ?? wmMode;
+  const effWmText = selWm?.text ?? wmText;
+  const effWmSize = selWm?.size ?? wmSize;
+  const effWmColor = selWm?.color ?? wmColor;
+  const effWmAlpha = selWm?.alpha ?? wmAlpha;
+  const effWmAngle = selWm?.angle ?? wmAngle;
+  const effWmGapX = selWm?.gapX ?? wmGapX;
+  const effWmGapY = selWm?.gapY ?? wmGapY;
+  const effWmImage = selWm ? selWm.image : wmImage;
+  const effWmAssetId = selWm ? selWm.assetId : wmAssetId;
+
   return (
     <div
       ref={rootRef}
@@ -1494,11 +1674,6 @@ export default function PinPage() {
       onPointerMove={onRootPointerMove}
       onPointerUp={onRootPointerUp}
       onPointerCancel={onRootPointerUp}
-      onDoubleClick={(e) => {
-        if (annotating) return;
-        e.preventDefault();
-        close();
-      }}
       onContextMenu={(e) => {
         e.preventDefault();
         e.stopPropagation();
@@ -1614,7 +1789,7 @@ export default function PinPage() {
                 beginWindowGesture("drag", undefined, e);
               }}
             >
-              <ToolIcon name="grip" />
+              <AnnotIcon name="grip" size={16} />
             </button>
             {drawTools.map((t) => (
               <button
@@ -1627,16 +1802,15 @@ export default function PinPage() {
                 onClick={() => {
                   setTextDraft(null);
                   setOcrRect(null);
-                  // 从工具栏点“水印”与右键菜单“水印”同源：首次启用补默认文字，
-                  // 否则面板里的大小/透明度/角度即便能调也看不到任何效果。
-                  if (t.id === "watermark" && !wmTextRef.current.trim()) {
-                    setWmText(WM_DEFAULTS.text);
+                  // 从工具栏点“水印”与右键菜单“水印”同源：首次启用按设置默认资源铺第一层。
+                  if (t.id === "watermark" && wmLayersRef.current.length === 0) {
+                    enableWatermarkRef.current();
                   }
                   setTool(t.id);
                   setSel(null);
                 }}
               >
-                <ToolIcon name={t.id} />
+                <AnnotIcon name={t.id} size={16} />
               </button>
             ))}
             <span className="pin-tool-sep" />
@@ -1647,7 +1821,7 @@ export default function PinPage() {
               disabled={histIdx <= 0}
               onClick={undo}
             >
-              <ToolIcon name="undo" />
+              <AnnotIcon name="undo" size={16} />
             </button>
             <button
               type="button"
@@ -1656,7 +1830,7 @@ export default function PinPage() {
               disabled={histIdx >= histLen - 1}
               onClick={redo}
             >
-              <ToolIcon name="redo" />
+              <AnnotIcon name="redo" size={16} />
             </button>
             <button
               type="button"
@@ -1668,7 +1842,7 @@ export default function PinPage() {
                 commitShapes(shapesRef.current.filter((_, i) => i !== sel));
               }}
             >
-              <ToolIcon name="trash" />
+              <AnnotIcon name="trash" size={16} />
             </button>
             <span className="pin-tool-sep" />
             <button
@@ -1677,7 +1851,7 @@ export default function PinPage() {
               title={"保存标注"}
               onClick={() => void bakeAnnotation()}
             >
-              <ToolIcon name="check" />
+              <AnnotIcon name="check" size={16} />
             </button>
             <button
               type="button"
@@ -1685,7 +1859,7 @@ export default function PinPage() {
               title={"放弃标注"}
               onClick={cancelAnnotation}
             >
-              <ToolIcon name="x" />
+              <AnnotIcon name="x" size={16} />
             </button>
           </div>
 
@@ -1717,66 +1891,78 @@ export default function PinPage() {
           )}
 
           {tool === "watermark" && (
-            <div className="pin-float pin-wm-panel" onPointerDown={(e) => e.stopPropagation()}>
-              <div className="pin-wm-row">
-                <span>{"文字"}</span>
-                <input
-                  className="pin-wm-text"
-                  value={wmText}
-                  onChange={(e) => setWmText(e.target.value)}
-                  placeholder="InfoCard"
-                />
-              </div>
-              <div className="pin-wm-row">
-                <span>{"大小"}</span>
-                <input
-                  type="range"
-                  min={8}
-                  max={160}
-                  value={wmSize}
-                  onChange={(e) => setWmSize(Number(e.target.value))}
-                />
-                <em>{wmSize}</em>
-              </div>
-              <div className="pin-wm-row">
-                <span>{"透明度"}</span>
-                <input
-                  type="range"
-                  min={0}
-                  max={100}
-                  value={Math.round(wmAlpha * 100)}
-                  onChange={(e) => setWmAlpha(Number(e.target.value) / 100)}
-                />
-                <em>{Math.round(wmAlpha * 100)}%</em>
-              </div>
-              <div className="pin-wm-row">
-                <span>{"角度"}</span>
-                <input
-                  type="range"
-                  min={-90}
-                  max={90}
-                  value={wmAngle}
-                  onChange={(e) => setWmAngle(Number(e.target.value))}
-                />
-                <em>{wmAngle}°</em>
-              </div>
-              <div className="pin-wm-row">
-                <span>{"颜色"}</span>
-                <input type="color" value={wmColor} onChange={(e) => setWmColor(e.target.value)} />
-                <span className="pin-tool-sep" />
-                <SelectField
-                  className="pin-wm-select"
-                  value={wmMode}
-                  onChange={(value) => setWmMode(value === "single" ? "single" : "tile")}
-                  ariaLabel="水印模式"
-                  variant="shot"
-                  options={[{ value: "tile", label: "平铺" }, { value: "single", label: "单个" }]}
-                />
-              </div>
-              <div className="pin-wm-hint">
-                {"拖动画布移动水印，滚轮不缩放"}
-              </div>
-            </div>
+            <WatermarkPanel
+              variant="pin"
+              extraClass="pin-float"
+              onRootPointerDown={(e) => e.stopPropagation()}
+              layers={wmLayers}
+              selId={wmSelId}
+              selWm={selWm}
+              assets={wmAssets}
+              eff={{
+                mode: effWmMode,
+                text: effWmText,
+                size: effWmSize,
+                color: effWmColor,
+                alpha: effWmAlpha,
+                angle: effWmAngle,
+                gapX: effWmGapX,
+                gapY: effWmGapY,
+                image: effWmImage,
+                assetId: effWmAssetId,
+              }}
+              labels={{
+                tile: "平铺",
+                single: "单个",
+                resource: "资源",
+                customText: "自定义文字",
+                text: "文字",
+                color: "颜色",
+                clearAll: "清除全部水印",
+                hint: "水印铺满贴图并被裁切；+ 叠加新图层，编号切换要编辑的那层：拖动画布移动图案，滚轮调大小",
+              }}
+              presetColors={ANNOT_COLORS}
+              lightSwatch="#ffffff"
+              renderNums={() => (
+                <>
+                  <div className="pin-wm-row">
+                    <span>{"大小"}</span>
+                    <input type="range" min={8} max={400} value={effWmSize} onChange={(e) => applyWm({ size: Number(e.target.value) })} />
+                    <em>{effWmSize}</em>
+                  </div>
+                  <div className="pin-wm-row">
+                    <span>{"透明度"}</span>
+                    <input type="range" min={0} max={100} value={Math.round(effWmAlpha * 100)} onChange={(e) => applyWm({ alpha: Number(e.target.value) / 100 })} />
+                    <em>{Math.round(effWmAlpha * 100)}%</em>
+                  </div>
+                  <div className="pin-wm-row">
+                    <span>{"角度"}</span>
+                    <input type="range" min={-180} max={180} value={effWmAngle} onChange={(e) => applyWm({ angle: Number(e.target.value) })} />
+                    <em>{effWmAngle}°</em>
+                  </div>
+                  {effWmMode === "tile" && (
+                    <>
+                      <div className="pin-wm-row">
+                        <span>{"横向间距"}</span>
+                        <input type="range" min={0} max={400} value={effWmGapX} onChange={(e) => applyWm({ gapX: Number(e.target.value) })} />
+                        <em>{effWmGapX}</em>
+                      </div>
+                      <div className="pin-wm-row">
+                        <span>{"纵向间距"}</span>
+                        <input type="range" min={0} max={400} value={effWmGapY} onChange={(e) => applyWm({ gapY: Number(e.target.value) })} />
+                        <em>{effWmGapY}</em>
+                      </div>
+                    </>
+                  )}
+                </>
+              )}
+              onSelectLayer={selectWmLayer}
+              onAddLayer={() => addWmLayer()}
+              onRemoveLayer={removeWmLayer}
+              onClearAll={clearWmLayers}
+              onApply={(patch: WmPanelPatch) => applyWm(patch)}
+              onChooseAsset={(value) => void chooseWmAsset(value)}
+            />
           )}
         </div>
       )}

@@ -428,15 +428,16 @@ html[data-theme][data-palette] {
    Tokens from Style Atlas: liquid-surface .54 / blur 20px /
    outline white .8 / radius 30 / glow #86BBFF
    ========================================================= */
-/* 6 套主题色共享同一套中性玻璃/背景配方，仅强调色族不同（见文件末尾各色覆盖块）。
-   liquid 为极光蓝默认；mint/apricot/twilight/forest/graphite 复用本配方。 */
+/* 7 套主题色共享同一套中性玻璃/背景配方，仅强调色族不同（见文件末尾各色覆盖块）。
+   liquid 为极光蓝默认；mint/apricot/twilight/forest/graphite/cinnabar 复用本配方。 */
 html[data-theme="light"]:is(
   [data-palette="liquid"],
   [data-palette="mint"],
   [data-palette="apricot"],
   [data-palette="twilight"],
   [data-palette="forest"],
-  [data-palette="graphite"]
+  [data-palette="graphite"],
+  [data-palette="cinnabar"]
 ) {
   color-scheme: light;
   --bg: #EFEBE6;
@@ -496,7 +497,8 @@ html[data-theme="dark"]:is(
   [data-palette="apricot"],
   [data-palette="twilight"],
   [data-palette="forest"],
-  [data-palette="graphite"]
+  [data-palette="graphite"],
+  [data-palette="cinnabar"]
 ) {
   color-scheme: dark;
   --bg: #14161C;
@@ -580,10 +582,11 @@ html[data-theme="dark"] {
   --bg-scrim: rgba(10, 12, 16, .50);
 }
 
-/* 真玻璃档：6 套主题色统一（透出底图，文字容器用 --glass-solid） */
+/* 真玻璃档：7 套主题色统一（透出底图，文字容器用 --glass-solid） */
 html[data-theme="light"]:is(
   [data-palette="liquid"], [data-palette="mint"], [data-palette="apricot"],
-  [data-palette="twilight"], [data-palette="forest"], [data-palette="graphite"]
+  [data-palette="twilight"], [data-palette="forest"], [data-palette="graphite"],
+  [data-palette="cinnabar"]
 ) {
   --glass: rgba(255, 255, 255, .44);
   --glass-border: rgba(255, 255, 255, .68);
@@ -592,7 +595,8 @@ html[data-theme="light"]:is(
 
 html[data-theme="dark"]:is(
   [data-palette="liquid"], [data-palette="mint"], [data-palette="apricot"],
-  [data-palette="twilight"], [data-palette="forest"], [data-palette="graphite"]
+  [data-palette="twilight"], [data-palette="forest"], [data-palette="graphite"],
+  [data-palette="cinnabar"]
 ) {
   --glass: rgba(255, 255, 255, .15);
   --glass-border: rgba(207, 239, 255, .26);
@@ -915,6 +919,29 @@ html[data-theme="dark"][data-palette="graphite"] {
   --accent-text: #0C1824; --active-bg: #6FB4E8; --active-fg: #0C1824;
   --glow-gold: rgba(111, 180, 232, .6); --glow-jade: rgba(130, 195, 235, .38);
   --brand-a: #9FD0F2; --brand-b: #2E6FA8; --brand-fg: #0C1824; --brand-c: #82C3EB; --brand-dot: #82C3EB;
+}
+
+/* ---- 朱砂红 cinnabar：高饱和朱砂红 + 暖金辅助 ---- */
+html[data-theme="light"][data-palette="cinnabar"] {
+  --gold: #C8352E; --gold-rgb: 200, 53, 46; --gold-soft: #E35A50;
+  --jade: #C8352E; --jade-rgb: 200, 53, 46; --jade-hover: #A82822;
+  --accent: var(--gold); --accent-rgb: var(--gold-rgb);
+  --accent-grad: linear-gradient(135deg, #E35A50 0%, #C8352E 100%);
+  --accent-text: #FFFFFF; --active-bg: #A82822; --active-fg: #FFFFFF;
+  --border-strong: rgba(200, 53, 46, .55);
+  --shadow-brand: 0 14px 34px -16px rgba(200, 53, 46, .6), 0 2px 8px rgba(60, 24, 20, .08);
+  --glow-gold: rgba(227, 90, 80, .55); --glow-jade: rgba(232, 185, 107, .45);
+  --scrollbar-hover: rgba(200, 53, 46, .55);
+  --brand-a: #FBE9E6; --brand-b: #C8352E; --brand-fg: #FFFFFF; --brand-c: #E8B96B; --brand-dot: #E35A50;
+}
+html[data-theme="dark"][data-palette="cinnabar"] {
+  --gold: #F2706A; --gold-rgb: 242, 112, 106; --gold-soft: #F99B95;
+  --jade: #F2706A; --jade-rgb: 242, 112, 106; --jade-hover: #C8352E;
+  --accent: var(--gold); --accent-rgb: var(--gold-rgb);
+  --accent-grad: linear-gradient(135deg, #F99B95 0%, #F2706A 100%);
+  --accent-text: #2A0B09; --active-bg: #F2706A; --active-fg: #2A0B09;
+  --glow-gold: rgba(242, 112, 106, .6); --glow-jade: rgba(232, 185, 107, .38);
+  --brand-a: #F99B95; --brand-b: #C8352E; --brand-fg: #2A0B09; --brand-c: #E8B96B; --brand-dot: #E8B96B;
 }
 
 /* =========================================================

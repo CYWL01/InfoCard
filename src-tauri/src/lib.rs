@@ -904,7 +904,8 @@ pub fn run() {
                     running_hook.clone(),
                     move || {
                         let _rec = crate::paste::record_target_window(&st.target_hwnd);
-                        place_main_near_cursor(&app_handle);
+                        // bring_main 内部会在窗口隐藏时定位到光标旁；这里不再重复调用
+                        // place_main_near_cursor（原来两次 GetCursorPos + set_position 造成拖沓）。
                         bring_main(&app_handle);
                     },
                     move || {

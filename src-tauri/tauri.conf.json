@@ -149,7 +149,7 @@
       "assetProtocol": {
         "enable": true,
         "scope": [
-          "$TEMP/**",
+          "$TEMP/ic_*",
           "$APPDATA/com.infocard.desktop/**",
           "$APPCACHE/**"
         ]
@@ -178,12 +178,13 @@
     ],
     "windows": {
       "nsis": {
-        "installMode": "perMachine",
-        "languages": [
-          "SimpChinese",
-          "English"
-        ],
-        "template": "nsis/installer.nsi"
+      "installMode": "perMachine",
+      "languages": [
+        "SimpChinese",
+        "English"
+      ],
+      "template": "nsis/installer.nsi",
+      "installerHooks": "nsis/hooks.nsh"
       }
     }
   }

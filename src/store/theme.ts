@@ -3,14 +3,14 @@ import { create } from "zustand";
 /**
  * 主题模型：theme(明/暗) × palette(主题色) 两个正交维度。
  * - theme：明亮 light / 暗色 dark，唯一入口 html[data-theme]（见 tokens.css）。
- * - palette：6 套内置精品主题色 + 自定义，入口 html[data-palette]。
+ * - palette：7 套内置精品主题色 + 自定义，入口 html[data-palette]。
  *   所有色系共享同一套中性玻璃/背景配方，只替换强调色族（--gold/--jade/--brand-*）。
  * 旧版 ic_skin 古典皮肤已在 localStorage 迁移逻辑折叠到 theme。
  */
 export type Theme = "light" | "dark";
 
-/** 2026-11 · 6 套精品主题色 + 自定义（每套都支持明/暗） */
-export type Palette = "liquid" | "mint" | "apricot" | "twilight" | "forest" | "graphite" | "custom";
+/** 2026-12 · 7 套精品主题色 + 自定义（每套都支持明/暗） */
+export type Palette = "liquid" | "mint" | "apricot" | "twilight" | "forest" | "graphite" | "cinnabar" | "custom";
 
 export interface PaletteMeta {
   id: Palette;
@@ -22,7 +22,7 @@ export interface PaletteMeta {
   swatch: [string, string, string, string];
 }
 
-/** 6 套内置主题色：liquid 为默认（极光蓝），高饱和版，文字对比度仍按 WCAG AA 校验 */
+/** 7 套内置主题色：mint 为新安装默认（薄荷青），高饱和版，文字对比度仍按 WCAG AA 校验 */
 export const PALETTES: PaletteMeta[] = [
   {
     id: "liquid",
@@ -73,6 +73,14 @@ export const PALETTES: PaletteMeta[] = [
     swatch: ["#DCEBF7", "#F6F8FA", "#2E6FA8", "#82C3EB"],
   },
   {
+    id: "cinnabar",
+    nameZh: "朱砂红",
+    nameEn: "Cinnabar Red",
+    descZh: "高饱和朱砂红 + 暖金，温暖醒目的东方气质",
+    descEn: "Vivid cinnabar red and warm gold, striking with an eastern touch",
+    swatch: ["#FBE9E6", "#FFF6F3", "#C8352E", "#E8B96B"],
+  },
+  {
     id: "custom",
     nameZh: "自定义",
     nameEn: "Custom",
@@ -83,28 +91,10 @@ export const PALETTES: PaletteMeta[] = [
 ];
 
 /** 内置色系（不含自定义），供图标/标注等需要固定色值的地方使用 */
-export const BUILTIN_PALETTES: Palette[] = ["liquid", "mint", "apricot", "twilight", "forest", "graphite"];
+export const BUILTIN_PALETTES: Palette[] = ["liquid", "mint", "apricot", "twilight", "forest", "graphite", "cinnabar"];
 
 export function paletteById(id: string): PaletteMeta {
   return PALETTES.find((p) => p.id === id) ?? PALETTES[0];
-}
-
-/** 把任意 palette id 归一化为有图标资源的内置色（图标仅 4 套，取最接近色系） */
-export function paletteIconKey(id: string): string {
-  switch (id) {
-    case "mint":
-    case "forest":
-      return "moss";
-    case "apricot":
-      return "apricot";
-    case "twilight":
-      return "salt";
-    case "graphite":
-    case "custom":
-      return "salt";
-    default:
-      return "liquid";
-  }
 }
 
 /** 截图标注默认色 / 预设色，跟随应用配色 */
@@ -147,6 +137,12 @@ export const PALETTE_ANNOTATION: Record<
     accentRgb: "90, 100, 114",
     secondary: "#AFC4D8",
     presets: ["#5A6472", "#AFC4D8", "#86BBFF", "#FF3B30", "#FFCC00", "#FFFFFF", "#142B53"],
+  },
+  cinnabar: {
+    accent: "#C8352E",
+    accentRgb: "200, 53, 46",
+    secondary: "#E8B96B",
+    presets: ["#C8352E", "#E8B96B", "#86BBFF", "#FF3B30", "#FFCC00", "#FFFFFF", "#142B53"],
   },
   custom: {
     accent: "#5B8DEF",
@@ -222,8 +218,8 @@ function safeRemove(key: string): void {
 /**
  * 解析初始主题：
  * 1. 新 key ic_theme（light/dark）优先；
- * 2. 旧 key ic_skin：旧 light 皮肤（cuiyu/tenghuang/huaqing）→ light，其余 → dark；
- * 3. 默认 dark。
+ * 2. 旧 key ic_skin：旧 light 皮肤（cuiyu/tenghuang/huaqing）→ light，其余 → dark（旧数据保持原样，不篡改历史选择）；
+ * 3. 全新安装默认 light 明亮。
  * 迁移完成后写入 ic_theme 并移除 ic_skin。
  */
 export function resolveInitialTheme(): Theme {
@@ -233,26 +229,31 @@ export function resolveInitialTheme(): Theme {
     return saved;
   }
   const legacySkin = safeGet("ic_skin");
-  const theme: Theme = legacySkin && LEGACY_LIGHT_SKINS.includes(legacySkin) ? "light" : "dark";
-  safeSet("ic_theme", theme);
-  safeRemove("ic_skin");
-  return theme;
+  if (legacySkin) {
+    const theme: Theme = LEGACY_LIGHT_SKINS.includes(legacySkin) ? "light" : "dark";
+    safeSet("ic_theme", theme);
+    safeRemove("ic_skin");
+    return theme;
+  }
+  // 全新安装：默认明亮
+  safeSet("ic_theme", "light");
+  return "light";
 }
 
 /** 合法 palette id 白名单（含自定义） */
 const PALETTE_IDS: Palette[] = PALETTES.map((p) => p.id);
 
-/** 解析初始配色；旧版本没有 ic_palette，默认极光蓝 liquid */
+/** 解析初始配色；旧版本没有 ic_palette，默认薄荷青 mint */
 export function resolveInitialPalette(): Palette {
   const saved = safeGet("ic_palette");
   if (saved && (PALETTE_IDS as string[]).includes(saved)) return saved as Palette;
-  safeSet("ic_palette", "liquid");
-  return "liquid";
+  safeSet("ic_palette", "mint");
+  return "mint";
 }
 
 interface ThemeState {
   theme: Theme;
-  /** 6 套精品主题色 + 自定义；与 theme 正交 */
+  /** 7 套精品主题色 + 自定义；与 theme 正交 */
   palette: Palette;
   /** 兼容字段：与 theme 同值 */
   skin: Theme;

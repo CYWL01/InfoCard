@@ -190,13 +190,17 @@ src-tauri\resources\
 
 ### 第 8 步：打成安装包（想装到桌面自己日常用，或发给别人）
 
+按压缩算法选一条命令：
 
+| 命令 | 压缩算法 | 打包速度 | 安装包体积 | 什么时候用 |
+| --- | --- | --- | --- | --- |
+| `npm run tauri:build` | lzma（默认） | 慢（10～20 分钟） | 最小 | 原来的默认命令，正式发布用 |
+| `npm run tauri:build:fast` | zlib | 快（1～3 分钟） | 中等 | 日常打包，推荐 |
+| `npm run tauri:build:small` | lzma | 慢（10～20 分钟） | 最小 | 明确要用 lzma 时，效果与默认相同 |
+| `npm run tauri:build:none` | none（不压缩） | 极快（几十秒） | 很大（100 MB+） | 临时测试，不在意体积 |
 
-```
-npm run tauri:build
-```
-
-
+四条命令打出来的软件功能完全一样，区别只在打包耗时和安装包体积。
+默认命令用的是 lzma，压缩率最高但最慢；赶时间就用 `:fast`。
 
 * 第一次会额外下载打包工具（NSIS），需要联网，可能要十几分钟。
 
@@ -351,11 +355,14 @@ Rust 首次编译要 5～15 分钟，属正常；但编译产物 `src-tauri\targ
 
 
 ```
-npm run tauri:dev     # 开发模式运行（改代码自动热更新）
-npm run tauri:build   # 打安装包
-npm run check         # 类型检查 + 导出校验 + 单元测试
-npm run check:rust    # Rust 后端测试
-npm run check:all     # 两者一起
+npm run tauri:dev          # 开发模式运行（改代码自动热更新）
+npm run tauri:build        # 打安装包（默认 lzma：包最小、最慢）
+npm run tauri:build:fast   # 打安装包（zlib：快，推荐日常用）
+npm run tauri:build:small  # 打安装包（lzma，与默认相同）
+npm run tauri:build:none   # 打安装包（不压缩：最快、包最大）
+npm run check              # 类型检查 + 导出校验 + 单元测试
+npm run check:rust         # Rust 后端测试
+npm run check:all          # 两者一起
 
 tools\环境自检.exe --no-pause    # 环境体检，全通过返回 0，可用于 CI 前置判断
 tools\build-env-check.bat        # 改了自检逻辑后重新编译它

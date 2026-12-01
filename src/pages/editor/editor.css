@@ -23,6 +23,8 @@ html[data-window="main"] body {
   --ee-tool-icon: var(--ee-icon, 16px);
   /* 控件字号 / 图标：随窗口自适应 */
   --ee-ctrl-fs: clamp(13px, 1.5vh, 15px);
+  /* 标题栏字号单独放大一档，保证小窗口下也清晰可读 */
+  --ee-title-fs: clamp(15px, 1.9vh, 18px);
   --ee-icon: clamp(16px, 1.8vh, 20px);
 }
 
@@ -113,10 +115,18 @@ html[data-window="main"] body {
   display: flex;
   align-items: center;
   gap: clamp(5px, 0.8vw, 9px);
-  font-size: var(--ee-ctrl-fs, var(--ds-fs-title));
+  font-size: var(--ee-title-fs, var(--ds-fs-title));
   line-height: var(--ds-lh-icon);
-  font-weight: 600;
+  font-weight: 700;
   color: var(--text-1);
+  min-width: 0;
+  overflow: hidden;
+}
+/* 标题文字过长时省略，避免挤占右侧按钮、整行截断成一团看不清 */
+.ee-title > span:first-of-type {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   min-width: 0;
 }
 
@@ -144,15 +154,16 @@ html[data-window="main"] body {
   color: var(--accent);
 }
 .ee-kind {
-  font-size: var(--ee-ctrl-fs, var(--ds-fs-caption));
+  font-size: var(--ee-title-fs, var(--ds-fs-caption));
   line-height: var(--ds-lh-icon);
-  font-weight: 500;
-  opacity: 0.72;
+  font-weight: 600;
+  /* 去掉低透明度：标题栏标签需要清晰可读 */
   padding: 2px 7px;
   border-radius: var(--ds-radius-control);
-  color: var(--text-2);
+  color: var(--text-1);
   background: var(--surface-hover);
   white-space: nowrap;
+  flex: 0 0 auto;
 }
 .ee-actions {
   display: flex;

@@ -234,12 +234,17 @@ html.pin-window #root {
   cursor: default;
   display: flex;
   flex-direction: column;
+  align-items: center;
 }
-/* 图片区独占工具坞以外的空间：工具坞在图片外面，不覆盖画面 */
+/* 图片区独占工具坞以外的空间：工具坞在图片外面，不覆盖画面。
+   工具坞扩宽窗口时图片保持原显示宽度并居中，不被拉伸。 */
 .pin-root.annotating .pin-card {
   flex: 1 1 auto;
   height: auto;
   min-height: 0;
+  width: var(--pin-image-w, 100%);
+  max-width: none;
+  align-self: center;
 }
 /* 标注态图片绝对铺满图片区，避免 flex item 百分比高度解析差异 */
 .pin-root.annotating .pin-image {
@@ -253,6 +258,8 @@ html.pin-window #root {
   align-items: center;
   gap: 4px;
   padding: 4px 6px 6px;
+  /* 宽度由工具条/颜色条/水印面板的实际内容决定，不再被窄贴图裁切 */
+  width: max-content;
 }
 .pin-dock .pin-float {
   position: relative;
@@ -288,7 +295,7 @@ html.pin-window #root {
     var(--ds-shadow, 0 12px 32px rgba(0, 0, 0, 0.34));
 }
 
-/* 工具条：贴图可能很窄，允许横向滚动而不是撑破窗口 */
+/* 工具条：宽度由内容决定，窗口在标注态自动扩宽容纳，不横向裁切 */
 .pin-toolbar {
   left: 50%;
   bottom: 8px;
@@ -297,17 +304,11 @@ html.pin-window #root {
   align-items: center;
   /* 与截图标注工具栏对齐：gap 4 / padding 6 / 圆角 10 / 实色填充 + 边框 */
   gap: 4px;
-  max-width: 100%;
+  width: max-content;
   padding: 6px;
   border-radius: 10px;
   background: var(--ds-fill-transient, #262D38);
   border: 1px solid var(--ds-edge, #3A4351);
-  overflow-x: auto;
-  overflow-y: hidden;
-  scrollbar-width: none;
-}
-.pin-toolbar::-webkit-scrollbar {
-  display: none;
 }
 
 .pin-tool,
@@ -373,13 +374,8 @@ html.pin-window #root {
   display: flex;
   align-items: center;
   gap: 3px;
-  max-width: 100%;
+  width: max-content;
   padding: 4px 6px;
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-.pin-stylebar::-webkit-scrollbar {
-  display: none;
 }
 .pin-swatch {
   flex: 0 0 auto;
@@ -418,7 +414,9 @@ html.pin-window #root {
 
 /* 水印设置面板（R3：水印工具 → 水印设置，不再残留上一个标注的设置） */
 .pin-wm-panel {
-  width: min(480px, 100%);
+  /* 固定内容宽度，由 PinPage 在标注态自动扩宽窗口容纳 */
+  width: 480px;
+  max-width: none;
   padding: 7px 9px;
   display: flex;
   flex-direction: column;

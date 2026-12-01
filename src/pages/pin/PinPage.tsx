@@ -267,6 +267,8 @@ export default function PinPage() {
   const [histLen, setHistLen] = useState(1);
   const [imgReady, setImgReady] = useState(false);
   const [canvasSize, setCanvasSize] = useState({ w: 0, h: 0 });
+  /** 标注态图片区 CSS 宽度：工具坞扩宽窗口时图片保持该宽度，不随窗口拉伸 */
+  const [annotImageCssW, setAnnotImageCssW] = useState(0);
   /** 水印参数（与截图一致的多层模型，参数随工具面板实时生效） */
   // 默认无水印：右键“标注”只进入标注工具，点“水印”才按设置默认资源铺第一层。
   const [wmMode, setWmMode] = useState<"tile" | "single">(WM_DEFAULTS.mode);
@@ -305,6 +307,10 @@ export default function PinPage() {
   const dockRef = useRef<HTMLDivElement>(null);
   /** 上一次工具坞高度（物理像素），用于计算窗口高度增量 */
   const dockHeightRef = useRef(0);
+  /** 标注态为容纳工具坞而增加的窗口宽度（物理像素），退出标注时收回 */
+  const dockWidthRef = useRef(0);
+  /** 标注态图片区宽度（物理像素），随滚轮/边缘缩放更新 */
+  const imageWidthRef = useRef(0);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const baseImgRef = useRef<HTMLImageElement>(null);
   /** 马赛克底图：与截图一样用 fetch+createImageBitmap 得到同源位图，
@@ -313,6 +319,8 @@ export default function PinPage() {
   const [bitmapTick, setBitmapTick] = useState(0);
   const boundsRef = useRef<PinBounds | null>(null);
   const gestureRef = useRef<Gesture | null>(null);
+  /** 中键拖动手势的 pointerId（仅标注态启用），用于原生捕获阶段事件分流 */
+  const middlePointerRef = useRef<number | null>(null);
   const moveRef = useRef<MoveGesture | null>(null);
   const drawRef = useRef<DrawGesture | null>(null);
   const ocrRef = useRef<OcrGesture | null>(null);
@@ -346,14 +354,18 @@ export default function PinPage() {
   }, [label]);
 
   const scheduleBounds = useCallback(
-    (b: PinBounds) => {
-      // 标注态缩放窗口时，标注内容/文字/水印相位同步等比缩放，
-      // 否则图片变大后标注仍停在原来的 CSS 坐标上，会与画面错位。
+    (b: PinBounds, opts?: { scaleImage?: boolean }) => {
+      const scale = dpr();
+      const pad = (info?.pad ?? 3) * scale;
+      const extra = dockWidthRef.current;
+      // 标注态真正缩放图片时，标注内容/文字/水印相位同步等比缩放；
+      // 工具坞仅为容纳工具条而扩宽窗口时图片尺寸不变，不能缩放标注。
       const prev = boundsRef.current;
-      if (prev && annotatingRef.current && dockHeightRef.current > 0) {
-        const pad = (info?.pad ?? 3) * dpr();
-        const prevW = Math.max(1, prev.width - pad * 2);
-        const nextW = Math.max(1, b.width - pad * 2);
+      const imageChanged =
+        opts?.scaleImage !== false && annotatingRef.current && dockHeightRef.current > 0;
+      if (prev && imageChanged) {
+        const prevW = Math.max(1, prev.width - pad * 2 - extra);
+        const nextW = Math.max(1, b.width - pad * 2 - extra);
         const k = nextW / prevW;
         if (Math.abs(k - 1) > 0.0005) {
           const scaled = shapesRef.current.map((s) => scaleShapeForZoom(s, k));
@@ -363,10 +375,17 @@ export default function PinPage() {
           setDraft((d) => (d ? scaleShapeForZoom(d, k) : d));
           setOcrRect((r) => (r ? { ...r, x: r.x * k, y: r.y * k, w: r.w * k, h: r.h * k } : r));
           // 水印各图层的相位同步等比缩放，避免窗口变大后水印错位
-          setWmLayers((prev) =>
-            prev.map((l) => ({ ...l, offsetX: l.offsetX * k, offsetY: l.offsetY * k })),
+          setWmLayers((ls) =>
+            ls.map((l) => ({ ...l, offsetX: l.offsetX * k, offsetY: l.offsetY * k })),
           );
           setWmOffset((o) => ({ x: o.x * k, y: o.y * k }));
+        }
+      }
+      if (annotatingRef.current && opts?.scaleImage !== false) {
+        const w = Math.max(1, b.width - pad * 2 - extra);
+        if (Math.abs(w - imageWidthRef.current) > 0.5) {
+          imageWidthRef.current = w;
+          setAnnotImageCssW(w / scale);
         }
       }
       boundsRef.current = b;
@@ -376,14 +395,23 @@ export default function PinPage() {
     [flushBounds, info?.pad],
   );
 
-  /** 退出标注：收回为工具坞增加的窗口高度，图片保持用户当前缩放尺寸 */
+  /** 退出标注：收回为工具坞增加的窗口高/宽，图片保持用户当前缩放尺寸 */
   const shrinkDock = useCallback(() => {
     const h = dockHeightRef.current;
+    const w = dockWidthRef.current;
     dockHeightRef.current = 0;
-    if (!h) return;
+    dockWidthRef.current = 0;
     const b = boundsRef.current;
-    if (!b) return;
-    scheduleBounds({ ...b, height: Math.max(1, b.height - h) });
+    if (!b || (!h && !w)) return;
+    scheduleBounds(
+      {
+        ...b,
+        x: b.x + w / 2,
+        width: Math.max(1, b.width - w),
+        height: Math.max(1, b.height - h),
+      },
+      { scaleImage: false },
+    );
   }, [scheduleBounds]);
 
   const notifyReady = useCallback(() => {
@@ -473,12 +501,20 @@ export default function PinPage() {
       setImgReady(!!(el && el.complete && el.naturalWidth > 0));
       setAnnotationBase(info.path);
       setTool(initialTool);
+      const scale = dpr();
+      const pad = (info.pad ?? 3) * scale;
+      const b = boundsRef.current;
+      const w = b ? Math.max(1, b.width - pad * 2) : el?.getBoundingClientRect().width ?? 0;
+      imageWidthRef.current = w;
+      setAnnotImageCssW(w / scale);
+      dockWidthRef.current = 0;
       setAnnotating(true);
     },
     [info, resetAnnotationState],
   );
 
   const cancelAnnotation = useCallback(() => {
+    annotatingRef.current = false;
     setAnnotating(false);
     setAnnotationBase(null);
     resetAnnotationState();
@@ -1039,6 +1075,40 @@ export default function PinPage() {
     return () => ro.disconnect();
   }, [annotating, scheduleBounds]);
 
+  // 工具坞宽度自适应：只扩宽窗口容纳工具条/颜色条/水印面板，图片区宽度保持不变。
+  useEffect(() => {
+    if (!annotating) return;
+    const el = dockRef.current;
+    if (!el) return;
+    const apply = () => {
+      const scale = dpr();
+      const pad = (info?.pad ?? 3) * scale;
+      const base = imageWidthRef.current + pad * 2;
+      let needCss = 0;
+      for (const child of Array.from(el.children) as HTMLElement[]) {
+        const r = child.getBoundingClientRect();
+        if (r.width > needCss) needCss = r.width;
+      }
+      if (!needCss) return;
+      // 12px = .pin-dock 左右各 6px padding
+      const need = Math.ceil((needCss + 12) * scale) + pad * 2;
+      const next = Math.max(0, need - base);
+      const delta = next - dockWidthRef.current;
+      if (!delta) return;
+      dockWidthRef.current = next;
+      const b = boundsRef.current;
+      if (!b) return;
+      scheduleBounds(
+        { ...b, x: b.x - delta / 2, width: Math.max(1, b.width + delta) },
+        { scaleImage: false },
+      );
+    };
+    apply();
+    const ro = new ResizeObserver(apply);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [annotating, info?.pad, scheduleBounds, tool, wmLayers.length]);
+
   // 画布尺寸跟随图片区（工具坞出现/工具切换导致高度变化时重新对齐标注坐标）
   useEffect(() => {
     if (!annotating) return;
@@ -1085,16 +1155,17 @@ export default function PinPage() {
       if (!b) return;
       const scale = dpr();
       const pad = (info?.pad ?? 3) * scale;
-      const dock = annotatingRef.current ? dockHeightRef.current : 0;
-      const imgW = Math.max(1, b.width - pad * 2);
-      const imgH = Math.max(1, b.height - pad * 2 - dock);
+      const dockH = annotatingRef.current ? dockHeightRef.current : 0;
+      const dockW = annotatingRef.current ? dockWidthRef.current : 0;
+      const imgW = Math.max(1, b.width - pad * 2 - dockW);
+      const imgH = Math.max(1, b.height - pad * 2 - dockH);
       const factor = Math.exp(-e.deltaY * 0.0015);
       const min = MIN_WIDTH_LOGICAL * scale;
       const max = MAX_WIDTH_LOGICAL * scale;
       const nextImgW = Math.min(max, Math.max(min, imgW * factor));
       const nextImgH = nextImgW * (imgH / imgW);
-      const width = nextImgW + pad * 2;
-      const height = nextImgH + pad * 2 + dock;
+      const width = nextImgW + pad * 2 + dockW;
+      const height = nextImgH + pad * 2 + dockH;
       scheduleBounds({
         x: b.x + (b.width - width) / 2,
         y: b.y + (b.height - height) / 2,
@@ -1131,7 +1202,6 @@ export default function PinPage() {
     edge: Edge | undefined,
     e: ReactPointerEvent,
   ) => {
-    if (e.button !== 0) return;
     const target = e.currentTarget as HTMLElement;
     try {
       target.setPointerCapture(e.pointerId);
@@ -1378,6 +1448,7 @@ export default function PinPage() {
     // 水印逐层叠加烘焙进图片（与截图一致）
     for (const layer of wmLayersRef.current)
       drawWatermark(ctx, wmSpecOf(layer), { x: 0, y: 0, w: cw, h: ch });
+    annotatingRef.current = false;
     setAnnotating(false);
     shrinkDock();
     try {
@@ -1431,6 +1502,8 @@ export default function PinPage() {
   );
 
   const onRootPointerUp = (e: ReactPointerEvent) => {
+    // 中键手势由原生捕获阶段处理
+    if (middlePointerRef.current === e.pointerId) return;
     // 窗口手势
     const g = gestureRef.current;
     if (g && e.pointerId === g.pointerId) {
@@ -1524,6 +1597,8 @@ export default function PinPage() {
   };
 
   const onRootPointerMove = (e: ReactPointerEvent) => {
+    // 中键手势由原生捕获阶段处理，避免与 React 事件重复移动/覆盖光标
+    if (middlePointerRef.current === e.pointerId) return;
     if (annotating) {
       if (moveRef.current || drawRef.current || ocrRef.current || wmRef.current) {
         onCanvasPointerMove(e);
@@ -1553,12 +1628,13 @@ export default function PinPage() {
       // R5：Alt 全程关闭吸附；否则按图像边缘（而非阴影留白）做 8 逻辑像素软吸附
       if (!e.altKey && g.snap) {
         const pad = (info?.pad ?? 3) * scale;
-        const dock = annotatingRef.current ? dockHeightRef.current : 0;
+        const dockH = annotatingRef.current ? dockHeightRef.current : 0;
+        const dockW = annotatingRef.current ? dockWidthRef.current : 0;
         const visual = {
           x: next.x + pad,
           y: next.y + pad,
-          w: Math.max(1, next.width - pad * 2),
-          h: Math.max(1, next.height - pad * 2 - dock),
+          w: Math.max(1, next.width - pad * 2 - dockW),
+          h: Math.max(1, next.height - pad * 2 - dockH),
         };
         const d = snapDelta(visual, g.snap, SNAP_LOGICAL * scale);
         next = { ...next, x: next.x + d.dx, y: next.y + d.dy };
@@ -1570,9 +1646,10 @@ export default function PinPage() {
     // 拖哪条边就以对侧图片边为锚点等比缩放；角上同时命中两条边时取相对变化更大的一轴。
     // 计算始终基于图片区（扣除 pad 与工具坞高度），工具坞不会参与/干扰缩放。
     const pad = (info?.pad ?? 3) * scale;
-    const dock = annotatingRef.current ? dockHeightRef.current : 0;
-    const imgW = Math.max(1, start.width - pad * 2);
-    const imgH = Math.max(1, start.height - pad * 2 - dock);
+    const dockH = annotatingRef.current ? dockHeightRef.current : 0;
+    const dockW = annotatingRef.current ? dockWidthRef.current : 0;
+    const imgW = Math.max(1, start.width - pad * 2 - dockW);
+    const imgH = Math.max(1, start.height - pad * 2 - dockH);
     const dW = (edge.left ? -dx : 0) + (edge.right ? dx : 0);
     const dH = (edge.top ? -dy : 0) + (edge.bottom ? dy : 0);
     const min = MIN_WIDTH_LOGICAL * scale;
@@ -1592,8 +1669,8 @@ export default function PinPage() {
     }
     const nextImgW = Math.min(max, Math.max(min, imgW * s));
     const nextImgH = nextImgW * (imgH / imgW);
-    const width = nextImgW + pad * 2;
-    const height = nextImgH + pad * 2 + dock;
+    const width = nextImgW + pad * 2 + dockW;
+    const height = nextImgH + pad * 2 + dockH;
     const oldLeft = start.x + pad;
     const oldTop = start.y + pad;
     const oldRight = oldLeft + imgW;
@@ -1610,6 +1687,67 @@ export default function PinPage() {
         : oldTop + (imgH - nextImgH) / 2;
     scheduleBounds({ x: nextLeft - pad, y: nextTop - pad, width, height });
   };
+
+  // 让原生捕获阶段调用最新版的交互处理，避免 useEffect([]) 闭包过期
+  const beginWindowGestureRef = useRef(beginWindowGesture);
+  beginWindowGestureRef.current = beginWindowGesture;
+  const onRootPointerMoveRef = useRef(onRootPointerMove);
+  onRootPointerMoveRef.current = onRootPointerMove;
+  const onRootPointerUpRef = useRef(onRootPointerUp);
+  onRootPointerUpRef.current = onRootPointerUp;
+
+  // 中键拖动：只在标注态启用；必须在捕获阶段拦截浮层（工具条/颜色条/水印面板），
+  // 同时阻止 Chromium 的中键自动滚动。非标注态完全不响应中键。
+  useEffect(() => {
+    const root = rootRef.current;
+    if (!root) return;
+    const onDown = (e: PointerEvent) => {
+      if (e.button !== 1 || !annotatingRef.current) return;
+      e.preventDefault();
+      e.stopPropagation();
+      middlePointerRef.current = e.pointerId;
+      beginWindowGestureRef.current("drag", undefined, e as unknown as ReactPointerEvent);
+    };
+    const onMove = (e: PointerEvent) => {
+      if (middlePointerRef.current !== e.pointerId) return;
+      e.preventDefault();
+      e.stopPropagation();
+      onRootPointerMoveRef.current(e as unknown as ReactPointerEvent);
+    };
+    const onUp = (e: PointerEvent) => {
+      if (middlePointerRef.current !== e.pointerId) return;
+      e.preventDefault();
+      e.stopPropagation();
+      middlePointerRef.current = null;
+      onRootPointerUpRef.current(e as unknown as ReactPointerEvent);
+    };
+    const onMouseDown = (e: MouseEvent) => {
+      if (e.button === 1 && annotatingRef.current) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    };
+    const onAuxClick = (e: MouseEvent) => {
+      if (annotatingRef.current) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    };
+    root.addEventListener("pointerdown", onDown, true);
+    root.addEventListener("pointermove", onMove, true);
+    root.addEventListener("pointerup", onUp, true);
+    root.addEventListener("pointercancel", onUp, true);
+    root.addEventListener("mousedown", onMouseDown, true);
+    root.addEventListener("auxclick", onAuxClick, true);
+    return () => {
+      root.removeEventListener("pointerdown", onDown, true);
+      root.removeEventListener("pointermove", onMove, true);
+      root.removeEventListener("pointerup", onUp, true);
+      root.removeEventListener("pointercancel", onUp, true);
+      root.removeEventListener("mousedown", onMouseDown, true);
+      root.removeEventListener("auxclick", onAuxClick, true);
+    };
+  }, []);
 
   const commitText = () => {
     const td = textDraftRef.current;
@@ -1669,7 +1807,12 @@ export default function PinPage() {
     <div
       ref={rootRef}
       className={`pin-root${annotating ? " annotating" : ""}`}
-      style={cursor ? { cursor } : undefined}
+      style={
+        {
+          ...(cursor ? { cursor } : {}),
+          ...(annotating && annotImageCssW > 0 ? { "--pin-image-w": `${annotImageCssW}px` } : {}),
+        } as React.CSSProperties
+      }
       onPointerDown={onRootPointerDown}
       onPointerMove={onRootPointerMove}
       onPointerUp={onRootPointerUp}

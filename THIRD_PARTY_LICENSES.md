@@ -99,6 +99,6 @@ Sans SC；本轮按上述口径重新引入 Inter / Noto Sans SC 作为界面字
 
 | 资产 | 位置 | 来源 |
 | --- | --- | --- |
-| 内置壁纸 4 张 | `public/wallpaper/preset-1~4.jpg` | 本项目自制（抽象纹理），授权同本仓库，可自由再分发 |
+| 内置壁纸 12 张 | `public/wallpaper/preset-1~12.jpg` | 本项目自制（抽象纹理），授权同本仓库，可自由再分发 |
 | 应用图标、品牌图形 | `src-tauri/icons/`、`src/assets/brand/`（含 `logo/` 各尺寸）、`public/favicon.png` | 本项目自制 |
 

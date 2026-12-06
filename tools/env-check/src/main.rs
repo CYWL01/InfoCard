@@ -619,7 +619,7 @@ fn main() {
             } else if label.contains("crates") {
                 it = it.hint("cargo 拉包失败时，先换个网络或手机热点再试");
             } else {
-                it = it.hint("打包时 NSIS 组件要在这里下载；失败可先手动装 NSIS 再重试");
+                it = it.hint("真打包用本机 Inno Setup 6，不走这里的下载；这一项只影响 tauri 自带的 NSIS 组件");
             }
             print_item(&it);
         }
@@ -733,12 +733,12 @@ fn main() {
     println!("{}", paint(BOLD, "  装完环境后，在项目目录依次执行："));
     println!("      npm install");
     println!("      npm run tauri:dev      开发模式直接看效果");
-    println!("      npm run tauri:build    生成安装包");
+    println!("      npm run installer      生成安装包（Inno Setup）");
     println!(
         "      {}",
         paint(
             DIM,
-            "安装包在 src-tauri\\target\\release\\bundle\\nsis\\InfoCard_2.0.0_x64-setup.exe"
+            "安装包在 dist-installer\\InfoCard_2.0.0_x64_setup.exe，并会复制一份到桌面"
         )
     );
     println!();

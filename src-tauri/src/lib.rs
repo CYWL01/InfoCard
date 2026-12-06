@@ -221,6 +221,13 @@ fn bring_main_at_cursor(app: &tauri::AppHandle) {
 
 fn bring_main_impl(app: &tauri::AppHandle, reposition: bool) {
     if let Some(win) = app.get_webview_window("main") {
+        // 唤出前记录前台窗口：Alt+数字 与「粘贴」按钮都要知道该粘回哪里。
+        // 窗口已获得焦点时不覆盖，否则会把我们自己记成目标。
+        if !win.is_focused().unwrap_or(false) {
+            if let Some(state) = app.try_state::<AppState>() {
+                crate::paste::record_target_window(&state.target_hwnd);
+            }
+        }
         let was_visible = win.is_visible().unwrap_or(false);
         if reposition || !was_visible {
             place_main_near_cursor(app);
@@ -632,6 +639,7 @@ pub fn run() {
                 running: running.clone(),
                 app_handle: Arc::new(std::sync::Mutex::new(Some(app.handle().clone()))),
                 clip_restore_pos: Arc::new(std::sync::Mutex::new(None)),
+                paste_order: Arc::new(std::sync::Mutex::new(Vec::new())),
             };
             app.manage(app_state.clone());
 
@@ -911,8 +919,12 @@ pub fn run() {
                 ) {
                     crate::log::log(&format!("[hotkey] 宽版信息卡片快捷键无效: {e}"));
                 }
+                // Alt+1~Alt+0 快速粘贴（默认关闭，会抢占其他软件的 Alt+数字）
+                hotkey::set_alt_paste_enabled(st.alt_paste_enabled);
             }
             hotkey::spawn_hook(running_hook.clone()).ok();
+            // Alt+数字走独立热键线程（注册/注销由开关与全屏状态驱动）
+            hotkey::spawn_alt_paste_thread(running_hook.clone());
             // 审计 D11：覆盖层可能抢不到焦点，轮询全局 Esc 做取消兜底
             {
                 let app_handle = app.handle().clone();
@@ -963,6 +975,8 @@ pub fn run() {
                 let app_card = app.handle().clone();
                 let st_card_w = app_state.clone();
                 let app_card_w = app.handle().clone();
+                let st_alt = app_state.clone();
+                let app_alt = app.handle().clone();
                 hotkey::start_polling(
                     running_hook.clone(),
                     move || {
@@ -992,6 +1006,17 @@ pub fn run() {
                         let _rec = crate::paste::record_target_window(&st_card_w.target_hwnd);
                         bring_main_at_cursor(&app_card_w);
                         let _ = app_card_w.emit("card-open", "wide");
+                    },
+                    move |idx: usize| {
+                        // Alt+1~Alt+0：直接粘贴第 idx+1 条到前台窗口。
+                        // 全程在后端完成，不依赖窗口是否打开；粘贴后若主窗可见则顺手收起。
+                        if commands::alt_paste_by_index(&st_alt, idx) {
+                            if let Some(w) = app_alt.get_webview_window("main") {
+                                if w.is_visible().unwrap_or(false) {
+                                    let _ = w.hide();
+                                }
+                            }
+                        }
                     },
                 );
             }
@@ -1082,6 +1107,7 @@ pub fn run() {
             commands::get_entry_content,
             commands::save_entry_text,
             commands::paste_entry,
+            commands::set_paste_order,
             commands::copy_entry,
             commands::stash_list,
             commands::stash_add_text,

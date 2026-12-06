@@ -389,3 +389,15 @@ export async function refreshSettings() {
   useClipboardStore.setState({ settings: cfg });
 }
 
+/**
+ * Alt+1~Alt+0 需要「屏幕上第 N 条」：把可见顺序（含搜索/筛选，仅剪贴板源）
+ * 同步给后端。资料夹源不参与，快捷键始终对应剪贴板历史。
+ */
+let lastPushedOrder = "";
+useClipboardStore.subscribe((s) => {
+  const key = s.order.join(",");
+  if (key === lastPushedOrder) return;
+  lastPushedOrder = key;
+  void api.setPasteOrder(s.order).catch(() => {});
+});
+

@@ -3,14 +3,24 @@ use std::sync::atomic::{AtomicIsize, Ordering};
 use std::thread::sleep;
 use std::time::Duration;
 use windows::Win32::Foundation::*;
-use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
+use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentProcessId, GetCurrentThreadId};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-/// 记录目标窗口(用户切换回其他应用时的前台窗口)
+/// 记录目标窗口(用户切换回其他应用时的前台窗口)。
+/// 前台是本程序自己的窗口时忽略——否则会把 InfoCard 当成粘贴目标，
+/// 导致「窗口开着时按 Alt+数字」粘回自己。
 pub fn record_target_window(target: &AtomicIsize) {
     unsafe {
         let hwnd = GetForegroundWindow();
+        if hwnd.is_invalid() {
+            return;
+        }
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        if pid == GetCurrentProcessId() {
+            return;
+        }
         target.store(hwnd.0 as isize, Ordering::SeqCst);
     }
 }

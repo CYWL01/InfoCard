@@ -51,6 +51,10 @@ pub struct Settings {
     pub card_wide_shortcut: String,
     #[serde(default = "default_true")]
     pub card_wide_shortcut_enabled: bool,
+    /// Alt+1 ~ Alt+0：直接粘贴剪贴板历史第 1~10 条。
+    /// 默认关闭——开启后会抢占其他软件的 Alt+数字，需要用户显式同意。
+    #[serde(default)]
+    pub alt_paste_enabled: bool,
     /// 截图水印默认资源 id（空字符串 = 内置 InfoCard 文字水印）
     #[serde(default)]
     pub default_watermark_id: String,
@@ -147,6 +151,7 @@ impl Default for Settings {
             card_shortcut_enabled: true,
             card_wide_shortcut: default_card_wide_shortcut(),
             card_wide_shortcut_enabled: true,
+            alt_paste_enabled: false,
             default_watermark_id: String::new(),
             default_watermark_mode: default_watermark_mode(),
             clipboard_w: default_clipboard_w(),

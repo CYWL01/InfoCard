@@ -233,11 +233,20 @@ export const api = {
   setShortcuts: (shot: string, show: string) => invoke<void>("set_shortcuts", { shot, show }),
   /** 五个热键的开关状态 */
   getHotkeyStates: () =>
-    invoke<{ shot: boolean; show: boolean; stash: boolean; card: boolean; card_wide: boolean }>(
-      "get_hotkey_states"
-    ),
-  setHotkeyEnabled: (kind: "shot" | "show" | "stash" | "card" | "cardwide", enabled: boolean) =>
-    invoke<void>("set_hotkey_enabled", { kind, enabled }),
+    invoke<{
+      shot: boolean;
+      show: boolean;
+      stash: boolean;
+      card: boolean;
+      card_wide: boolean;
+      alt_paste: boolean;
+    }>("get_hotkey_states"),
+  setHotkeyEnabled: (
+    kind: "shot" | "show" | "stash" | "card" | "cardwide" | "altpaste",
+    enabled: boolean
+  ) => invoke<void>("set_hotkey_enabled", { kind, enabled }),
+  /** 把当前可见列表（含筛选）的 id 顺序同步给后端，Alt+1~Alt+0 按它定位 */
+  setPasteOrder: (ids: number[]) => invoke<void>("set_paste_order", { ids }),
   setHotkeysSuspended: (v: boolean) => invoke<void>("set_hotkeys_suspended", { v }),
   hideSettings: () => invoke<void>("hide_settings"),
   toggleTopmost: () => invoke<boolean>("toggle_topmost"),

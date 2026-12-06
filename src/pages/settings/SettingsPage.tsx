@@ -302,8 +302,8 @@ export default function SettingsPage() {
   const [cardKey, setCardKey] = useState("Alt+W");
   const [cardWideKey, setCardWideKey] = useState("Alt+E");
   const [recording, setRecording] = useState<null | "shot" | "show" | "stash" | "card" | "cardwide">(null);
-  /** 热键启用开关：show（剪贴板）复用 settings.winv_takeover，其余四个独立存 */
-  const [hkOn, setHkOn] = useState({ shot: true, stash: true, card: true, cardwide: true });
+  /** 热键启用开关：show（剪贴板）复用 settings.winv_takeover，其余独立存 */
+  const [hkOn, setHkOn] = useState({ shot: true, stash: true, card: true, cardwide: true, altpaste: false });
   const pendingShortcutRef = useRef<{ shot: string; show: string } | null>(null);
   const recordingRef = useRef<null | "shot" | "show" | "stash" | "card" | "cardwide">(null);
 
@@ -444,7 +444,9 @@ export default function SettingsPage() {
     void api.getCardHotkey(1).then(([k]) => { if (k) setCardWideKey(k); }).catch(() => {});
     void api
       .getHotkeyStates()
-      .then((s) => setHkOn({ shot: s.shot, stash: s.stash, card: s.card, cardwide: s.card_wide }))
+      .then((s) =>
+        setHkOn({ shot: s.shot, stash: s.stash, card: s.card, cardwide: s.card_wide, altpaste: s.alt_paste })
+      )
       .catch(() => {});
   }, []);
 
@@ -601,17 +603,18 @@ export default function SettingsPage() {
     }
   };
 
-  const HK_LABEL: Record<"shot" | "show" | "stash" | "card" | "cardwide", string> = {
+  const HK_LABEL: Record<"shot" | "show" | "stash" | "card" | "cardwide" | "altpaste", string> = {
     shot: "截图",
     show: "剪贴板",
     stash: "资料夹",
     card: "信息卡片（窄版）",
     cardwide: "信息卡片（宽版）",
+    altpaste: "Alt+数字快速粘贴",
   };
 
   /** 单个热键启停：关闭后 hook 不再匹配该组合（不吞键），Win+V 关闭即交还系统面板 */
   const toggleHotkey = useCallback(
-    (kind: "shot" | "show" | "stash" | "card" | "cardwide", v: boolean) => {
+    (kind: "shot" | "show" | "stash" | "card" | "cardwide" | "altpaste", v: boolean) => {
       if (kind === "show") {
         void patch({ winv_takeover: v }, { winv_takeover: v });
         push(v ? "剪贴板快捷键已启用，接管系统 Win+V" : "剪贴板快捷键已关闭，系统 Win+V 已还原");
@@ -1472,7 +1475,41 @@ export default function SettingsPage() {
             onStartRecord={() => setRecording("cardwide")}
             onReset={() => saveCardShortcut("cardwide", "Alt+E")}
           />
-          {!hkOn.shot && !settings.winv_takeover && !hkOn.stash && !hkOn.card && !hkOn.cardwide ? (
+          {/* Alt+1 ~ Alt+0：只作用于剪贴板历史，默认关闭 */}
+          <SettingRow
+            label="Alt+1 ~ Alt+0 快速粘贴"
+            sub="直接把剪贴板历史第 1–10 条粘贴到当前窗口（Alt+0 是第 10 条）。顺序按当前列表算（含搜索与筛选），用掉某条不会改变历史顺序、也不会新增记录；停留在资料夹时同样作用于剪贴板历史。"
+          >
+            <span
+              className={`switch ${hkOn.altpaste ? "on" : ""} st-kbd-switch`}
+              role="switch"
+              aria-checked={hkOn.altpaste}
+              aria-label="启用 Alt+数字快速粘贴"
+              tabIndex={0}
+              title={hkOn.altpaste ? "已启用，点击关闭" : "已关闭，点击启用"}
+              onClick={() => toggleHotkey("altpaste", !hkOn.altpaste)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  toggleHotkey("altpaste", !hkOn.altpaste);
+                }
+              }}
+            >
+              <i />
+            </span>
+          </SettingRow>
+          <div className="st-altpaste" aria-label="Alt+数字 对应关系">
+            {[1, 2, 3, 4, 5, 6, 7, 8, 9, 0].map((n, i) => (
+              <span className="st-altpaste-item" key={n}>
+                <span className="st-kbd">Alt+{n}</span>
+                <span className="st-altpaste-desc">第 {i + 1} 条</span>
+              </span>
+            ))}
+          </div>
+          <p className="st-shortcut-hint">
+            {"默认关闭。开启后在整个系统生效，会抢占其他软件（如 Photoshop、部分 IDE）的 Alt+数字；检测到全屏应用（游戏、全屏视频）运行时自动暂停，按键交还前台程序。窗口开着时按下快捷键，会先把焦点还给进入 InfoCard 之前的窗口再粘贴。"}
+          </p>
+          {!hkOn.shot && !settings.winv_takeover && !hkOn.stash && !hkOn.card && !hkOn.cardwide && !hkOn.altpaste ? (
             <p className="st-shortcut-hint">全部快捷键已关闭，只能从主界面按钮或托盘菜单进入各功能。</p>
           ) : null}
         </SettingSection>

@@ -58,6 +58,113 @@ static CARD_MODS: [AtomicU32; 2] = [AtomicU32::new(1), AtomicU32::new(1)];
 static CARD_TRIGGERED: [AtomicBool; 2] = [AtomicBool::new(false), AtomicBool::new(false)];
 static CARD_WIN_FIRED: [AtomicBool; 2] = [AtomicBool::new(false), AtomicBool::new(false)];
 
+/// Alt+1 ~ Alt+0 快速粘贴：直接粘贴剪贴板历史第 1~10 条。
+/// 走 RegisterHotKey 而不是低层钩子——系统负责吞键与修饰键状态，
+/// 不会把 Alt 卡在目标窗口里；关闭时整体注销，其他软件即可拿回该组合。
+static ALT_PASTE_ENABLED: AtomicBool = AtomicBool::new(false);
+/// 待处理的粘贴序号（0..=9）；usize::MAX 表示没有请求
+static ALT_PASTE_FIRED: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(usize::MAX);
+/// 10 个热键 id 的起点（Windows 只要求同线程内唯一）
+const ALT_PASTE_BASE_ID: i32 = 0x9A00;
+
+pub fn set_alt_paste_enabled(v: bool) {
+    ALT_PASTE_ENABLED.store(v, Ordering::SeqCst);
+}
+
+/// 取出一次待处理的粘贴请求（0 = 第 1 条，9 = 第 10 条）
+pub fn take_alt_paste() -> Option<usize> {
+    let v = ALT_PASTE_FIRED.swap(usize::MAX, Ordering::SeqCst);
+    if v == usize::MAX { None } else { Some(v) }
+}
+
+/// 前台是否处于全屏（独占全屏游戏、全屏视频等）。
+/// 命中时 Alt+数字 暂停，按键交还给前台应用，避免抢键与误粘贴。
+fn is_fullscreen_foreground() -> bool {
+    use windows::Win32::Graphics::Gdi::{
+        GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
+    };
+    use windows::Win32::UI::Shell::{
+        QUNS_PRESENTATION_MODE, QUNS_RUNNING_D3D_FULL_SCREEN, SHQueryUserNotificationState,
+    };
+    unsafe {
+        if let Ok(state) = SHQueryUserNotificationState() {
+            if state == QUNS_RUNNING_D3D_FULL_SCREEN || state == QUNS_PRESENTATION_MODE {
+                return true;
+            }
+        }
+        // 无边框全屏（浏览器 F11、播放器全屏）不进 D3D 全屏状态，用窗口矩形兜底
+        let hwnd = GetForegroundWindow();
+        if hwnd.is_invalid() {
+            return false;
+        }
+        let mut wr = RECT::default();
+        if GetWindowRect(hwnd, &mut wr).is_err() {
+            return false;
+        }
+        let mon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+        let mut mi = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        if !GetMonitorInfoW(mon, &mut mi).as_bool() {
+            return false;
+        }
+        let r = mi.rcMonitor;
+        wr.left <= r.left && wr.top <= r.top && wr.right >= r.right && wr.bottom >= r.bottom
+    }
+}
+
+/// Alt+1~Alt+0 热键线程：独占一个消息循环，按「开关 + 是否全屏」动态注册/注销。
+pub fn spawn_alt_paste_thread(running: Arc<AtomicBool>) {
+    std::thread::spawn(move || unsafe {
+        const WM_HOTKEY_MSG: u32 = 0x0312;
+        let mut registered = false;
+        let mut tick: u32 = 0;
+        let mut fullscreen = false;
+        let mut msg = MSG::default();
+        while running.load(Ordering::Relaxed) {
+            while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+                if msg.message == WM_HOTKEY_MSG {
+                    let id = msg.wParam.0 as i32;
+                    if (ALT_PASTE_BASE_ID..ALT_PASTE_BASE_ID + 10).contains(&id) && !fullscreen {
+                        ALT_PASTE_FIRED.store((id - ALT_PASTE_BASE_ID) as usize, Ordering::SeqCst);
+                    }
+                }
+            }
+            // 约每 480ms 复查一次全屏状态（60ms × 8），开销可忽略
+            if tick % 8 == 0 {
+                fullscreen = is_fullscreen_foreground();
+            }
+            tick = tick.wrapping_add(1);
+            let want = ALT_PASTE_ENABLED.load(Ordering::SeqCst) && !fullscreen;
+            if want != registered {
+                for i in 0..10u32 {
+                    let vk = if i == 9 { b'0' as u32 } else { b'1' as u32 + i };
+                    let id = ALT_PASTE_BASE_ID + i as i32;
+                    if want {
+                        if let Err(e) = RegisterHotKey(None, id, MOD_ALT | MOD_NOREPEAT, vk) {
+                            crate::log::log(&format!("[hotkey] Alt+{vk} 注册失败: {e:?}"));
+                        }
+                    } else {
+                        let _ = UnregisterHotKey(None, id);
+                    }
+                }
+                registered = want;
+                crate::log::log(&format!(
+                    "[hotkey] alt-paste registered={want} fullscreen={fullscreen}"
+                ));
+            }
+            std::thread::sleep(std::time::Duration::from_millis(60));
+        }
+        if registered {
+            for i in 0..10 {
+                let _ = UnregisterHotKey(None, ALT_PASTE_BASE_ID + i);
+            }
+        }
+    });
+}
+
 /// 取出并清除一次全局 Esc（供覆盖层轮询兜底）
 pub fn take_escape() -> bool {
     ESC_PRESSED.swap(false, Ordering::SeqCst)
@@ -503,6 +610,7 @@ pub fn start_polling(
     on_stash: impl Fn() + Send + Sync + 'static,
     on_card_narrow: impl Fn() + Send + Sync + 'static,
     on_card_wide: impl Fn() + Send + Sync + 'static,
+    on_alt_paste: impl Fn(usize) + Send + Sync + 'static,
 ) {
     // 诊断：启动 8 秒后打印一次 hook 状态（按键计数），避免刷屏
     {
@@ -537,6 +645,9 @@ pub fn start_polling(
             }
             if ALT_Q.swap(false, Ordering::SeqCst) {
                 on_altq();
+            }
+            if let Some(idx) = take_alt_paste() {
+                on_alt_paste(idx);
             }
             // 兜底：万一 Win up 丢失，两个键都物理松开后清掉组合锁，避免后续按键被永久吞掉
             if WIN_V_FIRED.load(Ordering::SeqCst) && !win_phys_down() && !phys_down(VK_V) {

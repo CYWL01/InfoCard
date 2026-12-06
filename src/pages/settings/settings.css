@@ -1551,6 +1551,31 @@ html[data-surface="solid"] .settings-window .st-titlebar {
   overflow: visible;
 }
 .settings-window .st-kbd-set { display: inline-flex; gap: 4px; }
+
+/* Alt+1 ~ Alt+0 对应关系：只读展示，不做改键 */
+.settings-window .st-altpaste {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(108px, 1fr));
+  gap: 6px 12px;
+  padding: 4px 0 8px;
+}
+.settings-window .st-altpaste-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-3);
+}
+.settings-window .st-altpaste-desc {
+  white-space: nowrap;
+}
+.settings-window .st-altpaste + .st-shortcut-hint {
+  display: block;
+  margin: 0 0 6px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--text-3);
+}
 .settings-window .st-row-keys .st-shortcut-hint {
   font-size: 12px;
   color: var(--text-3);

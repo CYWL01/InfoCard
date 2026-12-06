@@ -383,6 +383,7 @@ pub struct HotkeyStates {
     pub stash: bool,
     pub card: bool,
     pub card_wide: bool,
+    pub alt_paste: bool,
 }
 
 #[tauri::command]
@@ -394,6 +395,7 @@ pub fn get_hotkey_states() -> Result<HotkeyStates, String> {
         stash: s.stash_shortcut_enabled,
         card: s.card_shortcut_enabled,
         card_wide: s.card_wide_shortcut_enabled,
+        alt_paste: s.alt_paste_enabled,
     })
 }
 
@@ -426,6 +428,10 @@ pub fn set_hotkey_enabled(kind: String, enabled: bool) -> Result<(), String> {
             let s = crate::settings::load();
             crate::settings::update(|x| x.card_wide_shortcut_enabled = enabled)?;
             crate::hotkey::set_card_shortcut(crate::hotkey::CARD_WIDE, &s.card_wide_shortcut, enabled)?;
+        }
+        "altpaste" => {
+            crate::settings::update(|s| s.alt_paste_enabled = enabled)?;
+            crate::hotkey::set_alt_paste_enabled(enabled);
         }
         other => return Err(format!("未知快捷键: {other}")),
     }
@@ -814,13 +820,17 @@ pub fn save_entry_text(
 
 #[tauri::command]
 pub fn paste_entry(state: State<AppState>, id: i64, mode: Option<String>) -> Result<bool, String> {
+    paste_entry_impl(state.inner(), id, mode.as_deref().unwrap_or("paste"))
+}
+
+/// 粘贴实现（列表命令与 Alt+数字热键共用）：先写系统剪贴板，再向目标窗口发送粘贴。
+pub fn paste_entry_impl(state: &AppState, id: i64, mode: &str) -> Result<bool, String> {
     let db = state.db.lock().map_err(|e| e.to_string())?;
     let row = db
         .entry(id)
         .map_err(|e| e.to_string())?
         .ok_or_else(|| "条目不存在".to_string())?;
     let (kind, text, image_path, files_json) = row;
-    let mode = mode.as_deref().unwrap_or("paste");
 
     if kind == "image" {
         if let Some(path) = image_path {
@@ -854,6 +864,92 @@ pub fn paste_entry(state: State<AppState>, id: i64, mode: Option<String>) -> Res
         return Ok(crate::paste::paste_into(target));
     }
     Ok(false)
+}
+
+/// 前端把「当前可见列表」的 id 顺序同步过来（含搜索/筛选），
+/// Alt+1~Alt+0 用它定位第 N 条，保证与用户看到的一致。
+#[tauri::command]
+pub fn set_paste_order(state: State<AppState>, ids: Vec<i64>) {
+    if let Ok(mut v) = state.paste_order.lock() {
+        *v = ids;
+    }
+}
+
+/// 解析第 idx 条（0 基）的条目 id：优先用前端同步的可见列表；
+/// 窗口从未打开（列表为空）时回退到默认的时间倒序。
+fn entry_id_at(state: &AppState, idx: usize) -> Option<i64> {
+    if let Ok(v) = state.paste_order.lock() {
+        if let Some(id) = v.get(idx) {
+            return Some(*id);
+        }
+    }
+    let db = state.db.lock().ok()?;
+    let (entries, _, _) = state
+        .search
+        .search_keyset_range(
+            &db,
+            "",
+            None,
+            false,
+            false,
+            1,
+            (idx + 1) as i64,
+            None,
+            None,
+            None,
+            None,
+        )
+        .ok()?;
+    entries.get(idx).map(|e| e.id)
+}
+
+/// 该往哪个窗口粘贴：前台是别的程序就用它；前台是 InfoCard 自己的窗口时，
+/// 用「唤起/打开窗口之前」记录的目标窗口（用户此刻正看着列表）。
+fn foreground_target(state: &AppState) -> isize {
+    use windows::Win32::System::Threading::GetCurrentProcessId;
+    use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
+    unsafe {
+        let fg = GetForegroundWindow();
+        if fg.is_invalid() {
+            return state.target_hwnd.load(std::sync::atomic::Ordering::SeqCst);
+        }
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(fg, Some(&mut pid));
+        if pid == GetCurrentProcessId() {
+            state.target_hwnd.load(std::sync::atomic::Ordering::SeqCst)
+        } else {
+            fg.0 as isize
+        }
+    }
+}
+
+/// Alt+数字：直接把第 idx+1 条粘贴到目标窗口，返回是否成功。
+pub fn alt_paste_by_index(state: &AppState, idx: usize) -> bool {
+    let Some(id) = entry_id_at(state, idx) else {
+        crate::log::log(&format!("[alt-paste] 第 {} 条不存在，已忽略", idx + 1));
+        return false;
+    };
+    let target = foreground_target(state);
+    if target == 0 {
+        crate::log::log("[alt-paste] 没有可粘贴的目标窗口");
+        return false;
+    }
+    state
+        .target_hwnd
+        .store(target, std::sync::atomic::Ordering::SeqCst);
+    match paste_entry_impl(state, id, "paste") {
+        Ok(ok) => {
+            crate::log::log(&format!(
+                "[alt-paste] Alt+{} -> entry {id} ok={ok} target={target}",
+                if idx == 9 { 0 } else { idx + 1 }
+            ));
+            ok
+        }
+        Err(e) => {
+            crate::log::log(&format!("[alt-paste] 失败: {e}"));
+            false
+        }
+    }
 }
 
 /// 仅复制到系统剪贴板(不向任何窗口输入),供"复制"按钮使用

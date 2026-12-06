@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>InfoCard 新 Logo 预览 · v2</title>
+<style>
+  :root{
+    --ink:#0E2140; --ink-2:#34425F; --muted:#5A6883;
+    --blue:#007AFF; --cyan:#64D2FF; --line:#E2E7EF; --bg:#F5F6F8;
+    --radius:16px;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);
+       font-family:"Segoe UI","Microsoft YaHei UI",system-ui,sans-serif;line-height:1.6}
+  .wrap{max-width:1080px;margin:0 auto;padding:56px 28px 80px}
+  header{margin-bottom:40px}
+  .eyebrow{font-size:12px;letter-spacing:.14em;color:var(--muted);font-weight:600;text-transform:uppercase}
+  h1{margin:10px 0 8px;font-size:40px;line-height:1.2;letter-spacing:-.02em}
+  header p{margin:0;color:var(--ink-2);max-width:660px}
+  .card{background:#fff;border:1px solid var(--line);border-radius:var(--radius);
+        padding:32px;margin-bottom:20px}
+  .card h2{font-size:14px;margin:0 0 24px;color:var(--muted);font-weight:600;letter-spacing:.06em}
+  .hero{display:grid;grid-template-columns:220px 1fr;gap:40px;align-items:center}
+  .hero img.app{width:180px;height:180px;display:block}
+  .hero img.word{width:100%;max-width:520px;display:block}
+  .row{display:flex;flex-wrap:wrap;gap:20px;align-items:center}
+  .tile{border:1px solid var(--line);border-radius:12px;padding:20px;display:flex;flex-direction:column;gap:12px;align-items:center}
+  .tile.light{background:#fff}
+  .tile.dark{background:#14161C;border-color:#2A3040;color:#EAF2FF}
+  .tile img{display:block}
+  .tile span{font-size:12px;color:var(--muted)}
+  .tile.dark span{color:#A9BAD5}
+  .sizes{display:flex;align-items:flex-end;gap:28px;flex-wrap:wrap}
+  .sizes figure{margin:0;display:flex;flex-direction:column;align-items:center;gap:10px}
+  .sizes figcaption{font-size:12px;color:var(--muted)}
+  .swatches{display:flex;gap:18px;flex-wrap:wrap}
+  .swatch{width:150px;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+  .swatch i{display:block;height:56px}
+  .swatch div{padding:10px 12px;font-size:12px}
+  .swatch code{display:block;color:var(--muted);font-size:11px}
+  .compare{display:grid;grid-template-columns:1fr 1fr;gap:24px}
+  .compare figure{margin:0;text-align:center}
+  .compare img{width:148px;height:148px;object-fit:contain}
+  .compare figcaption{margin-top:12px;font-size:13px;color:var(--ink-2)}
+  .note{font-size:13px;color:var(--muted);margin:16px 0 0}
+  code{font-family:Consolas,monospace}
+  @media(max-width:720px){
+    .wrap{padding:32px 18px 60px}
+    h1{font-size:30px}
+    .hero{grid-template-columns:1fr;gap:24px;justify-items:center}
+    .hero img.word{max-width:100%}
+    .compare{grid-template-columns:1fr}
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="eyebrow">InfoCard · Brand Refresh · 2026.12</div>
+    <h1>新版 Logo / 图标预览</h1>
+    <p>「开口卡片 + 信息竖线 + 定位点」：外框同时是字母 C 与一张展开的卡片，中间竖线是 I / 信息，右侧圆点代表钉住与定位。配色沿用当前默认「系统蓝」主题。</p>
+  </header>
+
+  <section class="card">
+    <h2>01 · 主视觉</h2>
+    <div class="hero">
+      <img class="app" src="src/assets/brand/app-icon-512.png" alt="应用图标">
+      <img class="word" src="src/assets/brand/wordmark.png" alt="横排字标">
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>02 · 深浅背景适配</h2>
+    <div class="row">
+      <div class="tile light"><img src="src/assets/brand/logo/logo-mark-256.png" width="112" height="112" alt="浅色底标记"><span>浅色背景 · 标准蓝</span></div>
+      <div class="tile dark"><img src="src/assets/brand/logo/logo-mark-dark-256.png" width="112" height="112" alt="深色底标记"><span>深色背景 · 白色版</span></div>
+      <div class="tile dark"><img src="src/assets/brand/app-icon-256.png" width="112" height="112" alt="深色底应用图标"><span>深色背景 · 应用图标</span></div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>03 · 小尺寸识别</h2>
+    <div class="sizes">
+      <figure><img src="src/assets/brand/app-icon-128.png" width="128" height="128" alt="128px"><figcaption>128 px</figcaption></figure>
+      <figure><img src="src/assets/brand/app-icon-64.png" width="64" height="64" alt="64px"><figcaption>64 px</figcaption></figure>
+      <figure><img src="src/assets/brand/app-icon-32.png" width="32" height="32" alt="32px"><figcaption>32 px</figcaption></figure>
+      <figure><img src="src/assets/brand/app-icon-16.png" width="16" height="16" alt="16px"><figcaption>16 px</figcaption></figure>
+    </div>
+    <p class="note">16 px 下仍有开口、竖线与圆点三个特征；正式使用建议不小于 24 px。</p>
+  </section>
+
+  <section class="card">
+    <h2>04 · 色板</h2>
+    <div class="swatches">
+      <div class="swatch"><i style="background:#007AFF"></i><div>主蓝<code>#007AFF</code></div></div>
+      <div class="swatch"><i style="background:#64D2FF"></i><div>定位点 / 冰青<code>#64D2FF</code></div></div>
+      <div class="swatch"><i style="background:#0E2140"></i><div>字标墨色<code>#0E2140</code></div></div>
+      <div class="swatch"><i style="background:#FFFFFF;border-bottom:1px solid #E2E7EF"></i><div>图形底色<code>#FFFFFF</code></div></div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>05 · 已接入位置</h2>
+    <div class="row">
+      <div class="tile light"><img src="src/assets/brand/app-icon-512.png" width="112" height="112" alt="应用图标"><span>应用图标 / Tauri 打包</span></div>
+      <div class="tile light"><img src="public/favicon.png" width="32" height="32" alt="favicon"><span>网页与窗口 favicon</span></div>
+      <div class="tile light"><img src="src/assets/brand/wordmark.png" width="240" height="82" alt="字标"><span>官网与品牌字标</span></div>
+    </div>
+    <p class="note">旧版苔绿 iC 图标资源已全部移除；矢量真源位于 <code>src/assets/brand/</code>，各尺寸 logo（含深色版）集中在 <code>src/assets/brand/logo/</code>。</p>
+  </section>
+</div>
+</body>
+</html>

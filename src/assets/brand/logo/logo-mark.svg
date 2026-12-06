@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" role="img" aria-label="InfoCard 标记">
+  <title>InfoCard 标记</title>
+  <!-- C：开口卡片 / 字母 C；I：信息竖线；圆点：定位与钉住 -->
+  <path d="M416 192V152Q416 96 360 96H152Q96 96 96 152V360Q96 416 152 416H360Q416 416 416 360V320"
+        fill="none" stroke="#007AFF" stroke-width="44" stroke-linecap="round"/>
+  <rect x="232" y="176" width="48" height="160" rx="24" fill="#007AFF"/>
+  <circle cx="416" cy="256" r="18" fill="#64D2FF"/>
+</svg>

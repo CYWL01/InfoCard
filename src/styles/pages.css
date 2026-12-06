@@ -36,6 +36,9 @@
   justify-content: center;
   box-shadow: var(--shadow-brand);
 }
+.titlebar-mark {
+  box-shadow: var(--shadow-brand);
+}
 .titlebar-name {
   display: inline-flex;
   align-items: center;

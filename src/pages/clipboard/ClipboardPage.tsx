@@ -269,7 +269,11 @@ export default function ClipboardPage({ onCards }: { onCards: () => void }) {
 
   return (
     <div className="clipboard-page">
-      <TitleBar mode="clipboard" onCards={onCards} onSettings={() => void api.openSettings()} />
+      <TitleBar
+        mode={s.stashMode ? "stash" : "clipboard"}
+        onCards={onCards}
+        onSettings={() => void api.openSettings()}
+      />
       <div className="clipboard-toolbar">
         <div className="search-with-jump">
           <SearchBar />

@@ -3,6 +3,7 @@ import { useI18nStore } from "../store/i18n";
 import { useThemeStore } from "../store/theme";
 import { useToastStore } from "../store/toast";
 import { api } from "../lib/api";
+import BrandMark from "./BrandMark";
 import { useEffect, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 
@@ -10,7 +11,8 @@ interface Props {
   onCards: () => void;
   onClipboard?: () => void;
   onSettings?: () => void;
-  mode: "clipboard" | "cards";
+  /** clipboard = 剪贴板历史；stash = 资料夹；cards = 信息卡片 */
+  mode: "clipboard" | "cards" | "stash";
 }
 
 export default function TitleBar({ onCards, onClipboard, onSettings, mode }: Props) {
@@ -34,6 +36,13 @@ export default function TitleBar({ onCards, onClipboard, onSettings, mode }: Pro
   };
 
   const isDark = theme === "dark";
+  // 标题随页签走：资料夹 / 剪贴板 / 信息卡片
+  const titleText =
+    mode === "cards"
+      ? "InfoCard " + t("infoCards")
+      : mode === "stash"
+        ? "InfoCard 资料夹"
+        : "InfoCard " + t("appTitle");
   const onBarMouseDown = (e: React.MouseEvent) => {
     if (e.button !== 0) return;
     if ((e.target as Element).closest("button, .titlebar-brand")) return;
@@ -51,9 +60,8 @@ export default function TitleBar({ onCards, onClipboard, onSettings, mode }: Pro
         title={mode === "cards" ? t("appTitle") : t("infoCards")}
         style={{ cursor: "pointer" }}
       >
-        <span className="titlebar-name">
-          {mode === "cards" ? "InfoCard " + t("infoCards") : "InfoCard " + t("appTitle")}
-        </span>
+        <BrandMark size={18} className="titlebar-mark" />
+        <span className="titlebar-name">{titleText}</span>
       </div>
       <div className="titlebar-actions">
         <button

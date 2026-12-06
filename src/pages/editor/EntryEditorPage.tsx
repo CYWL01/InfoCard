@@ -2,14 +2,15 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { Editor } from "@tiptap/react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { listen } from "@tauri-apps/api/event";
-import { api } from "../../lib/api";
+import { api, toLocalUrl } from "../../lib/api";
+import { kindLabelZh } from "../../lib/format";
 import { useI18nStore } from "../../store/i18n";
 import { isCodeKind, codeLang } from "../../types";
 import {
   Save, X, Check, FileCode2,
   AlignLeft, Code as CodeIcon, FileText,
   Maximize as MaximizeIcon, Minimize2 as RestoreIcon,
-  Copy, Download,
+  Copy, Download, RefreshCw, Minus, Plus,
 } from "../../lib/phosphor-icons";
 import RichTextEditor from "../../components/rich/RichTextEditor";
 import MathField, { type MathFieldHandle } from "../../components/rich/MathField";
@@ -22,14 +23,41 @@ import {
 import { exportDocument, formatAvailable, htmlToExportDoc, codeToExportDoc, docToMarkdown, hydrateExportImages } from "../../lib/export";
 import type { ExportDoc, ExportFormat } from "../../lib/export/types";
 import { useToastStore } from "../../store/toast";
+import { normalizeDelivery } from "../../lib/ocr-cache";
+import type { OcrBox, OcrMode, OcrSourceRef } from "../../types";
 import { useEditorPrefsStore } from "../../store/editorPrefs";
 import katex from "katex";
 import "katex/dist/katex.min.css";
 import "./editor.css";
 
-/** 统一编辑器来源：条目编辑 / OCR 识别结果（同一窗口，仅标题与按钮不同） */
-type Source = "entry" | "ocr";
+/** 统一编辑器来源：条目编辑 / OCR 识别结果 / 资料夹条目（同一窗口，仅标题与按钮不同） */
+type Source = "entry" | "ocr" | "stash";
+/** 归一化后的进度 state：VLM 用 progress 百分比，det/rec 用 attempt/total 归一化 */
 type Progress = { phase: string; stage: string; progress: number; elapsedMs: number };
+type VlmProgressPayload = {
+  phase: string;
+  stage: string;
+  progress: number;
+  elapsedMs: number;
+  requestId?: string;
+};
+type DetRecProgressPayload = {
+  phase: string;
+  lang: string;
+  attempt: number;
+  total: number;
+  elapsedMs: number;
+  chars?: number;
+  requestId?: string;
+};
+const phaseText: Record<string, string> = {
+  start: "准备识别",
+  attempt: "正在识别",
+  loading: "加载 OCR 引擎",
+  generating: "正在识别并排版",
+  done: "识别完成",
+  fail: "识别失败",
+};
 
 /** 公式弹窗常用模板：点击即插入光标处，完整多行对齐也可一键生成 */
 const MATH_TEMPLATES = [
@@ -171,6 +199,15 @@ export default function EntryEditorPage() {
   const [source, setSource] = useState<Source>("entry");
   const [ocrLang, setOcrLang] = useState("");
   const [progress, setProgress] = useState<Progress | null>(null);
+  /** OCR 刷新上下文：进入编辑器时由 loadOcr 保存，刷新本地闭环使用 */
+  const [ocrSourceRef, setOcrSourceRef] = useState<OcrSourceRef | null>(null);
+  const [ocrCacheKey, setOcrCacheKey] = useState("");
+  const [ocrMode, setOcrMode] = useState<OcrMode>("faithful");
+  const [ocrBox, setOcrBox] = useState<OcrBox | null>(null);
+  const [ocrPending, setOcrPending] = useState(false);
+  /** 当前识别会话 requestId：进度事件只认它（外部投递由 loadOcr 设置，本地刷新由 doRefreshOcr 设置） */
+  const activeRequestIdRef = useRef<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
   const [copied, setCopied] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const exportWrapRef = useRef<HTMLDivElement | null>(null);
@@ -193,6 +230,8 @@ export default function EntryEditorPage() {
   const [exportPercent, setExportPercent] = useState(0);
   const mathImageFallback = useEditorPrefsStore((s) => s.mathImageFallback);
   const [mode, setMode] = useState<"rich" | "code">("rich");
+  /** 资料夹图片条目：编辑器内大图查看的缩放倍率（1 = 适应窗口） */
+  const [imgZoom, setImgZoom] = useState(1);
   // 窗口状态：最大化 / 真全屏（用于工具栏按钮图标与点击切换）
   const [maximized, setMaximized] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
@@ -213,7 +252,7 @@ export default function EntryEditorPage() {
     async (hintId?: number) => {
       // 原子拉取：事件与 focus 可能并发触发，takeTarget 取走即清空，天然幂等。
       // 无目标时静默返回，绝不 setLoading(false) 打断正在进行的加载或已有内容。
-      let target = hintId && hintId > 0 ? hintId : 0;
+      let target = hintId && hintId !== 0 ? hintId : 0;
       if (!target) {
         try {
           target = (await api.editorTakeTarget()) ?? 0;
@@ -221,14 +260,17 @@ export default function EntryEditorPage() {
           target = 0;
         }
       }
-      if (!target || target <= 0) return;
+      if (!target) return;
+      const isStash = target < 0;
+      const realId = Math.abs(target);
       setLoading(true);
       try {
-        const c = await api.getEntryContent(target);
-        setSource("entry");
-        setId(target);
+        const c = isStash ? await api.stashGetContent(realId) : await api.getEntryContent(realId);
+        setSource(isStash ? "stash" : "entry");
+        setId(realId);
         setContent(c);
         setSavedPath("");
+        setImgZoom(1);
         // 换条目：视图回到排版，并清空上一份排版 HTML，避免拿旧内容渲染新条目
         syncedKeyRef.current = "";
         setLayoutHtml("");
@@ -257,12 +299,26 @@ export default function EntryEditorPage() {
     }
     if (!raw) return;
     try {
-      const parsed = JSON.parse(raw) as { text?: string; lang?: string };
-      const md = typeof parsed === "string" ? (parsed as unknown as string) : (parsed.text ?? "");
+      // 兼容新旧载荷：旧格式直接 OcrDoc，新格式 { doc, sourceRef, cacheKey, mode, box }
+      const payload = normalizeDelivery(raw);
+      const doc = payload.doc;
+      const md = doc.text ?? "";
       setSource("ocr");
-      setOcrLang(parsed.lang ?? "");
+      setOcrLang(doc.lang ?? "");
+      // 保存 OCR 上下文，供刷新本地闭环使用（take 即清空，仅此一次可读）
+      setOcrSourceRef(payload.sourceRef ?? null);
+      setOcrCacheKey(payload.cacheKey ?? "");
+      setOcrMode(payload.mode ?? "faithful");
+      setOcrBox(payload.box ?? null);
+      setOcrPending(!!payload.pending);
+      // 外部投递带 requestId 时，用它过滤进度（空占位阶段进度条可显示）
+      if (payload.requestId) activeRequestIdRef.current = payload.requestId;
       setId(null);
-      setContent({ kind: "ocr", text: md, html: null, image_path: null });
+      // image_path 仅字段一致性（编辑器无下游读取方），刷新回传走 ocrSourceRef
+      const pathRef = payload.sourceRef?.kind === "path" || payload.sourceRef?.kind === "cachePath"
+        ? payload.sourceRef.value
+        : null;
+      setContent({ kind: "ocr", text: md, html: null, image_path: pathRef });
       syncedKeyRef.current = "";
       setLayoutHtml("");
       setRichView("layout");
@@ -274,6 +330,98 @@ export default function EntryEditorPage() {
       void api.logLine(`[editor/ocr] parse fail: ${e}`);
     }
   }, []);
+
+  /** 编辑器内刷新：按保存的上下文重新识别，成功则本地闭环更新 state + 覆盖落盘缓存 */
+  const doRefreshOcr = useCallback(async () => {
+    if (refreshing) return;
+    if (!ocrSourceRef || !ocrSourceRef.value) {
+      push("原图不可用，无法刷新", "err");
+      return;
+    }
+    const id = crypto.randomUUID();
+    activeRequestIdRef.current = id;
+    setRefreshing(true);
+    setProgress({ phase: "start", stage: "准备识别", progress: 2, elapsedMs: 0 });
+    try {
+      let text = "";
+      let lang = "vlm";
+      let lines: import("../../types").OcrLine[] = [];
+      if (ocrLang === "vlm") {
+        // VLM 路线：显式回传原 mode，避免退化为默认 text
+        const doc = await api.ocrVlmRecognize(ocrSourceRef.value, ocrMode, id);
+        text = doc.text;
+        lang = doc.lang;
+        lines = doc.lines;
+      } else {
+        // det/rec 路线：整图 + 归一化框重新裁剪成 dataUrl 再识别
+        if (!ocrBox) {
+          push("原图区域缺失，无法刷新", "err");
+          return;
+        }
+        const url = ocrSourceRef.kind === "dataUrl"
+          ? ocrSourceRef.value
+          : toLocalUrl(ocrSourceRef.value);
+        const res = await fetch(url);
+        const blob = await res.blob();
+        const fullDataUrl = await new Promise<string>((resolve, reject) => {
+          const fr = new FileReader();
+          fr.onload = () => resolve(String(fr.result));
+          fr.onerror = () => reject(fr.error);
+          fr.readAsDataURL(blob);
+        });
+        const img = new Image();
+        await new Promise<void>((resolve, reject) => {
+          img.onload = () => resolve();
+          img.onerror = () => reject(new Error("加载原图失败"));
+          img.src = fullDataUrl;
+        });
+        const sx = Math.round(ocrBox.x * img.naturalWidth);
+        const sy = Math.round(ocrBox.y * img.naturalHeight);
+        const sw = Math.max(1, Math.round(ocrBox.w * img.naturalWidth));
+        const sh = Math.max(1, Math.round(ocrBox.h * img.naturalHeight));
+        const cv = document.createElement("canvas");
+        cv.width = sw;
+        cv.height = sh;
+        const ctx = cv.getContext("2d");
+        if (!ctx) throw new Error("无法裁剪原图");
+        ctx.drawImage(img, sx, sy, sw, sh, 0, 0, sw, sh);
+        const doc = await api.ocrDataUrlDoc(cv.toDataURL("image/png"), ocrLang, id);
+        text = doc.text;
+        lang = doc.lang;
+        lines = doc.lines;
+      }
+      if (!text.trim()) {
+        push("识别结果为空，未覆盖缓存", "err");
+        return;
+      }
+      const doc = { text, lang, lines };
+      // 本地闭环：直接更新编辑器 state，不绕 ocrOpenResult / LAST_DOC
+      setContent({ kind: "ocr", text, html: null, image_path: ocrSourceRef.kind === "path" ? ocrSourceRef.value : null });
+      setOcrLang(lang);
+      setOcrPending(false);
+      syncedKeyRef.current = "";
+      // 覆盖落盘缓存（后端广播 ocr-cache-updated）
+      if (ocrCacheKey) {
+        const payload: import("../../types").OcrPayload = {
+          doc,
+          sourceRef: ocrSourceRef,
+          cacheKey: ocrCacheKey,
+          mode: ocrMode,
+          box: ocrBox,
+        };
+        await api.ocrCachePut(ocrCacheKey, JSON.stringify(payload), lang === "vlm" ? "vlm" : "det-rec");
+      }
+      push("刷新完成");
+    } catch (e) {
+      // 取消 / 锁竞争等失败：按本 ID 收口，不写缓存
+      const msg = String(e);
+      push(msg.includes("已取消") ? "刷新已取消" : `刷新失败：${msg}`, "err");
+    } finally {
+      activeRequestIdRef.current = null;
+      setRefreshing(false);
+      setProgress(null);
+    }
+  }, [refreshing, ocrSourceRef, ocrCacheKey, ocrMode, ocrBox, ocrLang, push]);
 
   useEffect(() => {
     let alive = true;
@@ -307,12 +455,36 @@ export default function EntryEditorPage() {
       if (alive) unlistenOcr = fn;
       else fn();
     });
-    // OCR 进度（识别中窗口已打开时显示进度条）
-    let unlistenProgress: (() => void) | undefined;
-    void listen<Progress>("vlm-progress", (e) => {
-      if (alive) setProgress(e.payload);
+    // OCR 进度：VLM / det-rec 两套事件分别定义载荷，按 requestId 只认本次刷新（E12/H2）
+    let unlistenVlmProgress: (() => void) | undefined;
+    let unlistenDetProgress: (() => void) | undefined;
+    void listen<VlmProgressPayload>("vlm-progress", (e) => {
+      if (!alive || !activeRequestIdRef.current) return;
+      const p = e.payload;
+      if (p.requestId !== activeRequestIdRef.current) return;
+      setProgress({
+        phase: p.phase,
+        stage: phaseText[p.stage] ?? p.stage ?? "识别中",
+        progress: typeof p.progress === "number" ? p.progress : 0,
+        elapsedMs: p.elapsedMs,
+      });
     }).then((fn) => {
-      if (alive) unlistenProgress = fn;
+      if (alive) unlistenVlmProgress = fn;
+      else fn();
+    });
+    void listen<DetRecProgressPayload>("ocr-progress", (e) => {
+      if (!alive || !activeRequestIdRef.current) return;
+      const p = e.payload;
+      if (p.requestId !== activeRequestIdRef.current) return;
+      const pct = p.total > 0 ? Math.min(100, Math.round((p.attempt / p.total) * 100)) : 0;
+      setProgress({
+        phase: p.phase,
+        stage: phaseText[p.phase] ?? "正在识别",
+        progress: pct,
+        elapsedMs: p.elapsedMs,
+      });
+    }).then((fn) => {
+      if (alive) unlistenDetProgress = fn;
       else fn();
     });
     // 兜底：窗口每次获得焦点时尝试拉取（覆盖事件在页面就绪前发出的竞态）
@@ -322,7 +494,8 @@ export default function EntryEditorPage() {
       alive = false;
       unlistenEntry?.();
       unlistenOcr?.();
-      unlistenProgress?.();
+      unlistenVlmProgress?.();
+      unlistenDetProgress?.();
       window.removeEventListener("focus", pull);
     };
   }, [loadTarget, loadOcr]);
@@ -454,16 +627,19 @@ export default function EntryEditorPage() {
         html = richEditor ? richEditor.getHTML() : layoutHtml;
         text = richEditor ? richEditor.getText() : htmlToPlainText(layoutHtml);
       }
-      await api.saveEntryText(id, text, html, lockTokenRef.current);
+      if (source === "stash") {
+        await api.stashUpdateText(id, text);
+      } else {
+        await api.saveEntryText(id, text, html, lockTokenRef.current);
+      }
       push(t("editorSaved"));
-      // 后端 save_entry_text 内部已 notify_clipboard，主窗列表会自动刷新
-      void api.closeEntryEditor();
-    } catch (e) {
+      // 条目保存：后端已 notify_clipboard；资料夹保存：直接刷新列表
+      void api.closeEntryEditor();    } catch (e) {
       push(t("editorSaveFail") + ": " + String(e), "err");
     } finally {
       setSaving(false);
     }
-  }, [id, saving, mode, richEditor, richView, sourceMd, push, t]);
+  }, [id, saving, mode, richEditor, richView, sourceMd, push, t, source]);
 
   /** OCR 来源：当前 Markdown 源（编辑实时同步到 sourceMd，源码视图直接绑定 textarea） */
   const ocrMarkdown = sourceMd || content?.text || "";
@@ -666,7 +842,7 @@ export default function EntryEditorPage() {
     return () => { alive = false; unlisten?.(); };
   }, []);
 
-  // 标题栏主动拖动：WebView2 下 data-tauri-drag-region 偶发不生效，mousedown 时兜底调用
+  // 标题栏拖动：纯手动单路径，与主窗 TitleBar 一致（不绑定原生 drag-region，避免双重进入）
   const startDrag = useCallback(() => {
     void winRef.current.startDragging().catch(() => {});
   }, []);
@@ -794,6 +970,7 @@ export default function EntryEditorPage() {
   }, []);
 
   const kindLabelText = content ? content.kind : "";
+  // 进度条显示：外部投递进度（空占位）与本次刷新进度都显示
   const busy = !!progress && progress.phase !== "done" && progress.phase !== "fail";
 
   // 代码条目整窗暗色（富文本保持跟随主题）
@@ -803,32 +980,53 @@ export default function EntryEditorPage() {
     <div className={`ee-root${darkWindow ? " ee-dark" : ""}${maximized ? " ee-maximized" : ""}${fullscreen ? " ee-fullscreen" : ""}${ctrlHeld ? " ee-ctrl-down" : ""}`}>
       <header
         className="ee-titlebar"
-        data-tauri-drag-region
         onMouseDown={(e) => {
-          // 点在按钮上时不触发窗口拖动
+          // 只认左键；点在按钮上时不触发窗口拖动（与主窗 TitleBar 策略一致）
+          if (e.button !== 0) return;
           if ((e.target as HTMLElement).closest("button")) return;
           startDrag();
         }}
       >
-        <div className="ee-title" data-tauri-drag-region>
+        <div className="ee-title">
           {source === "ocr" ? <FileText size={15} /> : <FileCode2 size={15} />}
-          <span data-tauri-drag-region>{source === "ocr" ? "OCR 识别结果" : t("entryEditorTitle")}</span>
+          <span>{source === "ocr" ? "OCR 识别结果" : source === "stash" ? "资料夹 · 编辑" : t("entryEditorTitle")}</span>
           {source === "ocr" ? (
-            <span className="ee-kind" data-tauri-drag-region>{ocrLang === "vlm" ? "大模型" : ocrLang}</span>
+            <span className="ee-kind">{ocrLang === "vlm" ? "大模型" : ocrLang}</span>
           ) : (
-            kindLabelText && <span className="ee-kind" data-tauri-drag-region>{kindLabelText}</span>
+            kindLabelText && <span className="ee-kind">{kindLabelZh(kindLabelText)}</span>
           )}
         </div>
         <div className="ee-actions">
+          {source === "ocr" && (
+            <button
+              type="button"
+              className="ee-win-btn"
+              onClick={() => void doRefreshOcr()}
+              disabled={refreshing}
+              title="刷新识别结果"
+              aria-label="刷新识别结果"
+            >
+              <RefreshCw size={15} />
+            </button>
+          )}
           {source === "entry" && (
             <button type="button" className="ee-save" onClick={() => void doSave()} disabled={loading || saving}>
               {saving ? <Check size={14} /> : <Save size={14} />}
               <span>{saving ? t("editorSaving") : t("save")}</span>
             </button>
           )}
+          {source === "stash" && content?.kind !== "image" && (
+            <button type="button" className="ee-save" onClick={() => void doSave()} disabled={loading || saving}>
+              {saving ? <Check size={14} /> : <Save size={14} />}
+              <span>{saving ? t("editorSaving") : t("save")}</span>
+            </button>
+          )}
+          {content?.kind !== "image" && (
           <button type="button" className={`ee-win-btn${copied ? " on" : ""}`} onClick={() => void doCopy()} title="复制全部" aria-label="复制全部">
             {copied ? <Check size={15} /> : <Copy size={15} />}
           </button>
+          )}
+          {content?.kind !== "image" && (
           <div className="ee-export-wrap" ref={exportWrapRef}>
             <button
               type="button"
@@ -853,6 +1051,7 @@ export default function EntryEditorPage() {
               </div>
             )}
           </div>
+          )}
           <button
             type="button"
             className="ee-win-btn"
@@ -885,7 +1084,44 @@ export default function EntryEditorPage() {
         {loading ? (
           <div className="ee-loading"><span className="spinner" /></div>
         ) : content === null ? (
-          <div className="ee-empty">{t("editorLoadFail")}</div>
+          <div className="ee-empty">从列表双击条目打开</div>
+        ) : content.kind === "image" && content.image_path ? (
+          <div className="ee-image-view">
+            <div className="ee-image-bar">
+              <button
+                type="button"
+                className="ee-win-btn"
+                title="缩小"
+                onClick={() => setImgZoom((z) => Math.max(0.25, +(z - 0.25).toFixed(2)))}
+              >
+                <Minus size={14} />
+              </button>
+              <span className="ee-image-zoom">{Math.round(imgZoom * 100)}%</span>
+              <button
+                type="button"
+                className="ee-win-btn"
+                title="放大"
+                onClick={() => setImgZoom((z) => Math.min(6, +(z + 0.25).toFixed(2)))}
+              >
+                <Plus size={14} />
+              </button>
+              <button type="button" className="ee-image-fit" onClick={() => setImgZoom(1)}>
+                适应窗口
+              </button>
+            </div>
+            <div className="ee-image-stage">
+              <img
+                src={toLocalUrl(content.image_path)}
+                alt=""
+                draggable={false}
+                style={{ transform: `scale(${imgZoom})` }}
+                onWheel={(e) => {
+                  e.preventDefault();
+                  setImgZoom((z) => Math.min(6, Math.max(0.25, +(z + (e.deltaY < 0 ? 0.15 : -0.15)).toFixed(2))));
+                }}
+              />
+            </div>
+          </div>
         ) : mode === "code" ? (
           <div ref={codeHostRef} className="ee-code-host" />
         ) : (

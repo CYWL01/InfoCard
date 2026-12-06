@@ -91,6 +91,57 @@ export function isNetdiskKind(kind: string): boolean {
   return kind === "netdisk";
 }
 
+/**
+ * 统一中文类型名（全站唯一口径）：
+ * 筛选 chip / 卡片角标 / 编辑器标题 / 导入提示都用这里，数据层才保留英文原值。
+ */
+export const KIND_LABELS_ZH: Record<string, string> = {
+  text: "文本",
+  rich: "富文本",
+  rtf: "RTF",
+  image: "图片",
+  file: "文件",
+  url: "链接",
+  netdisk: "网盘链接",
+  code: "代码",
+  email: "邮箱",
+  phone: "手机号",
+  token: "Token",
+  sensitive: "敏感信息",
+};
+
+export function kindLabelZh(kind: string | null | undefined): string {
+  const k = (kind ?? "").trim();
+  if (!k) return KIND_LABELS_ZH.text;
+  if (k.startsWith("code:")) {
+    const lang = k.slice(5);
+    return lang ? `代码 · ${langDisplay(lang)}` : KIND_LABELS_ZH.code;
+  }
+  return KIND_LABELS_ZH[k] ?? k;
+}
+
+/** 资料夹图片分类（导入时人工选择，用于按类型打码） */
+export const STASH_IMAGE_TYPES: { key: string; label: string; sensitive: boolean }[] = [
+  { key: "cert", label: "证件照", sensitive: true },
+  { key: "id", label: "身份证", sensitive: true },
+  { key: "bank", label: "银行卡", sensitive: true },
+  { key: "license", label: "护照・驾照", sensitive: true },
+  { key: "other", label: "其他", sensitive: false },
+];
+
+export function stashImageTypeLabel(imageType: string | null | undefined): string {
+  const t = (imageType ?? "").trim();
+  if (!t) return "";
+  return STASH_IMAGE_TYPES.find((x) => x.key === t)?.label ?? "";
+}
+
+/** 该图片分类是否默认打码（未分类 = 其他，不打码） */
+export function isSensitiveImageType(imageType: string | null | undefined): boolean {
+  const t = (imageType ?? "").trim();
+  if (!t) return false;
+  return STASH_IMAGE_TYPES.find((x) => x.key === t)?.sensitive ?? false;
+}
+
 /** text / rich / rtf 在剪贴板与编辑器 UI 层统一按「文本（富文本）处理」 */
 export function isRichTextKind(kind: string): boolean {
   return kind === "text" || kind === "rich" || kind === "rtf";
@@ -136,6 +187,7 @@ const KV_TOKEN_KEYS =
 const BARE_TOKEN =
   /\b(?:gh[pousr]_[A-Za-z0-9_\-]{16,}|github_pat_[A-Za-z0-9_]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}|sk-[A-Za-z0-9]{16,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_\-]{30,}|glpat-[A-Za-z0-9_\-]{16,}|eyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]+)\b/g;
 
+const EMAIL = /[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}/g;
 const PHONE = /(?<!\d)1[3-9]\d{9}(?!\d)/g;
 const ID_CARD = /(?<!\d)\d{17}[\dXx](?![\dXx])/g;
 const BANK = /(?<!\d)\d{13,19}(?!\d)/g;
@@ -170,6 +222,12 @@ function luhnOk(digits: string): boolean {
 export function maskSensitive(text: string): string {
   if (!text) return text;
   let out = text;
+  out = out.replace(EMAIL, (m) => {
+    const at = m.indexOf("@");
+    const local = m.slice(0, at);
+    const keep = local.length <= 2 ? local.slice(0, 1) : local.slice(0, 2);
+    return keep + "***" + m.slice(at);
+  });
   out = out.replace(PHONE, (m) => m.slice(0, 3) + "****" + m.slice(7));
   out = out.replace(ID_CARD, (m) => m.slice(0, 4) + "********" + m.slice(14));
   out = out.replace(BANK, (m) => (luhnOk(m) ? maskMiddle(m, 4, 4) : m));

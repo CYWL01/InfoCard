@@ -1,25 +1,36 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { listen } from "@tauri-apps/api/event";
 import {
-  ArrowLeft,
+  Clipboard,
   Download,
   Eraser,
-  House,
+  ExternalLink,
+  FileText,
+  Folder,
+  FolderOpen,
+  Github,
+  Image,
   ImagePlus,
+  Info,
+  Key,
+  Layers,
   ListRestart,
   Moon,
+  Palette as PaletteIcon,
   Plus,
   RefreshCw,
+  ScanText,
   Sun,
   Trash2,
   Upload,
+  Wrench,
   X,
   Pencil,
 } from "../../lib/phosphor-icons";
 import Modal from "../../components/Modal";
 import SelectField from "../../components/SelectField";
 import Toasts from "../../components/Toasts";
-import { api, clearBackgroundImage, getDataRoot, saveBackgroundImage, setDataRoot, toLocalUrl } from "../../lib/api";
+import { api, getDataRoot, saveBackgroundImage, setDataRoot, toLocalUrl } from "../../lib/api";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { blobToBase64 } from "../../lib/ocr-export";
 import { refreshSettings, useClipboardStore } from "../../store/clipboard";
@@ -48,42 +59,54 @@ import {
   validateSize,
   sizeToPatch,
   loadCurrentState,
+  clearTunedSize,
 } from "../../lib/window-size-config";
+
+/** 预设尺寸标记：值等于出厂默认 = 默认值，否则 = 已保存（拖动会直接写回） */
+type SizeStatus = "default" | "saved";
+const SIZE_STATUS_TEXT: Record<SizeStatus, string> = {
+  default: "默认值",
+  saved: "已保存",
+};
+
+function sizeStatusOf(s: Partial<Settings> | null | undefined, state: SizeState): SizeStatus {
+  const e = explicitSizeFromSettings(s, state);
+  const d = DEFAULT_SIZE[state];
+  return e && (e.w !== d.w || e.h !== d.h) ? "saved" : "default";
+}
 import {
   ActionBar,
+  ActionRow,
   ChoiceCard,
   DangerRow,
+  GroupTitle,
   KeycapRow,
-  SECTION_IDS,
-  SECTION_NAV,
+  SECTION_GROUPS,
   Segmented,
   SettingRow,
   SettingSection,
   SliderRow,
   Toggle,
-} from "./settings-ui";
-import "./settings.css";
+  type SectionId,
+} from "./settings-ui";import "./settings.css";
 
-/** OCR 语言显示名（与 ClipboardPage 底栏原映射一致） */
-const OCR_LANG_LABELS: Record<string, string> = {
-  ch: "中文 / English",
-  chinese_cht: "繁體中文",
-  en: "English",
-  latin: "Latin",
-  japan: "日本語",
-  korean: "한국어",
-  cyrillic: "Кириллица",
-  eslav: "Славянский",
-  arabic: "العربية",
-  devanagari: "देवनागरी",
-  el: "Ελληνικά",
-  th: "ไทย",
-  ta: "தமிழ்",
-  te: "తెలుగు",
+/** 侧边栏图标：无彩色、随文字明暗，选中时继承强调色反白 */
+const NAV_ICONS: Record<SectionId, ReactNode> = {
+  "st-appearance": <PaletteIcon size={15} />,
+  "st-bg": <Image size={15} />,
+  "st-clipboard": <Clipboard size={15} />,
+  "st-stash": <Folder size={15} />,
+  "st-ocr": <ScanText size={15} />,
+  "st-watermark": <Layers size={15} />,
+  "st-shortcuts": <Key size={15} />,
+  "st-data": <FolderOpen size={15} />,
+  "st-maintenance": <Wrench size={15} />,
+  "st-about": <Info size={15} />,
 };
 
 const DEFAULT_SETTINGS: Settings = {
   mask_sensitive: true,
+  stash_mask_sensitive: true,
   autohide: true,
   winv_takeover: true,
   ocr_lang: "auto",
@@ -96,6 +119,12 @@ const DEFAULT_SETTINGS: Settings = {
   infocard_narrow_h: null,
   infocard_wide_w: null,
   infocard_wide_h: null,
+  stash_shortcut: "Win+W",
+  stash_shortcut_enabled: true,
+  card_shortcut: "Alt+W",
+  card_shortcut_enabled: true,
+  card_wide_shortcut: "Alt+E",
+  card_wide_shortcut_enabled: true,
 };
 
 /** 读成 base64（不带 data: 前缀），交给 Rust 落盘 */
@@ -159,10 +188,8 @@ export default function SettingsPage() {
   const bg = useBackgroundStore();
   const [customOpen, setCustomOpen] = useState(false);
   const [bgImporting, setBgImporting] = useState(false);
-  const [activeSection, setActiveSection] = useState("st-appearance");
-  // 点击分类 chip 后短暂冻结 scroll spy，避免 smooth 滚动途经的分类被依次点亮（切换闪动）
-  const spyFreezeUntil = useRef(0);
-  const spyLockId = useRef("");
+  const [activeSection, setActiveSection] = useState<SectionId>("st-appearance");
+  const paneRef = useRef<HTMLDivElement | null>(null);
   const [customDraft, setCustomDraft] = useState<CustomPalette>({ ...CUSTOM_DEFAULTS });
   const [customBefore, setCustomBefore] = useState<CustomPalette>({ ...CUSTOM_DEFAULTS });
   const openCustom = () => {
@@ -246,11 +273,15 @@ export default function SettingsPage() {
     infocard_narrow: { w: String(DEFAULT_SIZE.infocard_narrow.w), h: String(DEFAULT_SIZE.infocard_narrow.h) },
     infocard_wide: { w: String(DEFAULT_SIZE.infocard_wide.w), h: String(DEFAULT_SIZE.infocard_wide.h) },
   }));
-  const [ocrLangs, setOcrLangs] = useState<string[]>([]);
+  const [sizeStatus, setSizeStatus] = useState<Record<SizeState, SizeStatus>>({
+    clipboard: "default",
+    infocard_narrow: "default",
+    infocard_wide: "default",
+  });
   const [vlmReady, setVlmReady] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [backupOptions, setBackupOptions] = useState({ entries: true, cards: true, watermarks: true, background: true });
+  const [backupOptions, setBackupOptions] = useState({ entries: true, cards: true, watermarks: true, background: true, stash: true });
   const [backupPanelOpen, setBackupPanelOpen] = useState(false);
   const [lastExportAt, setLastExportAt] = useState<string | null>(null);
   const [bgGallery, setBgGallery] = useState<BackgroundAsset[]>([]);
@@ -267,21 +298,45 @@ export default function SettingsPage() {
   const [wmText, setWmText] = useState("");
   const [shotKey, setShotKey] = useState("Alt+Q");
   const [showKey, setShowKey] = useState("Win+V");
-  const [recording, setRecording] = useState<null | "shot" | "show">(null);
+  const [stashKey, setStashKey] = useState("Win+W");
+  const [cardKey, setCardKey] = useState("Alt+W");
+  const [cardWideKey, setCardWideKey] = useState("Alt+E");
+  const [recording, setRecording] = useState<null | "shot" | "show" | "stash" | "card" | "cardwide">(null);
+  /** 热键启用开关：show（剪贴板）复用 settings.winv_takeover，其余四个独立存 */
+  const [hkOn, setHkOn] = useState({ shot: true, stash: true, card: true, cardwide: true });
   const pendingShortcutRef = useRef<{ shot: string; show: string } | null>(null);
-  const recordingRef = useRef<null | "shot" | "show">(null);
+  const recordingRef = useRef<null | "shot" | "show" | "stash" | "card" | "cardwide">(null);
 
   // 界面只保留中文
   const L = useCallback((zh: string, _en?: string) => zh, []);
 
+  /** 五个全局热键互斥：返回被哪个功能占用 */
+  const conflictOf = useCallback(
+    (combo: string, except: "shot" | "show" | "stash" | "card" | "cardwide"): string | null => {
+      const all: [typeof except, string, string][] = [
+        ["shot", shotKey, "区域截图"],
+        ["show", showKey, "唤出剪贴板"],
+        ["stash", stashKey, "打开资料夹"],
+        ["card", cardKey, "打开信息卡片（窄版）"],
+        ["cardwide", cardWideKey, "打开信息卡片（宽版）"],
+      ];
+      for (const [id, key, label] of all) {
+        if (id !== except && key === combo) return label;
+      }
+      return null;
+    },
+    [shotKey, showKey, stashKey, cardKey, cardWideKey]
+  );
+
   const saveShortcut = useCallback(
     (which: "shot" | "show", combo: string) => {
-      const nextShot = which === "shot" ? combo : shotKey;
-      const nextShow = which === "show" ? combo : showKey;
-      if (nextShot === nextShow) {
-        push("两个快捷键不能相同", "err");
+      const taken = conflictOf(combo, which);
+      if (taken) {
+        push(`该组合已被「${taken}」占用`, "err");
         return;
       }
+      const nextShot = which === "shot" ? combo : shotKey;
+      const nextShow = which === "show" ? combo : showKey;
       // 乐观更新：键帽先变，持久化走后台 IPC；失败由事件或 catch 回滚。
       pendingShortcutRef.current = { shot: shotKey, show: showKey };
       setShotKey(nextShot);
@@ -297,7 +352,45 @@ export default function SettingsPage() {
         push(String(e), "err");
       });
     },
-    [push, shotKey, showKey]
+    [push, shotKey, showKey, conflictOf]
+  );
+
+  const saveStashShortcut = useCallback(
+    (combo: string) => {
+      const taken = conflictOf(combo, "stash");
+      if (taken) {
+        push(`该组合已被「${taken}」占用`, "err");
+        return;
+      }
+      const prev = stashKey;
+      setStashKey(combo);
+      push("资料夹快捷键已更新");
+      void api.setStashHotkey(combo, true).catch((e) => {
+        setStashKey(prev);
+        push(String(e), "err");
+      });
+    },
+    [push, stashKey, conflictOf],
+  );
+
+  const saveCardShortcut = useCallback(
+    (which: "card" | "cardwide", combo: string) => {
+      const taken = conflictOf(combo, which);
+      if (taken) {
+        push(`该组合已被「${taken}」占用`, "err");
+        return;
+      }
+      const isWide = which === "cardwide";
+      const prev = isWide ? cardWideKey : cardKey;
+      const setKey = isWide ? setCardWideKey : setCardKey;
+      setKey(combo);
+      push(isWide ? "宽版信息卡片快捷键已更新" : "信息卡片快捷键已更新");
+      void api.setCardHotkey(which === "cardwide" ? 1 : 0, combo, true).catch((e) => {
+        setKey(prev);
+        push(String(e), "err");
+      });
+    },
+    [push, cardKey, cardWideKey, conflictOf],
   );
 
   useEffect(() => {
@@ -346,6 +439,13 @@ export default function SettingsPage() {
 
   useEffect(() => {
     void api.getShortcuts().then(([a, b]) => { setShotKey(a); setShowKey(b); }).catch(() => {});
+    void api.getStashHotkey().then(([k]) => { if (k) setStashKey(k); }).catch(() => {});
+    void api.getCardHotkey(0).then(([k]) => { if (k) setCardKey(k); }).catch(() => {});
+    void api.getCardHotkey(1).then(([k]) => { if (k) setCardWideKey(k); }).catch(() => {});
+    void api
+      .getHotkeyStates()
+      .then((s) => setHkOn({ shot: s.shot, stash: s.stash, card: s.card, cardwide: s.card_wide }))
+      .catch(() => {});
   }, []);
 
   // 一次录制只调用两次挂起 IPC：进入 true、退出 false；挂载/卸载不额外往返。
@@ -395,24 +495,21 @@ export default function SettingsPage() {
       const combo = parts.join("+");
       const which = recording;
       setRecording(null);
-      void saveShortcut(which, combo);
+      if (which === "stash") saveStashShortcut(combo);
+      else if (which === "card" || which === "cardwide") saveCardShortcut(which, combo);
+      else void saveShortcut(which as "shot" | "show", combo);
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [recording, shotKey, showKey]);
+  }, [recording, shotKey, showKey, stashKey, cardKey, cardWideKey, saveShortcut, saveStashShortcut, saveCardShortcut]);
 
-  // 读取设置 + OCR 可选语言
+  // 读取设置 + OCR 引擎状态
   const load = useCallback(async () => {
     try {
       const cfg = await api.getSettings();
       setSettings(cfg);
     } catch (e) {
       push(String(e), "err");
-    }
-    try {
-      setOcrLangs(await api.ocrLangs());
-    } catch {
-      /* 语言列表失败时仍保留「自动」选项 */
     }
     try {
       setVlmReady(await api.ocrVlmStatus());
@@ -427,31 +524,26 @@ export default function SettingsPage() {
   }, [push]);
 
   useEffect(() => {
-    const body = document.querySelector(".st-scroll");
-    if (!body) return;
-    const ids = SECTION_IDS;
-    const onScroll = () => {
-      // 冻结期：强制锁定到用户点击的目标分类，忽略途中 scroll 事件
-      if (Date.now() < spyFreezeUntil.current) {
-        if (spyLockId.current) setActiveSection(spyLockId.current);
-        return;
-      }
-      let cur = ids[0];
-      for (const id of ids) {
-        const el = document.getElementById(id);
-        if (!el) continue;
-        if (el.getBoundingClientRect().top <= 260) cur = id;
-      }
-      setActiveSection(cur);
-    };
-    body.addEventListener("scroll", onScroll, { passive: true });
-    onScroll();
-    return () => body.removeEventListener("scroll", onScroll);
-  }, []);
-
-  useEffect(() => {
     void load();
   }, [load]);
+
+  // 主窗口拖动 → 后端实时广播尺寸：对应行数字跟随当前实际尺寸，并记为已保存
+  useEffect(() => {
+    let un: (() => void) | null = null;
+    void listen<{ state: SizeState; w: number; h: number }>("win-size-changed", (e) => {
+      const { state, w, h } = e.payload;
+      const size = validateSize(w, h);
+      if (!size) return;
+      const patch = sizeToPatch(state, size);
+      setSettings((prev) => ({ ...prev, ...patch }));
+      setSizeDraft((d) => ({ ...d, [state]: { w: String(size.w), h: String(size.h) } }));
+    }).then((fn) => {
+      un = fn;
+    });
+    return () => {
+      un?.();
+    };
+  }, []);
 
   // 用 settings 显式配置同步三态输入草稿（缺省显示写死默认值）
   useEffect(() => {
@@ -459,6 +551,11 @@ export default function SettingsPage() {
       clipboard: (() => { const s = effectiveSize(settings, "clipboard"); return { w: String(s.w), h: String(s.h) }; })(),
       infocard_narrow: (() => { const s = effectiveSize(settings, "infocard_narrow"); return { w: String(s.w), h: String(s.h) }; })(),
       infocard_wide: (() => { const s = effectiveSize(settings, "infocard_wide"); return { w: String(s.w), h: String(s.h) }; })(),
+    });
+    setSizeStatus({
+      clipboard: sizeStatusOf(settings, "clipboard"),
+      infocard_narrow: sizeStatusOf(settings, "infocard_narrow"),
+      infocard_wide: sizeStatusOf(settings, "infocard_wide"),
     });
   }, [settings]);
 
@@ -478,12 +575,19 @@ export default function SettingsPage() {
 
   const hide = () => void api.hideSettings();
 
+  /** 切换分区：每个分区独立显示，切换后内容回到顶部（不做整页连续滚动） */
+  const selectSection = (id: SectionId) => {
+    setActiveSection(id);
+    paneRef.current?.scrollTo({ top: 0 });
+  };
+
   /** 乐观更新 + 失败回滚（设置失败时重新拉取真实值） */
   const patch = async (next: Partial<Settings>, optimistic: Partial<Settings>) => {
     setSettings((prev) => ({ ...prev, ...optimistic }));
     try {
       await api.setSettings({
         mask_sensitive: next.mask_sensitive,
+        stash_mask_sensitive: next.stash_mask_sensitive,
         autohide: next.autohide,
         winv_takeover: next.winv_takeover,
         ocr_lang: next.ocr_lang,
@@ -497,6 +601,33 @@ export default function SettingsPage() {
     }
   };
 
+  const HK_LABEL: Record<"shot" | "show" | "stash" | "card" | "cardwide", string> = {
+    shot: "截图",
+    show: "剪贴板",
+    stash: "资料夹",
+    card: "信息卡片（窄版）",
+    cardwide: "信息卡片（宽版）",
+  };
+
+  /** 单个热键启停：关闭后 hook 不再匹配该组合（不吞键），Win+V 关闭即交还系统面板 */
+  const toggleHotkey = useCallback(
+    (kind: "shot" | "show" | "stash" | "card" | "cardwide", v: boolean) => {
+      if (kind === "show") {
+        void patch({ winv_takeover: v }, { winv_takeover: v });
+        push(v ? "剪贴板快捷键已启用，接管系统 Win+V" : "剪贴板快捷键已关闭，系统 Win+V 已还原");
+        return;
+      }
+      const prev = hkOn[kind];
+      setHkOn((s) => ({ ...s, [kind]: v }));
+      push(v ? `${HK_LABEL[kind]}快捷键已启用` : `${HK_LABEL[kind]}快捷键已关闭`);
+      void api.setHotkeyEnabled(kind, v).catch((e) => {
+        setHkOn((s) => ({ ...s, [kind]: prev }));
+        push(String(e), "err");
+      });
+    },
+    [hkOn, patch, push],
+  );
+
   /** V4 保存某状态的窗口尺寸：校验 → 写 settings.json → 当前状态立即生效 */
   const saveWindowSizeFor = async (state: SizeState) => {
     const draft = sizeDraft[state];
@@ -509,6 +640,9 @@ export default function SettingsPage() {
     setSizeDraft((d) => ({ ...d, [state]: { w: String(size.w), h: String(size.h) } }));
     try {
       await patch(next, next);
+      // 保存是明确动作：清掉该状态此前的拖拽记忆，否则下次启动又被拖动值压回去
+      clearTunedSize(state);
+      setSizeStatus((s) => ({ ...s, [state]: "saved" }));
       // 该状态正是 main 当前显示状态时立即生效
       if (loadCurrentState() === state) {
         if (state === "clipboard") await api.setMainSize(size.w, size.h);
@@ -526,6 +660,9 @@ export default function SettingsPage() {
     const next = sizeToPatch(state, null); // null → 默认值
     try {
       await patch(next, next);
+      // 恢复默认同时清掉拖拽记忆，回到出厂尺寸
+      clearTunedSize(state);
+      setSizeStatus((s) => ({ ...s, [state]: "default" }));
       const size = DEFAULT_SIZE[state];
       setSizeDraft((d) => ({ ...d, [state]: { w: String(size.w), h: String(size.h) } }));
       if (loadCurrentState() === state) {
@@ -556,7 +693,7 @@ export default function SettingsPage() {
       await api.clearAll();
       useClipboardStore.getState().clearState();
       setConfirmClear(false);
-      push("已清空全部剪贴板记录");
+      push("已清空全部剪贴板记录与 OCR 缓存");
     } catch (e) {
       push(String(e), "err");
     } finally {
@@ -652,7 +789,11 @@ export default function SettingsPage() {
     setBusy(true);
     setBackupProgress({ percent: 0, phase: "start" });
     try {
-      const json = await api.exportBackup(backupOptions);
+      const json = await api.exportBackup({
+        ...backupOptions,
+        // 资料夹排版偏好（列表/网格）随备份带走，导入后由前端应用
+        stash_layout: (localStorage.getItem("infocard.stash.layout") === "grid" ? "grid" : "list"),
+      });
       const blob = new Blob([json], { type: "application/json" });
       const d = new Date();
       const stamp = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, "0")}${String(d.getDate()).padStart(2, "0")}_${String(d.getHours()).padStart(2, "0")}${String(d.getMinutes()).padStart(2, "0")}`;
@@ -684,15 +825,24 @@ export default function SettingsPage() {
         ...(res.updated ? [`更新 ${res.updated}`] : []),
         ...(res.cards_added ? [`卡片新增 ${res.cards_added}`] : []),
         ...(res.cards_updated ? [`卡片更新 ${res.cards_updated}`] : []),
+        ...(res.stash_added ? [`资料夹新增 ${res.stash_added}`] : []),
+        ...(res.stash_skipped ? [`资料夹跳过 ${res.stash_skipped}`] : []),
+        ...(res.stash_failed ? [`资料夹失败 ${res.stash_failed}`] : []),
         ...(res.failed ? [`失败 ${res.failed}`] : []),
       ];
       push(`导入完成：${parts.join("，")}`);
+      // 导入的资料夹状态（顺序/星标/排版）落到本机
+      try {
+        const obj = JSON.parse(json) as { stash_state?: { layout?: string } };
+        const l = obj.stash_state?.layout;
+        if (l === "grid" || l === "list") localStorage.setItem("infocard.stash.layout", l);
+      } catch { /* JSON 解析失败由后端报错 */ }
       // 本次备份不含哪些类别（按实际字段判定）
       try {
         const obj = JSON.parse(json) as Record<string, unknown>;
         const labels: [string, string][] = [
           ["entries", "剪贴板记录"], ["cards", "信息卡片"],
-          ["watermarks", "水印"], ["backgrounds", "背景图"],
+          ["watermarks", "水印"], ["backgrounds", "背景图"], ["stash", "资料夹"],
         ];
         const absent = labels.filter(([k]) => obj[k] === undefined).map(([, l]) => l);
         if (absent.length) push(`本次备份不含：${absent.join(" / ")}`, "info");
@@ -711,51 +861,43 @@ export default function SettingsPage() {
   return (
     <div className="settings-window">
       <header className="st-titlebar" data-tauri-drag-region>
-        <button className="icon-btn" onClick={hide} title={"返回"}>
-          <ArrowLeft size={16} />
-        </button>
-        <span className="st-title" data-tauri-drag-region>
-          InfoCard {t("settings")}
-        </span>
+        <span className="st-title" data-tauri-drag-region>{"设置"}</span>
         <button className="icon-btn close-btn" onClick={hide} title={t("close")}>
           <X size={16} />
         </button>
       </header>
 
       <div className="st-body">
-        <button
-          className="st-home-banner"
-          title="打开 infocard官网（系统默认浏览器）"
-          onClick={() => {
-            void api.openHomepage().catch((e) => push(String(e), "err"));
-          }}
-        >
-          <House size={15} />
-          <span>{"infocard官网"}</span>
-        </button>
-        <nav className="st-filterbar" aria-label={"设置分类"}>
-          {SECTION_NAV.map(([id, label]) => (
-            <button
-              key={id}
-              className={`st-filter-chip ${activeSection === id ? "active" : ""}`}
-              onClick={() => {
-                spyLockId.current = id;
-                spyFreezeUntil.current = Date.now() + 600;
-                setActiveSection(id);
-                document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
-              }}
-            >
-              {label}
-            </button>
-          ))}
-        </nav>
-        <div className="st-scroll">
+        <aside className="st-sidebar" aria-label={"设置分类"}>
+          <div className="st-sidebar-groups">
+            {SECTION_GROUPS.map((group) => (
+              <div className="st-nav-group" key={group.title}>
+                <div className="st-nav-group-title">{group.title}</div>
+                {group.items.map(([id, label]) => (
+                  <button
+                    key={id}
+                    className={`st-nav-item ${activeSection === id ? "is-active" : ""}`}
+                    onClick={() => selectSection(id)}
+                    aria-current={activeSection === id ? "page" : undefined}
+                  >
+                    <span className="st-nav-icon">{NAV_ICONS[id]}</span>
+                    <span className="st-nav-label">{label}</span>
+                  </button>
+                ))}
+              </div>
+            ))}
+          </div>
+        </aside>
+        <main className="st-pane">
+          <div className="st-pane-scroll st-scroll" ref={paneRef}>
+            <div className="st-pane-inner" data-active={activeSection}>
         {/* 外观 */}
-        <SettingSection id="st-appearance" title="外观">
+        <SettingSection id="st-appearance" title="外观" desc="主题、材质、窗口尺寸与配色，决定整个应用的样子。">
+          <GroupTitle>{"主题与材质"}</GroupTitle>
           <SettingRow label="主题" sub="明亮 / 暗色，与主题色自由组合">
             <Segmented options={themeOptions} value={theme} onChange={setTheme} />
           </SettingRow>
-          <SettingRow label="界面材质" sub="玻璃 = 液态毛玻璃；实色 = 不透明平面皮肤，明暗各一套，跟随上方主题">
+          <SettingRow label="界面材质" sub="玻璃 = 液态毛玻璃；实色 = macOS 原生配色（明/暗各一套，主题色只决定强调色），跟随上方主题">
             <Segmented
               options={[
                 { id: "glass" as Surface, label: "玻璃" },
@@ -765,15 +907,17 @@ export default function SettingsPage() {
               onChange={(v) => setSurface(v as Surface)}
             />
           </SettingRow>
+          <GroupTitle>{"编辑器"}</GroupTitle>
           <Toggle
             label="编辑器显示行号"
             sub="排版视图左侧显示段落序号；关闭后内容区更干净（OCR 表格场景推荐关闭）"
             value={showLineNumbers}
             onChange={setShowLineNumbers}
           />
+          <GroupTitle>{"窗口尺寸"}</GroupTitle>
           <SettingRow
-            label="窗口尺寸"
-            sub="分别设置剪贴板、信息卡片窄列/宽版的初始宽高（逻辑像素，宽 320–3840 / 高 400–2160）。保存后当前状态立即生效，其它状态下次进入生效；信息卡片每次进入仍默认窄列。"
+            label="预设尺寸"
+            sub="剪贴板与资料夹共用第一组窗口尺寸；信息卡片分窄列 / 宽版两组（逻辑像素，宽 320–3840 / 高 400–2160）。手动拖动窗口会实时把当前尺寸写回这里并记为已保存；也可手动改完点保存立即生效；恢复默认只影响当前这一行。"
             stack
           >
             <div className="st-winsize">
@@ -815,13 +959,17 @@ export default function SettingsPage() {
                     >
                       恢复默认
                     </button>
+                    <span className={`st-winsize-state is-${sizeStatus[state]}`}>
+                      {SIZE_STATUS_TEXT[sizeStatus[state]]}
+                    </span>
                     <span className="st-winsize-def">默认 {def.w} × {def.h}</span>
                   </div>
                 );
               })}
             </div>
           </SettingRow>
-          <SettingRow label="主题色" sub="6 套内置精品配色 · 全应用贯穿 · 可自定义" stack>
+          <GroupTitle>{"主题色"}</GroupTitle>
+          <SettingRow label="配色方案" sub="7 套内置精品配色 + 自定义 · 全应用贯穿" stack>
             <div className="st-palette-grid">
               {PALETTES.map((p: (typeof PALETTES)[number]) => (
                 <ChoiceCard
@@ -847,6 +995,7 @@ export default function SettingsPage() {
           </SettingRow>
           {surface === "glass" ? (
             <>
+              <GroupTitle>{"玻璃参数"}</GroupTitle>
               <SettingRow
                 label="玻璃质感"
                 sub="厚重 = 现有配方原样保留；通透 = 面板更薄、模糊更少、卡片单层，背景更清楚"
@@ -912,129 +1061,7 @@ export default function SettingsPage() {
         </SettingSection>
 
         {/* 背景 */}
-        <SettingSection id="st-bg" title="背景">
-          <SettingRow
-            label="背景图"
-            sub={L(
-              "内置壁纸或你自己的图片（可上传多张，点选切换、可重命名），会先磨糊一层再压在界面下面；纯色模式则退回底色",
-              "Built-in wallpapers or your own images (upload many, pick one, rename). Plain mode falls back to the base color"
-            )}
-          >
-            <div className="st-bg-actions">
-              <label className={`btn btn-secondary st-wm-upload${bgImporting ? " is-busy" : ""}`}>
-                <ImagePlus size={13} />
-                {bgImporting ? "导入中…" : "导入图片"}
-                <input
-                  type="file"
-                  accept="image/png,image/jpeg,image/webp"
-                  multiple
-                  hidden
-                  disabled={bgImporting}
-                  onChange={(e) => {
-                    const files = Array.from(e.target.files ?? []);
-                    e.currentTarget.value = "";
-                    if (files.length) void importBackground(files);
-                  }}
-                />
-              </label>
-              {bgGallery.length > 0 && (
-                <button
-                  className="btn btn-secondary"
-                  onClick={() => {
-                    const version = Date.now();
-                    void clearBackgroundImage(version).then(() => {
-                      bg.patch({ kind: "preset", preset: "default", imagePath: null, version });
-                      setBgGallery([]); setBgSelectedId("");
-                      push("已清空全部自定义背景图");
-                    }).catch((e) => push(String(e), "err"));
-                  }}
-                >
-                  <Trash2 size={13} />
-                  {"清空图库"}
-                </button>
-              )}
-            </div>
-          </SettingRow>
-          {bgGallery.length > 0 && (
-            <div className="st-bg-gallery">
-              <div className="st-bg-gallery-title">我的背景图（{bgGallery.length}）</div>
-              <div className="st-bg-gallery-grid">
-                {bgGallery.map((it) => (
-                  <div
-                    key={it.id}
-                    className={`st-bg-gallery-item${bg.kind === "image" && it.id === bgSelectedId ? " is-active" : ""}`}
-                  >
-                    <button
-                      className="st-bg-gallery-thumb"
-                      title="设为当前背景"
-                      onClick={() => {
-                        const version = Date.now();
-                        void api.selectBackground(it.id, version).then(() => {
-                          bg.patch({ kind: "image", imagePath: it.path, version });
-                          setBgSelectedId(it.id);
-                        }).catch((e) => push(String(e), "err"));
-                      }}
-                      style={{ backgroundImage: `url("${toLocalUrl(it.path)}")` }}
-                    />
-                    {bgRenaming === it.id ? (
-                      <input
-                        className="st-bg-gallery-rename"
-                        autoFocus
-                        value={bgRenameDraft}
-                        onChange={(e) => setBgRenameDraft(e.target.value)}
-                        onBlur={() => {
-                          const name = bgRenameDraft.trim();
-                          if (name) {
-                            void api.renameBackground(it.id, name).then(() => {
-                              setBgGallery((g) => g.map((x) => x.id === it.id ? { ...x, name } : x));
-                              push("已重命名背景图");
-                            }).catch((e) => push(String(e), "err"));
-                          }
-                          setBgRenaming(null);
-                        }}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter") e.currentTarget.blur();
-                          if (e.key === "Escape") { setBgRenameDraft(it.name); setBgRenaming(null); }
-                        }}
-                      />
-                    ) : (
-                      <button
-                        className="st-bg-gallery-name"
-                        title={it.name}
-                        onDoubleClick={() => { setBgRenaming(it.id); setBgRenameDraft(it.name); }}
-                        onClick={() => setBgRenaming(it.id)}
-                      >
-                        {it.name || it.file}
-                      </button>
-                    )}
-                    <div className="st-bg-gallery-tools">
-                      <button title="重命名" onClick={() => { setBgRenaming(it.id); setBgRenameDraft(it.name); }}>
-                        <Pencil size={11} />
-                      </button>
-                      <button title="删除" onClick={() => {
-                        const version = Date.now();
-                        void api.deleteBackground(it.id, version).then(async () => {
-                          await loadGallery();
-                          if (it.id === bgSelectedId) {
-                            const list = await api.listBackgrounds();
-                            if (list.selected_id) {
-                              const sel = list.items.find((x) => x.id === list.selected_id);
-                              if (sel) bg.patch({ kind: "image", imagePath: sel.path, version });
-                            } else {
-                              bg.patch({ kind: "preset", preset: "default", imagePath: null, version });
-                            }
-                          }
-                          push("已删除背景图");
-                        }).catch((e) => push(String(e), "err"));
-                      }}>
-                        <Trash2 size={11} />
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
+        <SettingSection id="st-bg" title="背景" desc="选择壁纸或自定义图片，并调节模糊与蒙版浓度。">
           <div className="st-bg-grid">
             {BG_PRESETS.map((p) => (
               <ChoiceCard
@@ -1057,7 +1084,16 @@ export default function SettingsPage() {
               onClick={() => bg.patch({ kind: "plain" })}
               media={<span className="st-bg-thumb st-bg-thumb-plain" />}
             />
+            <button
+              type="button"
+              className="st-bg-reset-card"
+              title="背景、模糊、蒙版浓度全部恢复默认"
+              onClick={() => bg.reset()}
+            >
+              {"恢复默认背景"}
+            </button>
           </div>
+          <GroupTitle>{"观感"}</GroupTitle>
           <SliderRow
             label="背景模糊"
             sub="底图的磨砂程度；越大越抽象，越看不出原图"
@@ -1076,50 +1112,102 @@ export default function SettingsPage() {
             format={(n) => `${n}%`}
             onChange={(n) => bg.patch({ scrim: n / 100 })}
           />
-          <ActionBar>
-            <button className="btn btn-secondary" onClick={() => bg.reset()}>
-              <RefreshCw size={13} />
-              {"恢复默认背景"}
-            </button>
-          </ActionBar>
-        </SettingSection>
-
-        {/* OCR */}
-        <SettingSection id="st-ocr" title="文字识别">
-          <SettingRow
-            label="OCR 引擎"
-            sub="Xiaomi-OCR-0 · 本地离线大模型（Q4_K_M）"
-          >
-            <span className={`st-ocr-engine ${vlmReady ? "ready" : ""}`}>
-              {vlmReady ? "就绪" : "按需加载"}
-            </span>
-          </SettingRow>
-          <SettingRow label="模型来源" sub="点击打开官网，可查看版本 / 更新模型">
-            <div className="st-ocr-links">
-              <button onClick={() => void api.openUrl("https://github.com/xiaomi-research/Xiaomi-OCR-0")}>GitHub</button>
-              <button onClick={() => void api.openUrl("https://www.modelscope.cn/models/SeerRay-Lab/Xiaomi-OCR-0")}>魔搭</button>
-              <button onClick={() => void api.openUrl("https://huggingface.co/SeerRay-Lab/Xiaomi-OCR-0")}>HF</button>
-            </div>
-          </SettingRow>
-          <SettingRow label="识别语言" sub="兼容旧版设置；大模型自动识别多语言" className="st-row-select">
-            <SelectField
-              className="st-select"
-              value={settings.ocr_lang}
-              onChange={(v) => {
-                void patch({ ocr_lang: v }, { ocr_lang: v });
-              }}
-              ariaLabel="识别语言"
-              options={[
-                { value: "auto", label: "自动（多语言）" },
-                ...(ocrLangs.length === 0 ? [{ value: "ch", label: "中文 / English" }] : []),
-                ...ocrLangs.map((l) => ({ value: l, label: OCR_LANG_LABELS[l] ?? l })),
-              ]}
-            />
-          </SettingRow>
+          <div className="st-bg-import-grid">
+            <label className={`st-bg-import-card${bgImporting ? " is-busy" : ""}`}>
+              <ImagePlus size={18} />
+              <span>{bgImporting ? "导入中…" : "导入图片"}</span>
+              <input
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                multiple
+                hidden
+                disabled={bgImporting}
+                onChange={(e) => {
+                  const files = Array.from(e.target.files ?? []);
+                  e.currentTarget.value = "";
+                  if (files.length) void importBackground(files);
+                }}
+              />
+            </label>
+            {bgGallery.map((it) => (
+              <div
+                key={it.id}
+                className={`st-bg-gallery-item${bg.kind === "image" && it.id === bgSelectedId ? " is-active" : ""}`}
+              >
+                <button
+                  className="st-bg-gallery-thumb"
+                  title="设为当前背景"
+                  onClick={() => {
+                    const version = Date.now();
+                    void api.selectBackground(it.id, version).then(() => {
+                      bg.patch({ kind: "image", imagePath: it.path, version });
+                      setBgSelectedId(it.id);
+                    }).catch((e) => push(String(e), "err"));
+                  }}
+                  style={{ backgroundImage: `url("${toLocalUrl(it.path)}")` }}
+                />
+                {bgRenaming === it.id ? (
+                  <input
+                    className="st-bg-gallery-rename"
+                    autoFocus
+                    value={bgRenameDraft}
+                    onChange={(e) => setBgRenameDraft(e.target.value)}
+                    onBlur={() => {
+                      const name = bgRenameDraft.trim();
+                      if (name) {
+                        void api.renameBackground(it.id, name).then(() => {
+                          setBgGallery((g) => g.map((x) => x.id === it.id ? { ...x, name } : x));
+                          push("已重命名背景图");
+                        }).catch((e) => push(String(e), "err"));
+                      }
+                      setBgRenaming(null);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") e.currentTarget.blur();
+                      if (e.key === "Escape") { setBgRenameDraft(it.name); setBgRenaming(null); }
+                    }}
+                  />
+                ) : (
+                  <button
+                    className="st-bg-gallery-name"
+                    title={it.name}
+                    onDoubleClick={() => { setBgRenaming(it.id); setBgRenameDraft(it.name); }}
+                    onClick={() => setBgRenaming(it.id)}
+                  >
+                    {it.name || it.file}
+                  </button>
+                )}
+                <div className="st-bg-gallery-tools">
+                  <button title="重命名" onClick={() => { setBgRenaming(it.id); setBgRenameDraft(it.name); }}>
+                    <Pencil size={11} />
+                  </button>
+                  <button title="删除" onClick={() => {
+                    const version = Date.now();
+                    void api.deleteBackground(it.id, version).then(async () => {
+                      await loadGallery();
+                      if (it.id === bgSelectedId) {
+                        const list = await api.listBackgrounds();
+                        if (list.selected_id) {
+                          const sel = list.items.find((x) => x.id === list.selected_id);
+                          if (sel) bg.patch({ kind: "image", imagePath: sel.path, version });
+                        } else {
+                          bg.patch({ kind: "preset", preset: "default", imagePath: null, version });
+                        }
+                      }
+                      push("已删除背景图");
+                    }).catch((e) => push(String(e), "err"));
+                  }}>
+                    <Trash2 size={11} />
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
         </SettingSection>
 
         {/* 剪贴板 */}
-        <SettingSection id="st-clipboard" title="剪贴板">
+        <SettingSection id="st-clipboard" title="剪贴板" desc="敏感内容保护、Win+V 接管与开机自启等行为开关。">
+          <GroupTitle>{"行为"}</GroupTitle>
           <Toggle
             label={t("sensitive")}
             sub={t("sensitiveSub")}
@@ -1146,44 +1234,42 @@ export default function SettingsPage() {
           />
         </SettingSection>
 
+        {/* 资料区 */}
+        <SettingSection id="st-stash" title="资料区" desc="资料夹内容的默认打码。">
+          <GroupTitle>{"内容保护"}</GroupTitle>
+          <Toggle
+            label="默认打码"
+            sub="资料夹里的邮箱、手机号、卡号等默认以 * 显示；筛选栏源切换右侧的眼睛按钮可随时单独切换"
+            value={settings.stash_mask_sensitive}
+            onChange={(v) =>
+              void patch({ stash_mask_sensitive: v }, { stash_mask_sensitive: v })
+            }
+          />
+        </SettingSection>
+
+        {/* OCR */}
+        <SettingSection id="st-ocr" title="文字识别" desc="本地离线 OCR 引擎、模型来源与识别语言。">
+          <GroupTitle>{"引擎"}</GroupTitle>
+          <SettingRow
+            label="OCR 引擎"
+            sub="Xiaomi-OCR-0 · 本地离线大模型（Q4_K_M）"
+          >
+            <span className={`st-ocr-engine ${vlmReady ? "ready" : ""}`}>
+              {vlmReady ? "就绪" : "按需加载"}
+            </span>
+          </SettingRow>
+          <SettingRow label="模型来源" sub="点击打开官网，可查看版本 / 更新模型">
+            <div className="st-ocr-links">
+              <button onClick={() => void api.openUrl("https://github.com/xiaomi-research/Xiaomi-OCR-0")}>GitHub</button>
+              <button onClick={() => void api.openUrl("https://www.modelscope.cn/models/SeerRay-Lab/Xiaomi-OCR-0")}>魔搭</button>
+              <button onClick={() => void api.openUrl("https://huggingface.co/SeerRay-Lab/Xiaomi-OCR-0")}>HF</button>
+            </div>
+          </SettingRow>
+        </SettingSection>
+
         {/* 水印资源 */}
-        <SettingSection id="st-watermark" title="水印资源">
-          <div className="st-wm-form">
-            <input
-              className="st-input"
-              placeholder={"名称（可留空）"}
-              value={wmName}
-              onChange={(e) => setWmName(e.target.value)}
-            />
-            <input
-              className="st-input"
-              placeholder={"水印文字"}
-              value={wmText}
-              onChange={(e) => setWmText(e.target.value)}
-            />
-            <button
-              className="btn btn-secondary"
-              disabled={!wmText.trim()}
-              onClick={() => void addTextWm()}
-            >
-              <Plus size={13} />
-              {"添加文字水印"}
-            </button>
-            <label className="btn btn-secondary st-wm-upload">
-              <ImagePlus size={13} />
-              {"上传图片水印"}
-              <input
-                type="file"
-                accept="image/png,image/jpeg,image/webp"
-                hidden
-                onChange={(e) => {
-                  const f = e.target.files?.[0];
-                  e.currentTarget.value = "";
-                  if (f) void addImageWm(f);
-                }}
-              />
-            </label>
-          </div>
+        <SettingSection id="st-watermark" title="水印资源" desc="管理文字与图片水印，设置默认资源与排布方式。">
+          <GroupTitle>{"默认"}</GroupTitle>
           <SettingRow label="默认水印资源">
             <SelectField
               className="st-input"
@@ -1213,19 +1299,62 @@ export default function SettingsPage() {
               ]}
             />
           </SettingRow>
+          <GroupTitle>{"资源列表"}</GroupTitle>
+          <div className="st-wm-tools">
+            <input
+              className="st-input"
+              placeholder={"名称（可留空）"}
+              value={wmName}
+              onChange={(e) => setWmName(e.target.value)}
+            />
+            <input
+              className="st-input"
+              placeholder={"水印文字"}
+              value={wmText}
+              onChange={(e) => setWmText(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && wmText.trim()) void addTextWm();
+              }}
+            />
+            <button
+              className="st-wm-add"
+              disabled={!wmText.trim()}
+              onClick={() => void addTextWm()}
+            >
+              <Plus size={13} />
+              {"添加文字"}
+            </button>
+            <label className="st-wm-add">
+              <ImagePlus size={13} />
+              {"上传图片"}
+              <input
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                hidden
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  e.currentTarget.value = "";
+                  if (f) void addImageWm(f);
+                }}
+              />
+            </label>
+          </div>
           {wmAssets.length === 0 ? (
             <div className="st-wm-empty">
               {"暂无资源，添加后可在截图/贴图水印工具中选择"}
             </div>
           ) : (
-            <div className="st-wm-list">
+            <div className="st-wm-grid">
               {wmAssets.map((a) => (
-                <div className="st-wm-item" key={a.id}>
+                <div
+                  className={`st-wm-card${settings.default_watermark_id === a.id ? " is-default" : ""}`}
+                  key={a.id}
+                >
                   <div className="st-wm-thumb">
                     {a.kind === "image" && a.data_url ? (
                       <img src={a.data_url} alt="" />
                     ) : (
-                      <span>{a.text?.slice(0, 2) || "文"}</span>
+                      <span className="st-wm-thumb-text">{a.text?.slice(0, 2) || "文"}</span>
                     )}
                   </div>
                   <div className="st-wm-meta">
@@ -1262,50 +1391,120 @@ export default function SettingsPage() {
                     <div className="st-wm-kind">
                       {a.kind === "image" ? "图片" : "文字"}
                       {a.kind === "text" && a.text ? ` · ${a.text.slice(0, 18)}` : ""}
+                      {settings.default_watermark_id === a.id ? (
+                        <span className="st-wm-badge">{"默认"}</span>
+                      ) : null}
                     </div>
                   </div>
-                  <button
-                    className="icon-btn"
-                    title="重命名"
-                    onClick={() => { setWmRenaming(a.id); setWmRenameDraft(a.name); }}
-                  >
-                    <Pencil size={14} />
-                  </button>
-                  <button
-                    className="icon-btn"
-                    title={t("delete")}
-                    onClick={() => void delWm(a.id)}
-                  >
-                    <Trash2 size={14} />
-                  </button>
+                  <div className="st-wm-actions">
+                    <button
+                      className="icon-btn"
+                      title="重命名"
+                      onClick={() => { setWmRenaming(a.id); setWmRenameDraft(a.name); }}
+                    >
+                      <Pencil size={14} />
+                    </button>
+                    <button
+                      className="icon-btn"
+                      title={t("delete")}
+                      onClick={() => void delWm(a.id)}
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  </div>
                 </div>
               ))}
             </div>
           )}
         </SettingSection>
 
-        {/* 维护 */}
-        <SettingSection id="st-maintenance" title="维护">
-          <SettingRow label="GitHub 仓库" sub="打开 InfoCard 开源仓库（使用系统默认浏览器）">
-            <button
-              className="btn btn-secondary"
-              onClick={() => {
-                void api.openUrl("https://github.com/CYWL01/InfoCard").catch((e) => push(String(e), "err"));
-              }}
-            >
-              <House size={13} />
-              {"GitHub 仓库"}
-            </button>
+
+        {/* 快捷键 */}
+        <SettingSection id="st-shortcuts" title="快捷键" desc="截图、唤出剪贴板、打开资料夹与信息卡片的全局按键。每行左侧开关关闭后该组合不再被拦截。">
+          <GroupTitle>{"全局快捷键"}</GroupTitle>
+          <KeycapRow
+            keys={shotKey.split("+")}
+            recording={recording === "shot"}
+            desc="区域截图 / 标注"
+            enabled={hkOn.shot}
+            onToggle={(v) => toggleHotkey("shot", v)}
+            onBlocked={() => push("截图快捷键已关闭，先打开左侧开关", "err")}
+            onStartRecord={() => setRecording("shot")}
+            onReset={() => void saveShortcut("shot", "Alt+Q")}
+          />
+          <KeycapRow
+            keys={showKey.split("+")}
+            recording={recording === "show"}
+            desc="唤出剪贴板历史"
+            enabled={settings.winv_takeover}
+            onToggle={(v) => toggleHotkey("show", v)}
+            onBlocked={() => push("剪贴板快捷键已关闭，先打开左侧开关", "err")}
+            onStartRecord={() => setRecording("show")}
+            onReset={() => void saveShortcut("show", "Win+V")}
+          />
+          <KeycapRow
+            keys={stashKey.split("+")}
+            recording={recording === "stash"}
+            desc="打开资料夹"
+            enabled={hkOn.stash}
+            onToggle={(v) => toggleHotkey("stash", v)}
+            onBlocked={() => push("资料夹快捷键已关闭，先打开左侧开关", "err")}
+            onStartRecord={() => setRecording("stash")}
+            onReset={() => saveStashShortcut("Win+W")}
+          />
+          <KeycapRow
+            keys={cardKey.split("+")}
+            recording={recording === "card"}
+            desc="打开信息卡片（窄版）"
+            enabled={hkOn.card}
+            onToggle={(v) => toggleHotkey("card", v)}
+            onBlocked={() => push("信息卡片快捷键已关闭，先打开左侧开关", "err")}
+            onStartRecord={() => setRecording("card")}
+            onReset={() => saveCardShortcut("card", "Alt+W")}
+          />
+          <KeycapRow
+            keys={cardWideKey.split("+")}
+            recording={recording === "cardwide"}
+            desc="打开信息卡片（宽版）"
+            enabled={hkOn.cardwide}
+            onToggle={(v) => toggleHotkey("cardwide", v)}
+            onBlocked={() => push("宽版快捷键已关闭，先打开左侧开关", "err")}
+            onStartRecord={() => setRecording("cardwide")}
+            onReset={() => saveCardShortcut("cardwide", "Alt+E")}
+          />
+          {!hkOn.shot && !settings.winv_takeover && !hkOn.stash && !hkOn.card && !hkOn.cardwide ? (
+            <p className="st-shortcut-hint">全部快捷键已关闭，只能从主界面按钮或托盘菜单进入各功能。</p>
+          ) : null}
+        </SettingSection>
+
+        {/* 数据目录 */}
+        <SettingSection id="st-data" title="数据目录" desc="数据库、图片、索引与日志的存放位置。">
+          <GroupTitle>{"存储位置"}</GroupTitle>
+          <SettingRow
+            label="当前数据目录"
+            sub="数据库、图片、索引、日志、WebView 配置都保存在这里；不使用 %APPDATA%"
+            stack
+          >
+            <div className="st-data-root" title={dataRoot}>{dataRoot || "读取中…"}</div>
           </SettingRow>
-          <ActionBar>
-            <button className="btn btn-secondary" disabled={busy} onClick={() => void rebuild()}>
-              <RefreshCw size={13} />
-              {t("rebuild")}
+          <ActionRow label="目录操作">
+            <button className="btn btn-secondary" onClick={() => void chooseDataRoot()}>
+              自定义目录…
             </button>
-            <button className="btn btn-secondary" disabled={busy} onClick={() => void reclassify()}>
-              <ListRestart size={13} />
-              {"重新分类历史条目"}
+            <button className="btn btn-secondary" onClick={() => void resetDataRoot()}>
+              恢复安装根 data
             </button>
+          </ActionRow>
+        </SettingSection>
+
+
+        {/* 维护 */}
+        <SettingSection id="st-maintenance" title="维护" desc="备份、索引重建、图标修复与数据清理。">
+          <GroupTitle>{"备份"}</GroupTitle>
+          <ActionRow
+            label="数据备份"
+            sub="导出为单个 JSON（可勾选记录 / 卡片 / 水印 / 背景 / 资料夹）；导入为合并模式，只增不删"
+          >
             <button className="btn btn-secondary" disabled={busy} onClick={() => {
               setBackupPanelOpen((v) => {
                 if (!v) {
@@ -1318,19 +1517,6 @@ export default function SettingsPage() {
             }}>
               <Download size={13} />
               {"导出备份"}
-            </button>
-            <button
-              className="btn btn-secondary"
-              disabled={busy}
-              onClick={() => {
-                void api
-                  .setAppIcon(palette, true)
-                  .then(() => push("桌面/任务栏图标已刷新", "ok"))
-                  .catch((e) => push(String(e), "err"));
-              }}
-            >
-              <RefreshCw size={13} />
-              {"修复桌面/任务栏图标"}
             </button>
             <label className="btn btn-secondary st-wm-upload">
               <Upload size={13} />
@@ -1346,7 +1532,7 @@ export default function SettingsPage() {
                 }}
               />
             </label>
-          </ActionBar>
+          </ActionRow>
           {backupPanelOpen && (
             <div className="st-backup-panel">
               <div className="st-backup-panel-title">选择要导出的内容（默认全选）</div>
@@ -1356,6 +1542,7 @@ export default function SettingsPage() {
                 ["cards", "信息卡片", "cards"],
                 ["watermarks", "水印（文字与图片，含元数据）", "watermarks"],
                 ["background", "背景图（自定义图库，可多张）", "background"],
+                ["stash", "资料夹（条目 + 顺序/星标/排版）", "stash"],
               ] as const).map(([key, label, statKey]) => {
                 const stat = backupStats?.[statKey];
                 return (
@@ -1391,6 +1578,7 @@ export default function SettingsPage() {
                     + (backupOptions.cards ? backupStats.cards.bytes : 0)
                     + (backupOptions.watermarks ? backupStats.watermarks.bytes : 0)
                     + (backupOptions.background ? backupStats.background.bytes : 0)
+                    + (backupOptions.stash ? backupStats.stash.bytes : 0)
                   ).text}
                 </div>
               )}
@@ -1398,7 +1586,8 @@ export default function SettingsPage() {
                 (backupOptions.entries ? backupStats.entries.bytes : 0)
                 + (backupOptions.cards ? backupStats.cards.bytes : 0)
                 + (backupOptions.watermarks ? backupStats.watermarks.bytes : 0)
-                + (backupOptions.background ? backupStats.background.bytes : 0) > 64 * 1024 * 1024
+                + (backupOptions.background ? backupStats.background.bytes : 0)
+                + (backupOptions.stash ? backupStats.stash.bytes : 0) > 64 * 1024 * 1024
               ) && <div className="st-backup-bigwarn">备份较大，导出可能需要一点时间。</div>}
               {backupProgress && (
                 <div className="st-backup-progress">
@@ -1423,9 +1612,9 @@ export default function SettingsPage() {
             </div>
           )}
           <div className="st-backup-note">
-            <div><strong>备份内容</strong>（导出时可勾选）：剪贴板记录（含富文本插图）、信息卡片、水印（文字与图片）、背景图。</div>
+            <div><strong>备份内容</strong>（导出时可勾选）：剪贴板记录（含富文本插图）、信息卡片、水印（文字与图片）、背景图、资料夹（含顺序/星标/排版状态）。</div>
             <div><strong>不包含</strong>：偏好设置与快捷键。</div>
-            <div><strong>注意</strong>：敏感内容（令牌、密码等）只在本应用内打码显示，数据库与备份文件<strong>都是明文</strong>，请勿上传公共网盘或转发他人。</div>
+            <div><strong>注意</strong>：敏感内容（令牌、密码等）只在本应用内打码显示，数据库与备份文件<strong>都是明文</strong>，资料夹里可能存密码、证件照，请勿上传公共网盘或转发他人。</div>
             <div><strong>导入为合并模式</strong>：只增不删；同名信息卡片以备份版本覆盖，背景图追加到图库并设为当前，不删除已有背景。</div>
             {lastExportAt ? (
               <div className="st-backup-last">上次导出：{new Date(lastExportAt).toLocaleString("zh-CN")}</div>
@@ -1433,59 +1622,118 @@ export default function SettingsPage() {
               <div className="st-backup-last st-backup-warn">尚未导出过备份，建议尽快导出一份。</div>
             )}
           </div>
+          <GroupTitle>{"索引与图标"}</GroupTitle>
+          <ActionRow
+            label="索引与分类"
+            sub="内容大改或类型判定有更新时执行；耗时随记录量增长"
+          >
+            <button className="btn btn-secondary" disabled={busy} onClick={() => void rebuild()}>
+              <RefreshCw size={13} />
+              {t("rebuild")}
+            </button>
+            <button className="btn btn-secondary" disabled={busy} onClick={() => void reclassify()}>
+              <ListRestart size={13} />
+              {"重新分类历史条目"}
+            </button>
+          </ActionRow>
+          <ActionRow
+            label="桌面/任务栏图标"
+            sub="切换主题色后同步快捷方式图标；图标缓存没刷新时可手动修复"
+          >
+            <button
+              className="btn btn-secondary"
+              disabled={busy}
+              onClick={() => {
+                void api
+                  .setAppIcon(palette, true)
+                  .then(() => push("桌面/任务栏图标已刷新", "ok"))
+                  .catch((e) => push(String(e), "err"));
+              }}
+            >
+              <RefreshCw size={13} />
+              {"修复桌面/任务栏图标"}
+            </button>
+          </ActionRow>
+          <GroupTitle>{"危险操作"}</GroupTitle>
           <DangerRow
-            label="清空全部记录"
-            sub="删除所有剪贴板条目，此操作不可恢复"
+            label="清空数据"
+            sub="删除全部剪贴板记录并清空 OCR 缓存（不可恢复）"
             disabled={busy}
             onConfirm={() => setConfirmClear(true)}
             icon={<Eraser size={13} />}
-          />
-        </SettingSection>
-
-        {/* 快捷键 */}
-        {/* 数据目录 */}
-        <SettingSection id="st-data" title="数据目录">
-          <SettingRow
-            label="当前数据目录"
-            sub="数据库、图片、索引、日志、WebView 配置都保存在这里；不使用 %APPDATA%"
-          />
-          <div className="st-data-root" title={dataRoot}>{dataRoot || "读取中…"}</div>
-          <ActionBar>
-            <button className="btn btn-secondary" onClick={() => void chooseDataRoot()}>
-              自定义目录…
+          >
+            <button
+              className="btn btn-secondary"
+              disabled={busy}
+              onClick={() => {
+                void api.ocrCacheClear()
+                  .then(() => push("OCR 缓存已清空", "ok"))
+                  .catch((e) => push(String(e), "err"));
+              }}
+            >
+              <Trash2 size={13} />
+              {"清理 OCR 缓存"}
             </button>
-            <button className="btn btn-secondary" onClick={() => void resetDataRoot()}>
-              恢复安装根 data
+          </DangerRow>
+        </SettingSection>
+
+        {/* 关于 */}
+        <SettingSection id="st-about" title="关于" desc="版本、作者与项目信息。">
+          <GroupTitle>{"信息"}</GroupTitle>
+          <SettingRow label="使用说明" sub="按当前版本功能编写，浏览器打开，可离线查看或转发">
+            <button
+              className="btn btn-secondary"
+              onClick={() => {
+                void api.openManual().catch((e) => push(String(e), "err"));
+              }}
+            >
+              <FileText size={13} />
+              {"打开使用说明"}
             </button>
-          </ActionBar>
+          </SettingRow>
+          <SettingRow label="官网" sub="在线介绍页，含下载地址与版本说明">
+            <button
+              className="btn btn-secondary"
+              style={{ whiteSpace: "nowrap" }}
+              onClick={() => {
+                void api
+                  .openUrl("https://cywl01.github.io/infocard.html")
+                  .catch((e) => push(String(e), "err"));
+              }}
+            >
+              <ExternalLink size={13} />
+              {"cywl01.github.io/infocard"}
+            </button>
+          </SettingRow>
+          <SettingRow label="作者" sub="CYWL01 · InfoCard 的设计与开发">
+            <button
+              className="btn btn-secondary"
+              onClick={() => {
+                void api.openUrl("https://github.com/CYWL01").catch((e) => push(String(e), "err"));
+              }}
+            >
+              <Github size={13} />
+              {"CYWL01 · GitHub"}
+            </button>
+          </SettingRow>
+          <SettingRow label="GitHub 仓库" sub="查看源码、更新日志与问题反馈">
+            <button
+              className="btn btn-secondary"
+              onClick={() => {
+                void api.openUrl("https://github.com/CYWL01/InfoCard").catch((e) => push(String(e), "err"));
+              }}
+            >
+              <Github size={13} />
+              {"GitHub 仓库"}
+            </button>
+          </SettingRow>
+          <SettingRow label="版本" sub="InfoCard · 本地优先的剪贴板与信息卡片工具">
+            <span className="st-about-version">v2.0.0</span>
+          </SettingRow>
         </SettingSection>
-
-        <SettingSection id="st-shortcuts" title="快捷键">
-          <KeycapRow
-            keys={shotKey.split("+")}
-            recording={recording === "shot"}
-            desc="区域截图 / 标注"
-            onStartRecord={() => setRecording("shot")}
-            onReset={() => void saveShortcut("shot", "Alt+Q")}
-          />
-          <KeycapRow
-            keys={showKey.split("+")}
-            recording={recording === "show"}
-            desc={
-              <>
-                {"唤出剪贴板历史"}
-                {!settings.winv_takeover && "（需开启 Win+V 接管）"}
-              </>
-            }
-            onStartRecord={() => setRecording("show")}
-            onReset={() => void saveShortcut("show", "Win+V")}
-          />
-        </SettingSection>
-
-        <div className="st-footer-hint">
-          {"设置保存在本机，随应用启动生效"}
-        </div>
-        </div>
+            </div>
+          </div>
+        </main>
       </div>
 
       <Modal

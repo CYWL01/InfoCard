@@ -7,6 +7,7 @@ import TitleBar from "../../components/TitleBar";
 import SearchBar from "../../components/SearchBar";
 import ScrollJumpButtons from "../../components/ScrollJumpButtons";
 import FilterChips from "../../components/FilterChips";
+import StashView from "../../components/StashView";
 import EntryItem from "../../components/EntryItem";
 import EmptyState from "../../components/EmptyState";
 import Toasts from "../../components/Toasts";
@@ -22,6 +23,8 @@ export default function ClipboardPage({ onCards }: { onCards: () => void }) {
   const push = useToastStore((s) => s.push);
   const s = useClipboardStore();
   const parentRef = useRef<HTMLDivElement>(null);
+  /** 资料夹列表的滚动容器（上下跳转按钮共用同一组件） */
+  const stashScrollRef = useRef<HTMLDivElement | null>(null);
   const [dropping, setDropping] = useState(false);
   const blurTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const autohideRef = useRef(s.settings.autohide);
@@ -140,6 +143,19 @@ export default function ClipboardPage({ onCards }: { onCards: () => void }) {
         setDropping(false);
         const paths = e.payload.paths;
         if (paths.length) {
+          const isStash = useClipboardStore.getState().stashMode;
+          if (isStash) {
+            // 拖入的图片同样要选「图片类型」：交给资料夹视图的导入弹层处理
+            if (paths.some((p) => /\.(png|jpg|jpeg|gif|webp|bmp)$/i.test(p))) {
+              window.dispatchEvent(new CustomEvent("ic-stash-import", { detail: { paths } }));
+              return;
+            }
+            api
+              .stashAddPaths(paths)
+              .then(() => push(t("imported")))
+              .catch((err) => push(String(err), "err"));
+            return;
+          }
           api
             .importFiles(paths)
             .then(() => {
@@ -154,6 +170,18 @@ export default function ClipboardPage({ onCards }: { onCards: () => void }) {
       un.then((f) => f());
     };
   }, [push, t]);
+
+  // Win+V 固定回剪切板：切换源后把列表滚回顶部（旧位置在新源里没有意义）
+  useEffect(() => {
+    const onReset = () => {
+      const el = parentRef.current;
+      if (el) el.scrollTop = 0;
+      const s2 = stashScrollRef.current;
+      if (s2) s2.scrollTop = 0;
+    };
+    window.addEventListener("ic-clip-reset-scroll", onReset);
+    return () => window.removeEventListener("ic-clip-reset-scroll", onReset);
+  }, []);
 
   // 剪贴板页 Esc：隐藏主窗到托盘（不退出进程）
   useEffect(() => {
@@ -245,17 +273,24 @@ export default function ClipboardPage({ onCards }: { onCards: () => void }) {
       <div className="clipboard-toolbar">
         <div className="search-with-jump">
           <SearchBar />
-          <ScrollJumpButtons targetRef={parentRef} />
+          {s.stashMode ? (
+            <ScrollJumpButtons targetRef={stashScrollRef} />
+          ) : (
+            <ScrollJumpButtons targetRef={parentRef} />
+          )}
         </div>
         <FilterChips />
-        <div className="result-line">
-          <span>
-            {s.loading ? "…" : t("results", { n: s.total, ms: s.elapsedMs })}
-          </span>
-        </div>
+        {/* 资料夹模式这行不显示：「独立于剪贴板历史」已挪到筛选栏打码按钮右侧 */}
+        {!s.stashMode && (
+          <div className="result-line">
+            <span>{s.loading ? "…" : t("results", { n: s.total, ms: s.elapsedMs })}</span>
+          </div>
+        )}
       </div>
 
-      {s.error && (
+      {s.stashMode && <StashView scrollRef={stashScrollRef} />}
+
+      {!s.stashMode && s.error && (
         <div className="load-error" role="alert">
           <span className="load-error-text" title={s.error}>
             {t("loadFailed")}: {s.error}
@@ -267,7 +302,7 @@ export default function ClipboardPage({ onCards }: { onCards: () => void }) {
         </div>
       )}
 
-      {s.loading && items.length === 0 ? (
+      {!s.stashMode && (s.loading && items.length === 0 ? (
         <div className="loading-wrap">
           <span className="spinner" />
         </div>
@@ -311,7 +346,7 @@ export default function ClipboardPage({ onCards }: { onCards: () => void }) {
             </div>
           )}
         </div>
-      )}
+      ))}
 
       {dropping && (
         <div className="drop-overlay">

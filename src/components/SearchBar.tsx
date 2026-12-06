@@ -8,6 +8,7 @@ export default function SearchBar() {
   const q = useClipboardStore((s) => s.q);
   const setQ = useClipboardStore((s) => s.setQ);
   const fetch = useClipboardStore((s) => s.fetch);
+  const stashMode = useClipboardStore((s) => s.stashMode);
   const [local, setLocal] = useState(q);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const composing = useRef(false);
@@ -25,6 +26,8 @@ export default function SearchBar() {
   const commitSearch = (v: string) => {
     setQ(v);
     if (timer.current) clearTimeout(timer.current);
+    // 资料夹模式下搜索只过滤资料夹本地内容，不查剪贴板历史
+    if (useClipboardStore.getState().stashMode) return;
     timer.current = setTimeout(() => {
       // The store already guards overlapping requests with its own sequence
       // number, so no extra client-side sequence is needed here.
@@ -51,7 +54,7 @@ export default function SearchBar() {
           composing.current = false;
           commitSearch(e.currentTarget.value);
         }}
-        placeholder={t("searchPlaceholder")}
+        placeholder={stashMode ? "搜索资料夹" : t("searchPlaceholder")}
       />
       {local && (
         <button className="icon-btn" onClick={() => onChange("")} aria-label="clear">

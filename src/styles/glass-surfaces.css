@@ -16,7 +16,7 @@ html[data-theme] .card-editor-pane,
 html[data-theme] .detail-sticky,
 html[data-theme] .card-detail,
 html[data-theme] .info-card-detail,
-html[data-theme] .settings-window .st-section {
+html[data-theme] .settings-window .st-section-card {
   background-color: var(--ds-fill-content) !important;
   background-image: linear-gradient(var(--ds-veil), var(--ds-veil)) !important;
   backdrop-filter: blur(var(--ds-blur-content, 20px)) saturate(var(--ds-saturate, 1.3)) !important;
@@ -25,6 +25,12 @@ html[data-theme] .settings-window .st-section {
   border-radius: var(--ds-radius-panel) !important;
   box-shadow: inset 0 1px 0 var(--ds-highlight), var(--ds-shadow) !important;
   color: var(--ds-text-on-glass) !important;
+}
+
+/* 设置分组卡：统一 10px 圆角 + 单层淡投影，贴近 macOS 系统设置 */
+html[data-theme] .settings-window .st-section-card {
+  border-radius: 10px !important;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, .06) !important;
 }
 
 /* ---------- L1 结构层：标题栏、Dock、工具栏、搜索 ---------- */
@@ -251,7 +257,7 @@ textarea:where(:not(.shot-textarea):not(.pin-text-input)):focus-visible,
   html[data-theme] .detail-sticky,
   html[data-theme] .card-detail,
   html[data-theme] .info-card-detail,
-  html[data-theme] .settings-window .st-section,
+  html[data-theme] .settings-window .st-section-card,
   html[data-theme] .ctx-menu,
   html[data-theme] .date-panel,
   html[data-theme] .cmd-palette,

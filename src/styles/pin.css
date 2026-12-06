@@ -331,7 +331,10 @@ html.pin-window #root {
 }
 .pin-grip {
   cursor: grab;
-  color: rgba(255, 255, 255, 0.55);
+  /* 提升可见性：作为标注态拖动窗口的主入口之一 */
+  color: rgba(255, 255, 255, 0.88);
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.18);
 }
 .pin-grip:active {
   cursor: grabbing;
@@ -734,20 +737,33 @@ html[data-theme="dark"][data-window="pin"] {
   inset: 0;
   z-index: 5;
   pointer-events: none;
+  container-type: size;
 }
 .pin-text-line {
   position: absolute;
-  display: block;
+  display: flex;
+  align-items: center;
   pointer-events: auto;
   user-select: text;
   -webkit-user-select: text;
-  cursor: text;
+  cursor: pointer;
   color: transparent;
   font-size: 13px;
   line-height: 1.15;
   white-space: nowrap;
   overflow: hidden;
+  border-radius: 3px;
+  transition: background-color 0.12s ease, box-shadow 0.12s ease;
 }
+/* 悬停整行高亮：沿用强调色淡染，不改主题色 */
+.pin-text-line:hover {
+  background: color-mix(in srgb, var(--accent, #2f8f6b) 16%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent, #2f8f6b) 32%, transparent);
+}
+.pin-text-line:active {
+  background: color-mix(in srgb, var(--accent, #2f8f6b) 26%, transparent);
+}
+/* 已跟随强调色，兜底 #2f8f6b 保留不动 */
 .pin-text-line::selection {
   background: color-mix(in srgb, var(--accent, #2f8f6b) 35%, transparent);
 }

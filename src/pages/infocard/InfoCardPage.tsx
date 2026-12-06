@@ -50,7 +50,8 @@ export default function InfoCardPage({ onBack }: { onBack: () => void }) {
     const cfg = useClipboardStore.getState().settings;
     const explicit = explicitSizeFromSettings(cfg, state);
     const tuned = loadSizeState(state);
-    const size: WinSize = explicit ?? tuned ?? DEFAULT_SIZE[state];
+    // 拖动过的尺寸优先，没拖过才用设置里的预设
+    const size: WinSize = tuned ?? explicit ?? DEFAULT_SIZE[state];
     void (layout === "wide" ? api.setWide(size.w, size.h) : api.setNarrow(size.w, size.h));
   }, [layout]);
 

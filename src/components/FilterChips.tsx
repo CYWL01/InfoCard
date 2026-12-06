@@ -1,18 +1,102 @@
-import { Cloud, Code2, FileText, Files, Image, Inbox, Link, Star, ShieldAlert } from "../lib/phosphor-icons";
+import { Cloud, Code2, Envelope, FileText, Files, Folder, Image, Inbox, Link, Phone, ShieldAlert, Eye, EyeOff } from "../lib/phosphor-icons";
+import { useRef, useState } from "react";
 import type { EntryKind } from "../types";
+import { kindLabelZh } from "../lib/format";
+import { api } from "../lib/api";
+import { useToastStore } from "../store/toast";
 import { useI18nStore } from "../store/i18n";
 import { useClipboardStore } from "../store/clipboard";
 import DateFilter from "./DateFilter";
 
 type FilterKind = EntryKind | "sensitive" | "" | "netdisk";
 
+/** 分组浮层宽度，用于贴边时收进窗口内 */
+const POP_W = 236;
+
+/**
+ * 筛选栏分两层：
+ *  - 源组：资料夹 / 剪切板（互斥，切源即清空所有筛选）
+ *  - 筛选组：日期 / 类型（源内生效，再点取消）；资料夹源额外有分组标签
+ *  - 源组右侧跟一颗打码开关，跟随当前源
+ */
 export default function FilterChips() {
   const t = useI18nStore((s) => s.t);
   const kind = useClipboardStore((s) => s.kind);
   const setKind = useClipboardStore((s) => s.setKind);
-  const favoriteOnly = useClipboardStore((s) => s.favoriteOnly);
-  const setFavoriteOnly = useClipboardStore((s) => s.setFavoriteOnly);
+  const stashMode = useClipboardStore((s) => s.stashMode);
+  const switchSource = useClipboardStore((s) => s.switchSource);
   const kinds = useClipboardStore((s) => s.kinds);
+  const stashCounts = useClipboardStore((s) => s.stashCounts);
+  const stashKind = useClipboardStore((s) => s.stashKind);
+  const setStashKind = useClipboardStore((s) => s.setStashKind);
+  const stashGroups = useClipboardStore((s) => s.stashGroups);
+  const stashGroup = useClipboardStore((s) => s.stashGroup);
+  const setStashGroup = useClipboardStore((s) => s.setStashGroup);
+  const setStashGroups = useClipboardStore((s) => s.setStashGroups);
+  const stashMask = useClipboardStore((s) => s.settings.stash_mask_sensitive);
+  const clipMask = useClipboardStore((s) => s.settings.mask_sensitive);
+  const push = useToastStore((s) => s.push);
+
+  // 重命名分组：贴着分组标签弹出的小浮层（新建/删除分组已搬到资料夹面板工具栏）
+  const [dlg, setDlg] = useState<{ mode: "rename"; id?: number; value: string } | null>(null);
+  const [anchor, setAnchor] = useState<{ x: number; y: number; h: number } | null>(null);
+  const inputRef = useRef<HTMLTextAreaElement | null>(null);
+
+  const openDlg = (
+    el: HTMLElement,
+    next: { mode: "rename"; id?: number; value: string },
+  ) => {
+    const r = el.getBoundingClientRect();
+    setAnchor({ x: r.left, y: r.bottom + 6, h: r.height });
+    setDlg(next);
+  };
+
+  const reloadGroups = async () => {
+    try {
+      setStashGroups(await api.stashGroups());
+    } catch (e) {
+      push(String(e), "err");
+    }
+  };
+
+  const submitDlg = async () => {
+    if (!dlg) return;
+    const n = dlg.value.trim();
+    if (!n) {
+      setDlg(null);
+      return;
+    }
+    try {
+      if (dlg.id != null) await api.stashGroupRename(dlg.id, n);
+      await reloadGroups();
+      setDlg(null);
+    } catch (e) {
+      push(String(e), "err");
+    }
+  };
+
+  const source: "stash" | "clip" = stashMode ? "stash" : "clip";
+
+  // 打码开关跟着当前源走：资料夹切 stash_mask_sensitive，剪切板切 mask_sensitive
+  const maskOn = stashMode ? stashMask : clipMask;
+  const applyMask = (v: boolean, toStash: boolean) => {
+    useClipboardStore.setState((st) => ({
+      settings: toStash
+        ? { ...st.settings, stash_mask_sensitive: v }
+        : { ...st.settings, mask_sensitive: v },
+    }));
+    void api
+      .setSettings(toStash ? { stash_mask_sensitive: v } : { mask_sensitive: v })
+      .catch((e) => {
+        useClipboardStore.setState((st) => ({
+          settings: toStash
+            ? { ...st.settings, stash_mask_sensitive: !v }
+            : { ...st.settings, mask_sensitive: !v },
+        }));
+        push(String(e), "err");
+      });
+  };
+  const toggleMask = () => applyMask(!maskOn, stashMode);
 
   const iconFor = (k: FilterKind) => {
     switch (k) {
@@ -34,87 +118,206 @@ export default function FilterChips() {
         return <Code2 size={12} />;
       case "sensitive":
         return <ShieldAlert size={12} />;
+      case "email":
+        return <Envelope size={12} />;
+      case "phone":
+        return <Phone size={12} />;
       default:
         return null;
     }
   };
 
   const label = (k: string) => {
-    switch (k) {
-      case "":
-        return t("filterAll");
-      case "text":
-        return t("kindText");
-      case "rich":
-        return t("kindRich");
-      case "rtf":
-        return t("kindRtf");
-      case "image":
-        return t("kindImage");
-      case "file":
-        return t("kindFile");
-      case "url":
-        return t("kindUrl");
-      case "netdisk":
-        return t("kindNetdisk");
-      case "code":
-        return t("kindCode");
-      case "token":
-        return t("kindToken");
-      case "sensitive":
-        return t("kindSensitive");
-      default:
-        return k;
-    }
+    if (!k) return t("filterAll");
+    return kindLabelZh(k);
   };
 
-  const kindFilters: [FilterKind, number][] = (() => {
-    // text + rich + rtf 合并为一个「文本」分类（底层 kind 保留，仅筛选/计数/展示合并）；
-    // token 仍隐藏；其它类型原样保留。
+  // 剪贴板：text + rich + rtf 合并为「文本」，token 隐藏
+  const clipFilters: [FilterKind, number][] = (() => {
+    if (stashMode) return [];
     const merged = new Map<FilterKind, number>();
     for (const [k, n] of kinds) {
-      const key: FilterKind =
-        k === "rich" || k === "rtf" ? "text" : (k as FilterKind);
+      const key: FilterKind = k === "rich" || k === "rtf" ? "text" : (k as FilterKind);
       merged.set(key, (merged.get(key) ?? 0) + n);
     }
     return [...merged.entries()].filter(([k]) => k !== "token");
   })();
-  const sensitive = kindFilters.find(([k]) => k === "sensitive");
-  const others = kindFilters.filter(([k]) => k !== "sensitive");
+
+  // 资料夹：文本类合并，图片/文件/链接/代码各自一项
+  const stashFilters: [FilterKind, number][] = (() => {
+    if (!stashMode) return [];
+    const merged = new Map<FilterKind, number>();
+    for (const [k, n] of stashCounts) {
+      const key: FilterKind =
+        k === "rich" || k === "rtf" ? "text" : k.startsWith("code") ? "code" : (k as FilterKind);
+      merged.set(key, (merged.get(key) ?? 0) + n);
+    }
+    return [...merged.entries()].filter(([k]) => k !== "token" && k !== "sensitive");
+  })();
+
+  const filters = stashMode ? stashFilters : clipFilters;
+  const sensitive = filters.find(([k]) => k === "sensitive");
+  const others = filters.filter(([k]) => k !== "sensitive");
+  const ordered = [...(sensitive ? [sensitive] : []), ...others];
+
+  const activeKind = stashMode ? stashKind : kind;
+  const onKind = (k: FilterKind) => {
+    if (stashMode) {
+      setStashKind(stashKind === k ? "" : (k as string));
+      return;
+    }
+    // 再点一次已激活的类型 chip = 取消该筛选，回到该源全量
+    setKind(kind === k ? "" : (k as never));
+  };
 
   return (
     <div className="filter-row">
       <div className="filter-chips">
-        <button
-          key="all"
-          className={`chip ${kind === "" ? "active" : ""}`}
-          onClick={() => setKind("")}
-        >
-          {iconFor("")}
-          {label("")}
-        </button>
-        <button
-          key="favorite"
-          className={`chip ${favoriteOnly ? "active" : ""}`}
-          onClick={() => setFavoriteOnly(!favoriteOnly)}
-          title={t("favoriteOnly")}
-        >
-          <Star size={12} />
-          {t("favoriteOnly")}
-        </button>
-        <DateFilter />
-        {[...(sensitive ? [sensitive] : []), ...others].map(([k, n]) => (
+        <div className="chip-group source-group" role="tablist" aria-label="内容源">
           <button
-            key={k}
-            className={`chip ${kind === k ? "active" : ""}`}
-            onClick={() => setKind(k)}
+            className={`chip source-chip ${source === "stash" ? "active" : ""}`}
+            onClick={() => switchSource("stash")}
+            title="资料夹（独立于剪贴板历史）"
+            role="tab"
+            aria-selected={source === "stash"}
           >
-            {iconFor(k)}
-            {label(k)}
-            {n >= 0 && <span className="chip-count">{n}</span>}
+            <Folder size={12} />
+            资料夹
           </button>
-        ))}
+          <button
+            className={`chip source-chip ${source === "clip" ? "active" : ""}`}
+            onClick={() => switchSource("clip")}
+            title="剪切板历史"
+            role="tab"
+            aria-selected={source === "clip"}
+          >
+            <Inbox size={12} />
+            剪切板
+          </button>
+        </div>
+
+        <span className="chip-sep" aria-hidden="true" />
+
+        {/* 打码开关：跟着当前源走——资料夹管资料区，剪切板管敏感信息 */}
+        <button
+          className={`chip chip-mask chip-act ${maskOn ? "active" : ""}`}
+          onClick={toggleMask}
+          title={
+            stashMode
+              ? maskOn
+                ? "资料区已打码（点击显示原文）"
+                : "资料区未打码（点击开启打码）"
+              : maskOn
+                ? "敏感信息已打码（点击显示原文）"
+                : "敏感信息未打码（点击开启打码）"
+          }
+          aria-pressed={maskOn}
+          aria-label={stashMode ? "资料区打码" : "敏感信息打码"}
+        >
+          {maskOn ? <Eye size={13} /> : <EyeOff size={13} />}
+        </button>
+
+        {(!stashMode || stashGroups.length > 0) && (
+        <div className="chip-group filter-group">
+          {/* 第二行：日期筛选只给剪切板；资料夹按分组标签组织 */}
+          {!stashMode && <DateFilter />}
+          {stashMode && stashGroups.length > 0 && (
+            <button
+              className={`chip ${stashGroup === null ? "active" : ""}`}
+              onClick={() => setStashGroup(null)}
+              title="显示全部资料"
+            >
+              <Inbox size={12} />
+              全部
+            </button>
+          )}
+          {stashMode &&
+            stashGroups.map((g) => (
+              <button
+                key={g.id}
+                className={`chip ${stashGroup === g.id ? "active" : ""}`}
+                data-group-id={g.id}
+                onClick={() => setStashGroup(stashGroup === g.id ? null : g.id)}
+                onDoubleClick={(e) =>
+                  openDlg(e.currentTarget, { mode: "rename", id: g.id, value: g.name })
+                }
+                title={`只看分组「${g.name}」；把卡片拖到这个标签上可直接归类；双击改名`}
+              >
+                <Folder size={12} />
+                {g.name}
+              </button>
+            ))}
+          {stashMode && stashGroups.length > 0 && (
+            <button
+              className={`chip ${stashGroup === 0 ? "active" : ""}`}
+              data-group-id={0}
+              onClick={() => setStashGroup(stashGroup === 0 ? null : 0)}
+              title="只看还没归组的资料"
+            >
+              <Inbox size={12} />
+              未分组
+            </button>
+          )}
+          {!stashMode &&
+            ordered.map(([k, n]) => (
+              <button
+                key={k}
+                className={`chip ${activeKind === k ? "active" : ""}`}
+                onClick={() => onKind(k)}
+              >
+                {iconFor(k)}
+                {label(k)}
+                {n > 0 && <span className="chip-count">{n}</span>}
+              </button>
+            ))}
+        </div>
+      )}
       </div>
+
+      {dlg && anchor && (
+        <>
+          {/* 点浮层外面就收起来（不压黑屏，只是抓点击） */}
+          <div className="stash-pop-catch" onClick={() => setDlg(null)} />
+          <div
+            className="stash-pop"
+            style={{
+              left: Math.max(
+                8,
+                Math.min(anchor.x, (window.innerWidth || 400) - POP_W - 8),
+              ),
+              top: anchor.y,
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") setDlg(null);
+            }}
+          >
+            <div className="stash-pop-title">重命名分组</div>
+            <textarea
+              ref={inputRef}
+              className="stash-pop-input"
+              autoFocus
+              rows={1}
+              value={dlg.value}
+              onChange={(e) => setDlg({ ...dlg, value: e.target.value })}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                  e.preventDefault();
+                  void submitDlg();
+                }
+              }}
+              placeholder="分组名"
+            />
+            <div className="stash-pop-actions">
+              <button className="stash-tool" onClick={() => setDlg(null)}>
+                取消
+              </button>
+              <button className="stash-tool primary" onClick={() => void submitDlg()}>
+                保存
+              </button>
+            </div>
+          </div>
+        </>
+      )}
     </div>
   );
 }

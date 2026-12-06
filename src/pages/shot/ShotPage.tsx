@@ -11,6 +11,7 @@ import ReactCrop, { type PercentCrop, type PixelCrop } from "react-image-crop";
 import "react-image-crop/dist/ReactCrop.css";
 import { listen } from "@tauri-apps/api/event";
 import { api, toLocalUrl } from "../../lib/api";
+import { isUsableDoc, readCache, vlmCacheKey, writeCache } from "../../lib/ocr-cache";
 import { useI18nStore, type I18nKey } from "../../store/i18n";
 import { PALETTE_ANNOTATION, useThemeStore } from "../../store/theme";
 import type { ShotInit, ShotWindowInfo, WatermarkAsset } from "../../types";
@@ -135,8 +136,9 @@ function hexToRgbTriple(hex: string, fallback: string): string {
 }
 
 /**
- * 面板落位（R7）：贴选区、不压在选区上、尽量放在空隙最大的一侧。
- * - 四边分别量出可用空隙，只接受「放得下」的边，再取空隙最大者（同分时上/下优先）
+ * 面板落位（R7）：贴选区、不压在选区上。
+ * - 先看左右两侧：能放下就取空隙更大的一侧（面板贴在图片旁边，不掉到图片下方）
+ * - 左右都放不下，再退到下方 / 上方，同样取空隙更大者
  * - 四边都放不下（选区几乎占满屏）→ 退化到屏幕四角中离选区最远的一角
  * - 无选区时贴右上角，避开工具栏
  */
@@ -171,15 +173,20 @@ function placePanelNearSelection(
     left: spaces.left >= pw2 + gap,
   } as const;
 
-  const order = ["below", "above", "right", "left"] as const;
-  let best: (typeof order)[number] | null = null;
+  // 贴图一侧优先（左右看哪边空隙大），左右都放不下才退到上下
+  const sideSides = ["right", "left"] as const;
+  const topBottom = ["below", "above"] as const;
+  let best: "right" | "left" | "below" | "above" | null = null;
   let bestSpace = -1;
-  for (const side of order) {
-    if (!fits[side]) continue;
-    if (spaces[side] > bestSpace) {
-      bestSpace = spaces[side];
-      best = side;
+  for (const group of [sideSides, topBottom]) {
+    for (const side of group) {
+      if (!fits[side]) continue;
+      if (spaces[side] > bestSpace) {
+        bestSpace = spaces[side];
+        best = side;
+      }
     }
+    if (best) break;
   }
 
   if (best === "below") {
@@ -1422,17 +1429,52 @@ export default function ShotPage() {
         if (initRef.current === current) resetLocal();
         void api.cancelShot().catch(() => {});
       } else if (action === "ocr") {
-        // 先写图片到剪贴板并入库（finishShotImage 内部已写），再大模型识别整图，
-        // 识别文本覆盖写入剪贴板，最后打开结果窗口。
+        // finishShotImage 只写剪贴板、不落盘（旧注释"入库"不实）。
+        // 先写剪贴板，再把原图落盘到缓存目录拿可持久化路径（必须在 resetLocal 前，之后 dataUrl 失效）。
         await api.finishShotImage(dataUrl);
         mark("shot-saved");
+        // 原图落盘：无论是否命中缓存都要落盘，保证事后可刷新（D2 / H5）
+        let cachePath = "";
+        try {
+          cachePath = await api.saveOcrSourceImage(dataUrl);
+        } catch {
+          cachePath = "";
+        }
+        const sourceRef = cachePath
+          ? ({ kind: "cachePath" as const, value: cachePath })
+          : ({ kind: "dataUrl" as const, value: dataUrl });
+        const cacheKey = await vlmCacheKey(sourceRef, "faithful");
+        // 命中缓存：直接投完整包装载荷，不重复识别
+        const cached = await readCache(cacheKey);
+        if (cached && isUsableDoc(cached)) {
+          await api.ocrOpenResult({
+            ...cached,
+            sourceRef: cached.sourceRef ?? sourceRef,
+            cacheKey,
+            mode: "faithful",
+          });
+          if (initRef.current === current) resetLocal();
+          return;
+        }
         if (initRef.current === current) resetLocal();
-        // 先开结果窗口（空内容）以便实时显示大模型识别进度条
-        await api.ocrOpenResult({ text: "", lang: "vlm", lines: [] });
-        const doc = await api.ocrVlmRecognize(dataUrl, "faithful");
+        // 大模型 OCR：先投空占位（带 requestId 供进度过滤），识别 → 写剪贴板 → 打开结果窗口
+        const requestId = crypto.randomUUID();
+        await api.ocrOpenResult({
+          doc: { text: "", lang: "vlm", lines: [] },
+          sourceRef,
+          cacheKey,
+          mode: "faithful",
+          pending: true,
+          requestId,
+        });
+        const doc = await api.ocrVlmRecognize(dataUrl, "faithful", requestId);
         mark("vlm");
         // 识别文本已由后端写入剪贴板；这里只打开结果窗口
-        if (doc.text) await api.ocrOpenResult(doc);
+        if (doc.text) {
+          const payload = { doc, sourceRef, cacheKey, mode: "faithful" as const, requestId };
+          await api.ocrOpenResult(payload);
+          await writeCache(cacheKey, payload, "vlm");
+        }
       } else {
         await api.finishShotImage(dataUrl);
       }
@@ -1544,6 +1586,9 @@ export default function ShotPage() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (textEditRef.current) return;
+      // 焦点在下拉菜单/下拉触发器时，Enter 与 Esc 归下拉自己处理（否则选资源会顺带「完成截图」退出）
+      const target0 = e.target as Element | null;
+      if (target0 && target0.closest && target0.closest(".select-field-menu, .select-field-trigger")) return;
       // Tab：未框选时在「整窗 / 内容区」识别模式间切换（auto → 整窗 → 内容区 → auto）
       if (e.key === "Tab" && !cropReadyRef.current) {
         e.preventDefault();
@@ -1597,7 +1642,8 @@ export default function ShotPage() {
     if (!ctxOpen) return;
     const onDown = (e: PointerEvent) => {
       const t = e.target;
-      if (t instanceof Element && t.closest(".shot-ctx-panel, .shot-bar-wrap")) return;
+      // 下拉菜单挂在外层 body（SelectField 的 portal），不算「面板外」，否则点选项会先关面板、点击丢失
+      if (t instanceof Element && t.closest(".shot-ctx-panel, .shot-bar-wrap, .select-field-menu, .modal-backdrop, .ds-popover")) return;
       setCtxOpen(false);
     };
     window.addEventListener("pointerdown", onDown, true);

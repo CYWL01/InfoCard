@@ -24,10 +24,14 @@
   --warn: #B9854A;
   --err: #B6534A;
 
-  /* 字体：英文/数字 JetBrains Mono（用户指定），中文更纱黑体 SC（OFL，真字面 400/600） */
-  --font-display: "ICJetBrainsMono", "ICSarasaMono", monospace;
-  --font-body: "ICJetBrainsMono", "ICSarasaMono", monospace;
-  --font-mono: "ICJetBrainsMono", "ICSarasaMono", monospace;
+  /* 字体：
+     - 界面正文 = Inter（OFL，西文/数字）+ Noto Sans SC（OFL，中文），均为开源可商用
+     - 代码 / 行号 / 等宽场景继续用 JetBrains Mono + 更纱黑体（UE 等宽，OFL）
+     系统字体只作最后兜底（.woff2 未载入或生僻字缺字时），保证不出现豆腐块。 */
+  --font-ui: "ICInter", "ICNotoSansSC", "Microsoft YaHei UI", "Segoe UI", "PingFang SC", system-ui, sans-serif;
+  --font-display: var(--font-ui);
+  --font-body: var(--font-ui);
+  --font-mono: "ICJetBrainsMono", "ICSarasaMono", "Cascadia Mono", Consolas, monospace;
   --serif: var(--font-display);
   --sans: var(--font-body);
 
@@ -429,7 +433,7 @@ html[data-theme][data-palette] {
    outline white .8 / radius 30 / glow #86BBFF
    ========================================================= */
 /* 7 套主题色共享同一套中性玻璃/背景配方，仅强调色族不同（见文件末尾各色覆盖块）。
-   liquid 为极光蓝默认；mint/apricot/twilight/forest/graphite/cinnabar 复用本配方。 */
+   liquid 为 macOS 系统蓝默认；mint/apricot/twilight/forest/graphite/cinnabar 复用本配方。 */
 html[data-theme="light"]:is(
   [data-palette="liquid"],
   [data-palette="mint"],
@@ -783,27 +787,27 @@ html[data-theme] {
    每套均按 WCAG AA 校验（强调色上的文字用 --accent-text 保证 4.5:1）。
    ========================================================= */
 
-/* ---- 极光蓝 liquid（默认）：高饱和亮蓝 + 冰雾青辅助 ---- */
+/* ---- 系统蓝 liquid（默认）：macOS 原生蓝 + 冰雾青辅助 ---- */
 html[data-theme="light"][data-palette="liquid"] {
-  --gold: #1B5FE8; --gold-rgb: 27, 95, 232; --gold-soft: #4A87F5;
-  --jade: #1B5FE8; --jade-rgb: 27, 95, 232; --jade-hover: #0E48C4;
+  --gold: #007AFF; --gold-rgb: 0, 122, 255; --gold-soft: #2E90FF;
+  --jade: #007AFF; --jade-rgb: 0, 122, 255; --jade-hover: #0068D9;
   --accent: var(--gold); --accent-rgb: var(--gold-rgb);
-  --accent-grad: linear-gradient(135deg, #4A9BFF 0%, #1B5FE8 100%);
-  --accent-text: #FFFFFF; --active-bg: #0E48C4; --active-fg: #FFFFFF;
-  --border-strong: rgba(27, 95, 232, .55);
-  --shadow-brand: 0 14px 34px -16px rgba(27, 95, 232, .62), 0 2px 8px rgba(20, 43, 83, .08);
-  --glow-gold: rgba(74, 155, 255, .55); --glow-jade: rgba(90, 205, 235, .45);
-  --scrollbar-hover: rgba(27, 95, 232, .55);
-  --brand-a: #CFE6FF; --brand-b: #1B5FE8; --brand-fg: #FFFFFF; --brand-c: #7FD4EE; --brand-dot: #4A9BFF;
+  --accent-grad: linear-gradient(135deg, #5AA9FF 0%, #007AFF 100%);
+  --accent-text: #FFFFFF; --active-bg: #007AFF; --active-fg: #FFFFFF;
+  --border-strong: rgba(0, 122, 255, .55);
+  --shadow-brand: 0 14px 34px -16px rgba(0, 122, 255, .55), 0 2px 8px rgba(20, 43, 83, .08);
+  --glow-gold: rgba(90, 169, 255, .52); --glow-jade: rgba(100, 210, 255, .45);
+  --scrollbar-hover: rgba(0, 122, 255, .55);
+  --brand-a: #CFE6FF; --brand-b: #007AFF; --brand-fg: #FFFFFF; --brand-c: #64D2FF; --brand-dot: #5AA9FF;
 }
 html[data-theme="dark"][data-palette="liquid"] {
-  --gold: #4D90FF; --gold-rgb: 77, 144, 255; --gold-soft: #86B4FF;
-  --jade: #4D90FF; --jade-rgb: 77, 144, 255; --jade-hover: #1B5FE8;
+  --gold: #0A84FF; --gold-rgb: 10, 132, 255; --gold-soft: #409CFF;
+  --jade: #0A84FF; --jade-rgb: 10, 132, 255; --jade-hover: #007AFF;
   --accent: var(--gold); --accent-rgb: var(--gold-rgb);
-  --accent-grad: linear-gradient(135deg, #86B4FF 0%, #4D90FF 100%);
-  --accent-text: #061225; --active-bg: #4D90FF; --active-fg: #061225;
-  --glow-gold: rgba(77, 144, 255, .6); --glow-jade: rgba(90, 205, 235, .38);
-  --brand-a: #86B4FF; --brand-b: #1B5FE8; --brand-fg: #061225; --brand-c: #7FD4EE; --brand-dot: #7FD4EE;
+  --accent-grad: linear-gradient(135deg, #409CFF 0%, #0A84FF 100%);
+  --accent-text: #FFFFFF; --active-bg: #0A84FF; --active-fg: #FFFFFF;
+  --glow-gold: rgba(64, 156, 255, .55); --glow-jade: rgba(100, 210, 255, .38);
+  --brand-a: #409CFF; --brand-b: #0A84FF; --brand-fg: #FFFFFF; --brand-c: #64D2FF; --brand-dot: #64D2FF;
 }
 
 /* ---- 薄荷青 mint：高饱和青绿 + 暖杏辅助 ---- */

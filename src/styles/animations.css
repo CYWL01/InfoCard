@@ -53,21 +53,6 @@
   }
 }
 
-@keyframes sank-in {
-  0% {
-    transform: scale(1);
-    opacity: 1;
-  }
-  30% {
-    transform: scale(0.94);
-    opacity: 1;
-  }
-  100% {
-    transform: scale(0.6);
-    opacity: 0;
-  }
-}
-
 .page-enter {
   animation: fade-in var(--dur-base) var(--ease-out);
 }
@@ -77,10 +62,6 @@
 
 .list-item-enter {
   animation: pop-in 320ms var(--spring);
-}
-
-.remove-anim {
-  animation: sank-in 180ms var(--ease-out) both;
 }
 
 .glow-active {

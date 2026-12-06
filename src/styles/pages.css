@@ -1,4 +1,4 @@
-/* =========================================================
+﻿/* =========================================================
    InfoCard 2.0 · 页面级样式
    剪贴板窄窗 / 信息卡片宽窗 / EntryItem / 详情 / 编辑器
    ========================================================= */
@@ -172,7 +172,7 @@
   min-width: 0;
   flex: 1 1 auto;
 }
-.filter-chips > .chip {
+.filter-chips .chip {
   flex-shrink: 0;
   padding: 0 var(--ds-space-3, 12px);
   gap: var(--ds-space-1, 4px);
@@ -205,9 +205,10 @@
   padding-bottom: 10px;
 }
 /* 删除动画期间：让虚拟列表兄弟卡片的 translateY 补位平滑过渡，
-   避免删一张卡后下方卡片瞬间跳位。仅在此窗口内生效，不影响滚动跟手性。 */
+   避免删一张卡后下方卡片瞬间跳位。仅在此窗口内生效，不影响滚动跟手性。
+   时长对齐退出动画（200ms），首尾衔接不脱节。 */
 .list-virtual.reflowing .list-slot {
-  transition: transform 300ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 .list-slot:has(.paste-menu) {
   z-index: 20;
@@ -2230,7 +2231,7 @@ html.editor-transparent #root {
 .filter-chips {
   overflow: visible;
 }
-.filter-chips > .chip {
+.filter-chips .chip {
   max-width: none;
   white-space: nowrap;
 }
@@ -2808,3 +2809,624 @@ html[data-theme="dark"] .detail-filter-card { background: var(--glass-solid, rgb
   max-width: none;
 }
 /* 注意：窄列「详情/编辑态」整条 toolbar 由 .compact 规则 display:none，按钮自然不显示 */
+
+/* ================= 资料夹（stash）：独立卡片 + 自适应列 ================= */
+
+/* 资料夹模式下其它筛选 chip 置灰（仍可见，不可点） */
+.filter-chips .chip.is-muted,
+.filter-chips .chip.is-muted:hover {
+  opacity: 0.42;
+  cursor: default;
+  pointer-events: none;
+}
+.filter-chips .is-muted.wrap {
+  opacity: 0.42;
+  pointer-events: none;
+}
+
+.stash-view {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 4px 12px 12px;
+}
+
+.stash-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 2px 8px;
+}
+
+.stash-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-1);
+}
+.stash-count {
+  font-style: normal;
+  font-weight: 400;
+  font-size: 11px;
+  color: var(--text-3);
+}
+
+.stash-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: nowrap;
+  min-width: 0;
+}
+
+.stash-tool {
+  height: 28px;
+  padding: 0 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+  white-space: nowrap;
+  font-size: 11px;
+  line-height: 1;
+  border-radius: 7px;
+  border: 1px solid var(--solid-edge, rgba(0, 0, 0, 0.1));
+  background: transparent;
+  color: var(--text-2);
+  cursor: pointer;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+.stash-tool:hover {
+  background: var(--surface-hover);
+  color: var(--text-1);
+}
+.stash-tool.primary {
+  border-color: transparent;
+  background: var(--accent, #3b82f6);
+  color: #fff;
+}
+.stash-tool.primary:hover {
+  background: var(--accent, #3b82f6);
+  color: #fff;
+  filter: brightness(1.05);
+}
+
+.stash-seg {
+  display: inline-flex;
+  height: 28px;
+  border: 1px solid var(--solid-edge, rgba(0, 0, 0, 0.1));
+  border-radius: 7px;
+  overflow: hidden;
+}
+.stash-seg-btn {
+  height: 100%;
+  padding: 0 10px;
+  font-size: 11px;
+  border: 0;
+  background: transparent;
+  color: var(--text-3);
+  cursor: pointer;
+}
+.stash-seg-btn.on {
+  background: var(--surface-hover);
+  color: var(--text-1);
+}
+
+.stash-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 2px;
+}
+
+/* 卡片之间留白，不再用分割线 */
+.stash-cards {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: flex-start;
+  align-content: flex-start;
+}
+.stash-cards.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(124px, 1fr));
+  gap: 8px;
+}
+
+.stash-card {
+  position: relative;
+  /* 宽度跟内容走：最小两个汉字 + 左右内边距，最宽不超过整行 */
+  flex: 0 0 auto;
+  width: auto;
+  min-width: 76px;
+  max-width: 100%;
+  padding: 7px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--solid-edge, var(--ds-edge, rgba(0, 0, 0, 0.1)));
+  background: var(--solid-panel, var(--ds-fill-control, var(--surface)));
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+  cursor: pointer;
+  overflow: hidden;
+  transition: box-shadow 0.15s ease-out, border-color 0.15s ease-out, transform 0.15s ease-out, background-color 0.15s ease-out;
+}
+.stash-card:hover {
+  border-color: var(--solid-edge-strong, var(--ds-edge-strong, rgba(0, 0, 0, 0.18)));
+  box-shadow: 0 3px 10px -4px rgba(0, 0, 0, 0.18);
+}
+.stash-card:active {
+  transform: translateY(1px);
+}
+/* 图片 / 文件卡有固定尺寸，不参与内容自适应 */
+.stash-card.is-image,
+.stash-card.is-file {
+  flex: 0 0 auto;
+  max-width: calc(50% - 4px);
+}
+.stash-cards.grid .stash-card {
+  flex: none;
+  max-width: 100%;
+  padding: 6px 8px;
+}
+
+.stash-card-ops {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  display: flex;
+  gap: 2px;
+  opacity: 0;
+  transition: opacity 0.12s ease;
+}
+.stash-card:hover .stash-card-ops {
+  opacity: 1;
+}
+.stash-op {
+  width: 19px;
+  height: 19px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-3);
+  cursor: pointer;
+}
+.stash-op:hover {
+  background: var(--surface-hover);
+  color: var(--text-1);
+}
+
+.stash-text {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-1);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+  padding-right: 12px;
+}
+
+/* 类型角标：统一中文小标签，弱化颜色，都在卡片左下 */
+.stash-kind {
+  display: inline-block;
+  margin-top: 4px;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--surface-hover);
+  color: var(--text-3);
+  font-size: 10px;
+  line-height: 16px;
+  letter-spacing: 0;
+}
+
+.stash-thumb {
+  display: block;
+  max-width: 100%;
+  max-height: 96px;
+  border-radius: 7px;
+  object-fit: cover;
+}
+.stash-cards.grid .stash-thumb {
+  width: 100%;
+  height: 82px;
+}
+
+.stash-file {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--text-1);
+  max-width: 100%;
+}
+.stash-file span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.stash-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 56px 20px;
+  color: var(--text-3);
+  text-align: center;
+}
+.stash-empty p {
+  margin: 4px 0 0;
+  font-size: 13px;
+  color: var(--text-2);
+}
+.stash-empty span {
+  font-size: 11px;
+  line-height: 1.6;
+  max-width: 340px;
+}
+
+.stash-editor {
+  margin-bottom: 8px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--solid-edge, rgba(0, 0, 0, 0.1));
+  background: var(--solid-panel, var(--surface));
+}
+.stash-editor textarea {
+  width: 100%;
+  min-height: 62px;
+  resize: vertical;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--text-1);
+  font-size: 12px;
+  line-height: 1.5;
+  font-family: inherit;
+}
+
+.stash-editor-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.stash-modal-mask {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.28);
+  z-index: 60;
+}
+.stash-modal {
+  width: min(420px, calc(100% - 40px));
+  padding: 12px;
+  border-radius: 12px;
+  border: 1px solid var(--solid-edge, rgba(0, 0, 0, 0.1));
+  background: var(--solid-panel, var(--surface));
+  box-shadow: 0 18px 40px -20px rgba(0, 0, 0, 0.4);
+}
+.stash-modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  color: var(--text-2);
+  margin-bottom: 8px;
+}
+.stash-modal textarea {
+  width: 100%;
+  min-height: 140px;
+  resize: vertical;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--solid-edge, rgba(0, 0, 0, 0.1));
+  background: transparent;
+  color: var(--text-1);
+  font-size: 12px;
+  line-height: 1.6;
+  font-family: inherit;
+  outline: none;
+}
+
+
+/* ================= 资料夹增强：源组 + 源内筛选 ================= */
+.chip-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.chip-sep {
+  width: 1px;
+  height: 14px;
+  margin: 0 4px;
+  background: var(--solid-edge, rgba(0, 0, 0, 0.12));
+  opacity: 0.7;
+}
+.filter-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+/* 源标签：资料夹 / 剪切板 / 收藏 —— 三选一，选中态更强 */
+.source-chip {
+  font-weight: 600;
+}
+.source-chip.active {
+  background: var(--accent, #3b82f6);
+  border-color: transparent;
+  color: #fff;
+}
+.source-chip.active .chip-count {
+  color: rgba(255, 255, 255, 0.82);
+}
+.star-chip .chip-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+/* ================= 资料夹：批量、拖拽、新建面板 ================= */
+.stash-tool.danger {
+  color: #d14343;
+  border-color: rgba(209, 67, 67, 0.28);
+}
+.stash-tool.danger:hover {
+  background: rgba(209, 67, 67, 0.1);
+  color: #d14343;
+}
+.stash-tool:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.stash-batchbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 2px 8px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--solid-edge, rgba(0, 0, 0, 0.1));
+  background: var(--n2, var(--surface-hover));
+  font-size: 11px;
+  color: var(--text-2);
+}
+.stash-batchbar > span {
+  margin-right: auto;
+  font-variant-numeric: tabular-nums;
+}
+
+.stash-composer {
+  margin: 0 2px 10px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--solid-edge, rgba(0, 0, 0, 0.1));
+  background: var(--solid-panel, var(--surface));
+  box-shadow: 0 2px 10px -6px rgba(0, 0, 0, 0.24);
+}
+.stash-composer textarea {
+  width: 100%;
+  min-height: 72px;
+  max-height: 220px;
+  resize: vertical;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--solid-edge, rgba(0, 0, 0, 0.1));
+  background: transparent;
+  color: var(--text-1);
+  font-size: 12px;
+  line-height: 1.55;
+  font-family: inherit;
+  outline: none;
+}
+.stash-composer textarea:focus {
+  border-color: var(--accent, #3b82f6);
+}
+.stash-composer-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 7px;
+  font-size: 11px;
+  color: var(--text-3);
+}
+.stash-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 6px;
+  border-radius: 6px;
+  border: 1px solid var(--solid-edge, rgba(0, 0, 0, 0.1));
+  color: var(--text-2);
+}
+.stash-field select,
+.stash-field-input {
+  height: 26px;
+  padding: 0 6px;
+  border-radius: 6px;
+  border: 1px solid var(--solid-edge, rgba(0, 0, 0, 0.1));
+  background: transparent;
+  color: var(--text-1);
+  font-size: 11px;
+  outline: none;
+}
+.stash-field select {
+  border: 0;
+  padding: 0;
+}
+.stash-field-input {
+  max-width: 180px;
+}
+.stash-split-note {
+  margin-left: auto;
+  color: var(--text-2);
+}
+.stash-split-note.warn {
+  color: #d14343;
+}
+
+.stash-preview {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  max-height: 128px;
+  overflow-y: auto;
+  margin-top: 8px;
+  padding: 6px;
+  border-radius: 8px;
+  background: var(--n6, rgba(0, 0, 0, 0.03));
+}
+.stash-preview-chip {
+  max-width: 100%;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--solid-edge, rgba(0, 0, 0, 0.1));
+  background: var(--solid-panel, #fff);
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--text-1);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.stash-preview-more {
+  border: 0;
+  background: transparent;
+  color: var(--accent, #3b82f6);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+/* 批量选择：不再有勾选圈，选中只靠卡片样式（1.5px 强调描边 + 12% 淡染 + 2px 左竖条） */
+.stash-card.selectable {
+  cursor: pointer;
+}
+.stash-card.selected {
+  background: color-mix(in srgb, var(--accent, #3b82f6) 12%, var(--solid-panel, var(--ds-fill-control, var(--surface))));
+  border-color: var(--accent, #3b82f6);
+  border-width: 1.5px;
+  box-shadow: inset 2px 0 0 var(--accent, #3b82f6);
+}
+.stash-card.selectable .stash-card-ops {
+  opacity: 0;
+  pointer-events: none;
+}
+.stash-card.selectable .stash-text,
+.stash-card.selectable .stash-file,
+.stash-card.selectable .stash-thumb {
+  margin-left: 0;
+}
+
+/* 星标卡片：右上角小星常驻 */
+.stash-card.is-star .stash-op.starred {
+  opacity: 1;
+  color: var(--accent, #3b82f6);
+}
+.stash-card:hover .stash-op.starred {
+  color: var(--accent, #3b82f6);
+}
+
+/* 拖拽 */
+.stash-card.dragging {
+  opacity: 0.5;
+  cursor: grabbing;
+}
+.stash-card.drop-before::before,
+.stash-card.drop-after::after {
+  content: "";
+  position: absolute;
+  background: var(--accent, #3b82f6);
+}
+.stash-card.drop-before::before {
+  left: -5px;
+  top: 2px;
+  bottom: 2px;
+  width: 2px;
+  border-radius: 2px;
+}
+.stash-card.drop-after::after {
+  right: -5px;
+  top: 2px;
+  bottom: 2px;
+  width: 2px;
+  border-radius: 2px;
+}
+.stash-cards.grid .stash-card.drop-before::before,
+.stash-cards.grid .stash-card.drop-after::after {
+  left: 2px;
+  right: 2px;
+  top: auto;
+  bottom: -5px;
+  width: auto;
+  height: 2px;
+  border-radius: 2px;
+}
+.stash-cards.grid .stash-card.drop-before::before {
+  top: -5px;
+  bottom: auto;
+}
+
+/* 网格下长内容（邮箱/手机号/长句）跨两列，避免断词 */
+.stash-cards.grid .stash-card.wide {
+  grid-column: span 2;
+}
+.stash-cards.grid .stash-card.wide .stash-text {
+  white-space: normal;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  word-break: break-all;
+}
+
+/* ================= 资料夹：图片打码 / 导入类型弹层 ================= */
+.stash-thumb-wrap {
+  position: relative;
+  display: inline-block;
+  max-width: 100%;
+  border-radius: 7px;
+  overflow: hidden;
+}
+.stash-thumb-wrap.masked .stash-thumb {
+  filter: blur(9px) saturate(.75);
+  transform: scale(1.06);
+}
+.stash-thumb-mask {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+  color: #fff;
+  background: rgba(0, 0, 0, 0.30);
+  letter-spacing: .02em;
+}
+.stash-import-types {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 4px;
+}
+.stash-import-type {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.stash-import-type-note {
+  font-size: 10px;
+  color: var(--text-3);
+}

@@ -2,9 +2,9 @@
 
 **Windows 上的剪贴板管理器 + 截图标注 + 贴图 + 企业信息卡片，一个窗口全搞定。**
 
-按 `Win+V` 弹出剪贴板历史，按 `Alt+Q` 截图并标注，截图还能直接贴到桌面当参照，
+按 `Win+V` 弹出剪贴板历史，按 `Win+W` 打开资料夹，按 `Alt+Q` 截图并标注，
 
-企业工商信息可以整理成结构化卡片。所有数据只存在你自己的电脑上，不联网、不上传。
+`Alt+W` / `Alt+E` 直接开信息卡片（窄版 / 宽版）。所有数据只存在你自己的电脑上，不联网、不上传。
 
 
 
@@ -147,9 +147,21 @@ npm run tauri:dev
 
 * `Win+V`：剪贴板历史
 
+* `Win+W`：资料夹
+
+* `Alt+W`：信息卡片（窄版）
+
+* `Alt+E`：信息卡片（宽版）
+
 * `Alt+Q`：截图
 
+* 每个键后面都有独立开关，关掉就不再拦截该组合；`Win+V` 关掉后系统自带面板恢复，重新打开才重新接管
+
 * 窗口上的按钮：贴图、信息卡片、设置
+
+* 托盘右键菜单：打开剪贴板 / 截图 / 信息卡片 / 资料夹 / 设置 / 退出（截图热键关掉后走这里）
+
+五个全局热键都在「设置 → 快捷键」里，可改键、可单独开关，且不允许重复。
 
 这个窗口关掉后，在 PowerShell 里按 `Ctrl+C` 就结束运行。
 
@@ -190,36 +202,48 @@ src-tauri\resources\
 
 ### 第 8 步：打成安装包（想装到桌面自己日常用，或发给别人）
 
-按压缩算法选一条命令：
+只有**一套**安装包，就是 Tauri 自带的 NSIS 向导页：选择安装位置 → 安装 → 完成。没有皮肤，没有自绘窗口。
 
-| 命令 | 压缩算法 | 打包速度 | 安装包体积 | 什么时候用 |
-| --- | --- | --- | --- | --- |
-| `npm run tauri:build` | lzma（默认） | 慢（10～20 分钟） | 最小 | 原来的默认命令，正式发布用 |
-| `npm run tauri:build:fast` | zlib | 快（1～3 分钟） | 中等 | 日常打包，推荐 |
-| `npm run tauri:build:small` | lzma | 慢（10～20 分钟） | 最小 | 明确要用 lzma 时，效果与默认相同 |
-| `npm run tauri:build:none` | none（不压缩） | 极快（几十秒） | 很大（100 MB+） | 临时测试，不在意体积 |
-
-四条命令打出来的软件功能完全一样，区别只在打包耗时和安装包体积。
-默认命令用的是 lzma，压缩率最高但最慢；赶时间就用 `:fast`。
-
-* 第一次会额外下载打包工具（NSIS），需要联网，可能要十几分钟。
-
-* 成功后会打印 `Finished 1 bundle at:` 之类的信息。
-
-* 安装程序在这里：
-
-
-
-```
-D:\InfoCard\src-tauri\target\release\bundle\nsis\InfoCard_2.0.0_x64-setup.exe
+```bash
+npm run release            # tauri build（lzma，包最小）+ 自动复制到桌面
+npm run release:fast       # 同上，压缩换成 zlib，快很多、包略大
+npm run release -- --out "D:\xxx"   # 指定产物目录，默认桌面
 ```
 
-双击它安装：会装到 `C:\InfoCard`，**需要管理员权限**（会弹 UAC 确认）。
+**产物：桌面 `InfoCard_2.0.0_x64_setup.exe`**（单文件，约 730 MB，含 OCR/VLM 模型）。
+不想要桌面副本，直接用底层命令，产物落在 `src-tauri/target/release/bundle/nsis/`：
 
-装完桌面和开始菜单会有 InfoCard 图标，双击就能用，之后不再需要命令行。
+| 命令 | 压缩算法 | 速度 | 产物 |
+| --- | --- | --- | --- |
+| `npm run tauri:build` | lzma（默认） | 慢 | `src-tauri/target/release/bundle/nsis/InfoCard_2.0.0_x64-setup.exe` |
+| `npm run tauri:build:fast` | zlib | 快 | 同上 |
+| `npm run tauri:build:small` | lzma | 慢 | 同上 |
+| `npm run tauri:build:none` | 不压缩 | 极快，包最大 | 同上 |
 
-> 这个 exe 没有做代码签名，Windows 可能提示 "未知发布者"，杀毒软件也可能拦一下，选 "仍要运行 / 允许" 即可。
-> 卸载时程序会问你要不要一并删除剪贴板历史数据，默认保留。
+> `npm run release` 就是在 `tauri build` 外面套了一层"构建完复制到桌面并改名"，没有别的花样。
+
+**界面定制**只有三处，都在 `src-tauri/tauri.conf.json` 的 `bundle.windows.nsis` 里：
+
+| 配置 | 值 | 作用 |
+| --- | --- | --- |
+| `sidebarImage` | `nsis/sidebar.bmp` | 左侧那列侧边图，浅色底 + InfoCard logo（164×314，24 位 BMP） |
+| `installerIcon` | `icons/icon.ico` | 安装包 exe 本身的图标 |
+| `installerHooks` | `nsis/hooks.nsh` | 安装/卸载前的钩子，见下 |
+
+`nsis/hooks.nsh` 干四件事：
+
+1. 安装或卸载前静默结束 `infocard.exe` / `llama-server.exe`，否则覆盖安装会报"无法打开要写入的文件 ... ggml-base.dll"。
+2. **装完只留一个快捷方式**。perMachine 安装时 Tauri 写快捷方式到公共位置（公共桌面、`ProgramData` 开始菜单），而早前自绘版写在当前用户位置，两份指向同一个 exe，桌面上就会多出一个图标。钩子在安装收尾检查公共位置是否已有，有就删掉当前用户位置那两份。
+3. **装完自动打开使用说明书**：`POSTINSTALL` 只打标记，真正打开放在 `.onGUIEnd`，也就是用户点完「完成」、安装向导关闭的那一刻，浏览器才起来，不会被压在安装窗口后面。静默安装（`/S`）跳过。
+4. **卸载前弹一个原生询问框**：是否同时删除剪贴板历史、信息卡片、资料夹。默认按钮是「是」（回车即清数据），选「否」只卸载程序、数据原样保留。删除前会读 `data\custom-root.txt`，你在设置里把数据挪到 D 盘时删的是那个真实目录，不是只删 `C:\InfoCard\data`。卸载时两处快捷方式一起清。
+
+**说明书**：项目根目录的 `InfoCard-使用说明书.html` 会作为 bundle 资源随包装进安装目录，安装完自动用默认浏览器打开；程序里「设置 → 关于 → 打开使用说明」走的也是同一份文件（`commands::open_manual`）。改完说明书要重新打包才会更新到安装包。
+
+想换侧边图：设计稿在 `.preview\sidebar-mock.html`（浏览器打开就能看，改完截图导出为 164×314、24 位 BMP），覆盖 `src-tauri\nsis\sidebar.bmp` 后重新打包。
+注意侧边图别用纯蓝底配蓝 logo，会糊成一片——现在这版是浅色底，logo 的蓝色才跳得出来。
+
+> 安装包没有代码签名，Windows 会提示"未知发布者"，杀毒软件也可能拦一下，选"仍要运行 / 允许"即可。
+> 首次打包会用到 NSIS（`%LOCALAPPDATA%\tauri\NSIS`），已装过就能离线打包。
 
 
 
@@ -278,71 +302,85 @@ Rust 首次编译要 5～15 分钟，属正常；但编译产物 `src-tauri\targ
 
 ### 剪贴板
 
-
-
-* 自动记录复制的文本、图片、文件、链接、代码等 8 类内容
+* 自动记录并分类：文本、富文本 / RTF、图片、文件、链接、网盘分享链接、邮箱、电话、代码、Token，密码类自动归到「敏感信息」
 
 * `Win+V` 全局唤起，光标附近弹出，自动避开任务栏
 
-* 中文全文搜索、按类型筛选、置顶、按日期筛选
+* 中文全文搜索（分词，即输即搜）、按类型筛选、按日期范围筛选、只看收藏
 
-* 单击直接粘贴回原窗口，双击打开编辑器改内容
+* 单击直接粘贴回原窗口，双击打开编辑器，`Ctrl`+左键 打开条目里的链接
 
-* 拖拽条目到桌面或文件夹即可导出
+* 把文件从资源管理器拖进窗口即可导入
 
-* 手机号、身份证、银行卡、密钥默认打码，点眼睛可临时查看
+* 手机号、身份证、银行卡、密码 / Token 默认打码，点眼睛临时查看（只打码显示层，库里是原文）
 
 * 代码条目自动识别是什么语言
 
+### 资料夹
+
+* `Win+W` 直接切到资料夹，和剪贴板共用同一个窗口的另一个源
+
+* 新建：手写，或一次粘多条自动拆成多条
+
+* 导入：批量选图片或文件，也支持直接拖进来
+
+* 分组标签：一次可建多个，把卡片拖到标签上归类
+
+* 批量管理：多选后统一移动或删除，支持全选
+
+* 按图片类型打码（证件照 / 身份证 / 银行卡 / 驾照），默认打码可在设置里关
+
 ### 截图・标注・贴图
 
+* `Alt+Q` 全屏取景、拖框选区，可拖动边缘微调
 
+* 标注工具：选择、画笔、矩形、椭圆、箭头、文字、马赛克（可切模糊）、水印
 
-* `Alt+Q` 截图，可选区域 / 全屏 / 当前窗口
+* 撤销重做（`Ctrl+Z` / `Ctrl+Y`）、调颜色和粗细、选中已有标注后再改
 
-* 矩形、椭圆、直线、箭头、铅笔、荧光笔、马赛克、聚光灯、序号、文字、橡皮擦等标注
+* 长截图：内容超过一屏时滚动自动拼接
 
-* 撤销重做、调色、调透明度和粗细、选中标注后再修改
+* 离线 OCR（14 种语言，可自动判语种），识别结果直接进剪贴板；模型随安装包提供
 
-* 滚动长截图（自动拼接，不需要额外工具）
-
-* 截图可贴到桌面当参照，支持缩放、旋转、翻转、灰度、反色、鼠标穿透
-
-* 离线 OCR（14 种语言）、二维码识别、可选水印、导出 PNG / JPG / PDF
+* 贴图：截图钉在屏幕上置顶显示、不进任务栏，可拖动、滚轮或拖边缩放、调透明度、二次标注，右键可保存为 PNG
 
 ### 信息卡片
 
+* `Alt+W` 直接开窄版、`Alt+E` 直接开宽版，两个热键各自独立可改、可关
 
+* 工商信息、法人、股东、财务、变更记录五段表单，股东与变更记录可加多行
 
-* 工商信息、法人、股东、财务、变更记录五段表单
+* 统一社会信用代码、身份证、电话、持股比例自动校验
 
-* 统一社会信用代码、身份证、电话自动校验和补位
-
-* 卡片搜索、查看、整存
+* 点任意字段即粘贴；宽窄版随时切换
 
 ### 编辑器与导出
 
+* 富文本（所见即所得）与代码（Monaco，按语言高亮）双视图；公式用 KaTeX / MathLive 可视化插入
 
+* 导出 docx（公式是可继续编辑的 OMML）、xlsx、csv、html、md、txt、png、pdf
 
-* 富文本、代码、数学公式三种编辑模式
+* 查找替换（正则 / 整词 / 区分大小写）、`Ctrl`+滚轮 缩放、意外关闭后再打开可恢复草稿
 
-* 导出 Word（公式可继续编辑）、Excel、PDF、HTML
+### 设置里能调的
 
-### 界面
+* 外观：明亮 / 暗色、玻璃或实色材质、7 套内置主题色 + 自定义、三组窗口尺寸——第一组「剪贴板 / 资料夹」共用同一窗口尺寸，信息卡片分窄列、宽版两组（首次安装即为默认值 400×808 / 400×808 / 1180×800；手动拖动窗口会实时把当前尺寸写回配置并记为已保存，设置页数字随之更新；点「恢复默认」只重置所在那一行）
 
+* 背景：4 张内置壁纸或自己的图，可调模糊与蒙版浓度
 
+* 剪贴板：敏感打码、失焦自动收起、`Win+V` 接管、开机自启
 
-* 明暗双主题（宣纸 / 玄墨）、中英双语
+* 快捷键：截图 / 剪贴板 / 资料夹 / 信息卡片窄版 / 宽版共五个键，可改键、每行独立开关（关闭后不再拦截该组合），不允许重复
 
-* 4 张内置壁纸，也可以换成自己的图片
+* 数据目录：默认 `<安装目录>\data`，可改到别的盘，重启生效
 
-* 所有快捷键都能在设置里改
+* 维护：备份导出 / 导入、重建索引、快捷方式图标修复、清空数据
 
-> 仓库根目录的 
+* 关于：打开使用说明（随包安装的那份 HTML）、官网、作者与仓库链接
+
+> 官网是线上页面：按钮显示 `cywl01.github.io/infocard`，实际打开 <https://cywl01.github.io/infocard.html>（带 `.html` 是文件真名，换任何静态托管都能用；GitHub Pages 另外也支持不带扩展名的 `/infocard`）。程序里「关于 → 官网」直接用默认浏览器打开它，不再随包分发本地 HTML。
 >
-> `InfoCard官网.html`
->
->  双击可以在浏览器里看功能总览页。
+> `InfoCard-使用说明书.html` 是面向已安装用户的操作说明，会随包装进安装目录，**点完安装向导的「完成」后用默认浏览器自动打开一次**（覆盖安装同样会弹）。
 
 
 
@@ -356,10 +394,12 @@ Rust 首次编译要 5～15 分钟，属正常；但编译产物 `src-tauri\targ
 
 ```
 npm run tauri:dev          # 开发模式运行（改代码自动热更新）
-npm run tauri:build        # 打安装包（默认 lzma：包最小、最慢）
-npm run tauri:build:fast   # 打安装包（zlib：快，推荐日常用）
-npm run tauri:build:small  # 打安装包（lzma，与默认相同）
-npm run tauri:build:none   # 打安装包（不压缩：最快、包最大）
+npm run release            # 打包 + 复制到桌面：InfoCard_2.0.0_x64_setup.exe（lzma）
+npm run release:fast       # 同上，zlib 压缩，快很多
+npm run tauri:build        # 只打包，不放桌面：bundle\nsis\InfoCard_2.0.0_x64-setup.exe
+npm run tauri:build:fast   # 【底层】同上（zlib，快）
+npm run tauri:build:small  # 【底层】同上（lzma）
+npm run tauri:build:none   # 【底层】同上（不压缩：最快、包最大）
 npm run check              # 类型检查 + 导出校验 + 单元测试
 npm run check:rust         # Rust 后端测试
 npm run check:all          # 两者一起
@@ -368,6 +408,9 @@ tools\环境自检.exe --no-pause    # 环境体检，全通过返回 0，可用
 tools\build-env-check.bat        # 改了自检逻辑后重新编译它
 ```
 
+> 改安装包外观：换 `src-tauri\nsis\sidebar.bmp`（164×314）或 `src-tauri\icons\icon.ico`，然后 `npm run release`。
+> 改安装/卸载行为：动 `src-tauri\nsis\hooks.nsh`（杀进程、卸载时问是否删数据），然后 `npm run release`。
+
 ### 技术栈
 
 
@@ -375,11 +418,11 @@ tools\build-env-check.bat        # 改了自检逻辑后重新编译它
 | 层    | 选型                                                                                                                 |
 | ---- | ------------------------------------------------------------------------------------------------------------------ |
 | 桌面框架 | Tauri 2（多窗口、全局热键、托盘、无边框自绘）                                                                                         |
-| 后端   | Rust：`rusqlite`（SQLite）、`tantivy` + 中文分词（全文检索）、Win32 API（剪贴板 / 窗口 / 键鼠模拟）、`xcap`（屏幕捕获）、`imageproc`（水印）、`rqrr`（二维码） |
+| 后端   | Rust：`rusqlite`（SQLite）、`tantivy` + `cang-jie` / `jieba-rs` 中文分词（全文检索）、`windows` crate（剪贴板 / 窗口 / 键鼠钩子 / Windows Graphics Capture）、`xcap`（屏幕捕获）、`image`（编解码）、`window-vibrancy`（毛玻璃） |
 | OCR  | `paddle-ocr-rs`（PP-OCRv5，静态链接 ONNX Runtime）；VLM 走 llama.cpp sidecar                                                |
 | 前端   | React 18 + TypeScript + Vite 6、Zustand、TipTap 3、Monaco、KaTeX / MathLive、Tailwind                                   |
 | 导出   | `docx`、`exceljs`、`jspdf`、`html-to-image`                                                                           |
-| 打包   | NSIS 安装包（`src-tauri/nsis/installer.nsi` 自定义模板）                                                                     |
+| 打包   | Tauri 自带 NSIS 向导页；侧边图与图标换成品牌素材，行为在 `src-tauri/nsis/hooks.nsh`                                                       |
 
 ### 目录结构
 
@@ -398,14 +441,14 @@ tools\build-env-check.bat        # 改了自检逻辑后重新编译它
 │  ├─ src/                  clipboard / shot / ocr / ocr_vlm / db / search / hotkey …
 │  ├─ resources/            模型目录（**不随仓库分发**，见其 README）
 │  ├─ capabilities/         Tauri 权限声明
-│  ├─ icons/ brand-icons/   应用图标
-│  ├─ nsis/                 NSIS 安装模板
+│  ├─ icons/                应用图标（由 src/assets/brand 生成）
+│  ├─ nsis/                 NSIS 侧边图 sidebar.bmp + 安装/卸载钩子 hooks.nsh
 │  └─ tauri.conf.json       窗口、CSP、打包配置
 ├─ public/                  静态资源（手写模型、壁纸）
-├─ scripts/                 图标生成、KaTeX CSS、导出校验、测试数据
+├─ scripts/                 图标生成、KaTeX CSS、导出校验、dist 打包脚本、测试数据
 ├─ tools/                   环境自检工具（exe + 源码 + 重新编译脚本）
 ├─ patches/                 patch-package 补丁
-├─ InfoCard官网.html         产品介绍页
+├─ InfoCard-使用说明书.html   面向已安装用户的操作说明（随包安装，装完点完成自动打开）
 ├─ THIRD_PARTY_LICENSES.md  第三方组件 / 字体 / 模型 / 图像许可
 ├─ LICENSE-MIT / LICENSE-APACHE
 └─ package.json
@@ -445,11 +488,13 @@ tools\build-env-check.bat        # 改了自检逻辑后重新编译它
 
 
 
-1. **安装根目录（exe 同级）的&#x20;**`data\` —— 默认位置，含 `db\infocard.db`、`index\`、`images\`、`clips\`、`editor\`、`wallpapers\`、`cache\`、`local\`（WebView2 profile）。
+1. **安装根目录（exe 同级）的** `data\` —— 默认位置，含 `db\infocard.db`、`index\`、`images\`、`clips\`、`editor\`、`stash\`、`wallpapers\`、`cache\`、`logs\`、`local\`（WebView2 profile）。
 
 2. **设置里指定的自定义绝对路径** —— 记录在 `data\custom-root.txt`，重启后生效。
 
-从旧版本升级会一次性迁移 `%LOCALAPPDATA%\com.infocard.desktop\data` 的内容，旧目录保留作回滚备份。卸载安装包不会删 `data\`，需要彻底清理请手动删除。
+从旧版本升级会一次性迁移 `%LOCALAPPDATA%\com.infocard.desktop\data` 的内容，旧目录保留作回滚备份。
+
+卸载时会弹原生询问框「是否同时删除本地数据」，默认「是」（回车即删）；想留数据就选「否」，程序卸载、`data\` 原样保留。如果数据挪到过别的盘，卸载会读 `custom-root.txt` 删真实目录。
 
 ### 已知限制
 
@@ -459,9 +504,11 @@ tools\build-env-check.bat        # 改了自检逻辑后重新编译它
 
 * 长截图依赖滚动内容的重叠特征，动画或全屏视频场景可能拼接失败。
 
-* Win+V 会接管系统剪贴板面板，不习惯可在设置里关闭。
+* `Win+V` 会接管系统剪贴板面板，不习惯可在设置里关闭。
 
-* 剪贴板历史默认全部保留，长期使用数据库会增长，可在设置里调整保留天数或清空。
+* 剪贴板历史默认全部保留、没有按时长自动清理，长期使用数据库会变大；定期到「设置 → 维护」做备份或清空。备份文件是**明文** JSON，里面可能有密码和证件照，别放公共网盘。
+
+* 界面只提供中文（代码里保留了英文文案字段，但没有切换入口）。
 
 
 

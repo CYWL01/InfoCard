@@ -1,8 +1,6 @@
 /* =========================================================
-   InfoCard 设置窗口 · 布局原语（2026-11-23 全量重构）
-   材质由 glass-surfaces.css 统一注入；本文件零 !important，只做布局/排版/状态。
-   层级：L1 标题栏 / L2 section（重规格）/ L3 控件（轻规格）/ 布局容器零材质。
-   ========================================================= */
+    InfoCard 设置窗口 · 布局原语
+    ========================================================= */
 
 .settings-window {
   height: 100%;
@@ -13,8 +11,7 @@
   background: transparent;
   color: var(--text-1);
 
-  /* L3 轻玻璃：从全局 token 派生，不改全局默认值。
-     与 L2（fill .34/.16、blur 20/22、radius 24、外投影）拉开明显阶梯。 */
+/* L3 轻玻璃：从全局 token 派生，不改全局默认值；与 L2（fill .34/.16、blur 20/22、radius 24、外投影）拉开明显阶梯 */
   --st-l3-fill: color-mix(in srgb, var(--ds-fill-control) 58%, transparent);
   --st-l3-blur: calc(var(--ds-blur-control) - 2px);
   --st-l3-edge: color-mix(in srgb, var(--ds-edge) 60%, transparent);
@@ -129,6 +126,8 @@
   line-height: var(--ds-lh-caption);
   color: var(--text-3);
   background: transparent;
+/* 避免中文说明折行后最后一行只剩一两个字 */
+  text-wrap: pretty;
 }
 .settings-window .st-palette-row {
   flex-direction: column;
@@ -186,23 +185,68 @@
 
 /* ---------- 动作按钮组：自适应栅格 ---------- */
 .settings-window .st-actions {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  display: flex;
+  flex-wrap: wrap;
   gap: var(--ds-space-3);
   padding: var(--ds-space-2) var(--ds-space-4) var(--ds-space-3);
 }
-.settings-window :is(.st-actions, .st-danger-zone) .btn {
+.settings-window :is(.st-actions, .st-action-row, .st-danger-zone) .btn {
   height: var(--control-height);
   border-radius: var(--st-l3-radius);
   color: var(--text-1);
 }
 .settings-window .st-actions .btn:hover { background: var(--ds-veil); }
+
+/* ---------- 动作行：左侧说明 + 右侧同组按钮（维护区） ----------
+   同一功能的按钮并排放一行：导出/导入、重建/重分类、清缓存/清空；
+   窄窗放不下时整组换到下一行，避免按钮压到说明文字上 */
+.settings-window .st-action-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ds-space-3);
+  padding: var(--ds-space-3);
+  border-radius: var(--ds-radius-control);
+}
+.settings-window .st-action-row:hover { background: var(--ds-veil); }
+.settings-window .st-action-row .st-row-main { flex: 1 1 220px; min-width: 0; }
+.settings-window .st-action-row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--ds-space-2);
+  flex: 0 0 auto;
+  margin-left: auto;
+}
+.settings-window .st-action-row-actions .btn { white-space: nowrap; }
+.settings-window .st-danger-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--ds-space-2);
+  flex: 0 0 auto;
+}
 .settings-window .btn-danger {
   border: 1px solid var(--ds-tone-danger-fg);
   color: var(--ds-tone-danger-fg);
   background: transparent;
 }
 .settings-window .btn-danger:hover { background: var(--ds-tone-danger-bg); }
+/* 危险区：用发丝线与上方常规维护动作隔开，避免误触 */
+.settings-window .st-danger-zone {
+  margin-top: var(--ds-space-2);
+  padding-top: var(--ds-space-4);
+  border-top: 1px solid var(--ds-edge);
+  border-radius: 0;
+}
+.settings-window .st-danger-zone:hover { background: transparent; }
+/* 版本号等只读值：等宽数字，弱化颜色 */
+.settings-window .st-about-version {
+  font-size: var(--ds-fs-body);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-2);
+}
 
 /* ---------- 快捷键：键帽槽透明，只有键帽本体立体 ---------- */
 .settings-window .st-shortcut + .st-shortcut { border-top: 1px solid var(--ds-edge); border-radius: 0; }
@@ -259,7 +303,7 @@
   color: var(--text-3);
 }
 
-/* ---------- 选择卡：配色/背景共用一套 L3 玻璃，active 靠描边+对勾 ---------- */
+/* ---------- 选择卡：配色/背景共用一套 L3 玻璃，active 靠描边与对勾 ---------- */
 .settings-window :is(.st-palette-card, .st-bg-card, .ds-choice-card) {
   position: relative;
   display: flex;
@@ -367,8 +411,8 @@
   box-sizing: border-box;
   min-height: 44px;
   display: flex;
+  flex-wrap: wrap;
   gap: var(--ds-space-2);
-  overflow-x: auto;
   padding: var(--ds-space-2);
   margin-bottom: var(--ds-space-3);
   border-radius: var(--ds-radius-nav);
@@ -572,7 +616,7 @@
   user-select: text;
 }
 
-/* v4 备份：可选导出面板 + 说明文案 */
+/* v4 备份：可选导出范围 + 说明文案 */
 .settings-window .st-backup-panel {
   margin: var(--ds-space-2) var(--ds-space-3);
   padding: var(--ds-space-3);
@@ -608,7 +652,7 @@
 .settings-window .st-backup-last { margin-top: 4px; }
 .settings-window .st-backup-warn { color: #d97706; }
 
-/* V4 窗口尺寸：三态平铺 */
+/* V4 窗口尺寸：三态平衡 */
 .settings-window .st-winsize { display: flex; flex-direction: column; gap: var(--ds-space-2, 8px); width: 100%; }
 .settings-window .st-winsize-row {
   display: flex; align-items: center; flex-wrap: wrap;
@@ -631,4 +675,1271 @@
 }
 .settings-window .st-winsize-field i { font-style: normal; opacity: .7; }
 .settings-window .st-winsize-def { color: var(--text-2); font-size: var(--ds-fs-caption); opacity: .8; }
+/* 预设尺寸三态标记：默认值 / 已保存 / 跟随拖动 */
+.settings-window .st-winsize-state {
+  font-size: 11px; line-height: 1; padding: 4px 8px; border-radius: 20px;
+  border: 1px solid var(--ds-border, rgba(127,127,127,.35));
+  color: var(--text-2); white-space: nowrap;
+}
+.settings-window .st-winsize-state.is-saved {
+  color: #0A6CF1; border-color: rgba(10,108,241,.28); background: rgba(10,108,241,.07);
+}
 .settings-window .btn-sm { padding: 3px 10px; font-size: var(--ds-fs-caption); }
+
+/* =========================================================
+   2026-12 设置页双栏重构（macOS 系统设置结构）
+   左：分组侧边栏（通用 / 功能 / 系统）；右：单分区内容区
+   去掉顶部横排分类 chip 与官网大横幅，减少一屏内的信息密度
+   ========================================================= */
+.settings-window .st-body {
+  display: grid;
+  grid-template-columns: 186px minmax(0, 1fr);
+  gap: 0;
+  padding: 0;
+  margin-top: var(--ds-space-2);
+  overflow: hidden;
+}
+
+/* ---------- 侧边栏：分组标题 + 30px 行高，选中为实心强调色 ---------- */
+.st-sidebar {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 4px 8px 8px;
+  box-sizing: border-box;
+  overflow-y: auto;
+  border-right: 1px solid var(--ds-edge);
+  background: transparent;
+  scrollbar-width: none;
+}
+.st-sidebar::-webkit-scrollbar { display: none; }
+.st-sidebar-groups { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 2px; }
+.st-nav-group { display: flex; flex-direction: column; }
+.st-nav-group-title {
+  padding: 12px 10px 4px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--text-3);
+  user-select: none;
+}
+.st-nav-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 30px;
+  padding: 0 9px;
+  box-sizing: border-box;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-1);
+  font: inherit;
+  font-size: var(--ds-fs-label);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+.st-nav-item:hover { background: var(--ds-veil); }
+.st-nav-item.is-active { background: var(--active-bg); color: var(--active-fg); }
+.st-nav-item.is-active .st-nav-icon { opacity: 1; }
+.st-nav-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  flex: none;
+  opacity: 0.86;
+}
+.st-nav-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.st-sidebar-foot {
+  flex: none;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--ds-edge);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.st-sidebar-sign {
+  padding: 4px 10px 2px;
+  font-size: 11px;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+}
+
+/* ---------- 内容区：单分区，最大 600px 居中，滚动独立 ---------- */
+.st-pane {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.st-pane-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--ds-space-4) var(--ds-space-5) var(--ds-space-7) var(--ds-space-4);
+  scrollbar-width: thin;
+}
+.st-pane-inner {
+  max-width: 600px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--ds-section-gap);
+}
+/* 单分区下分区标题即页面标题：去掉全大写小字，改成清晰的 15px 标题 */
+.settings-window .st-section-title {
+  padding: var(--ds-space-2) var(--ds-space-4) var(--ds-space-3);
+  margin: 0 var(--ds-space-2) var(--ds-space-2);
+  border-bottom: 1px solid var(--ds-edge);
+  font-size: 15px;
+  line-height: 1.4;
+  font-weight: var(--ds-fw-semibold);
+  letter-spacing: 0;
+  color: var(--text-1);
+}
+/* 单分区里分区不再需要滚动定位偏移 */
+.settings-window .st-section { scroll-margin-top: 0; }
+
+/* 实色：侧边栏用 macOS 工具栏灰，与内容面板拉开层次 */
+html[data-surface="solid"] .settings-window .st-sidebar {
+  background: var(--solid-nav);
+  border-right-color: var(--solid-edge);
+}
+
+/* 窄窗（<760px）收紧侧边栏与内容内边距，避免文字被挤压 */
+@media (max-width: 760px) {
+  .settings-window .st-body { grid-template-columns: 158px minmax(0, 1fr); }
+  .st-pane-scroll { padding: 12px 16px 24px; }
+  .st-nav-item { height: 28px; padding: 0 8px; gap: 6px; }
+}
+
+/* =========================================================
+   2026-12 控件语言统一（单一：macOS 系统设置）
+   此前同屏混用了三套：macOS 分组 + iOS 胶囊/对勾分段 + Windows 原生表单
+   统一后：分组标题在卡片外；6px 高控件、8px 圆角；按钮为系统灰填充；
+   分段 = 灰底 + 白滑块（无对勾）；输入框去掉微调箭头；开关 40×24
+   ========================================================= */
+.settings-window {
+  --st-fill: color-mix(in srgb, var(--text-1) 9%, transparent);
+  --st-fill-hover: color-mix(in srgb, var(--text-1) 14%, transparent);
+  --st-field-edge: rgba(0, 0, 0, .12);
+  --st-field: #FFFFFF;
+  --st-thumb: #FFFFFF;
+}
+html[data-theme="dark"] .settings-window {
+  --st-field-edge: rgba(255, 255, 255, .14);
+  --st-field: #1E1E20;
+  --st-thumb: #5E5E63;
+}
+
+/* ---------- 分组：标题在卡片外 ---------- */
+.settings-window .st-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 0;
+}
+.settings-window .st-section-title {
+  margin: 0;
+  padding: 0 4px;
+  border: 0;
+  font-size: 12px;
+  line-height: 1.4;
+  font-weight: 600;
+  letter-spacing: .01em;
+  color: var(--text-2);
+}
+.settings-window .st-section-card {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: 10px;
+  border: 1px solid var(--ds-edge);
+}
+.settings-window .st-section-card > * + * { border-top: 1px solid var(--ds-edge); }
+
+/* ---------- 行：等高紧凑，发丝线分隔（不再自带圆角和分隔线） ---------- */
+.settings-window .st-section-card :is(.st-row, .st-glass-row, .st-action-row, .st-shortcut, .st-danger-zone, .st-wm-default, .st-wm-item, .st-palette-row) {
+  min-height: 40px;
+  padding: 10px 12px;
+  border-radius: 0;
+  box-sizing: border-box;
+}
+.settings-window .st-palette-row { padding: 12px; margin-top: 0; }
+.settings-window .st-danger-zone { margin-top: 0; }
+
+.settings-window .st-row-label { font-size: 13px; font-weight: 500; }
+.settings-window .st-row-sub { font-size: 11px; }
+
+/* ---------- 按钮：系统灰填充 + 蓝主按钮，8px 圆角 ---------- */
+.settings-window .btn,
+.settings-window .st-actions .btn,
+.settings-window .st-action-row .btn,
+.settings-window .st-danger-zone .btn {
+  height: 26px;
+  min-height: 26px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  box-shadow: none;
+  color: var(--text-1);
+}
+.settings-window .btn:active { transform: none; }
+.settings-window .btn-primary {
+  background: var(--accent);
+  color: var(--active-fg);
+}
+.settings-window .btn-primary:hover {
+  background: color-mix(in srgb, var(--accent) 86%, #000);
+  box-shadow: none;
+}
+.settings-window .btn-secondary {
+  background: var(--st-fill);
+  color: var(--text-1);
+  border: 0;
+}
+.settings-window .btn-secondary:hover {
+  background: var(--st-fill-hover);
+  box-shadow: none;
+}
+.settings-window .btn-danger {
+  background: color-mix(in srgb, var(--err) 12%, transparent);
+  color: var(--err);
+  border: 0;
+}
+.settings-window .btn-danger:hover {
+  background: color-mix(in srgb, var(--err) 18%, transparent);
+  box-shadow: none;
+}
+.settings-window .btn-sm { height: 26px; padding: 0 10px; font-size: 12px; }
+
+/* ---------- 分段控件：灰底凹槽 + 白滑块 ---------- */
+.settings-window .st-seg {
+  height: 28px;
+  padding: 2px;
+  gap: 2px;
+  border-radius: 7px;
+  background: var(--st-fill);
+  border: 0;
+}
+.settings-window .st-seg-btn {
+  height: 24px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 12px;
+  font-weight: 500;
+  gap: 4px;
+}
+.settings-window .st-seg-btn:hover { color: var(--text-1); }
+.settings-window .st-seg-btn.active {
+  background: var(--st-thumb);
+  color: var(--text-1);
+  border: 0;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, .14), 0 0 0 .5px rgba(0, 0, 0, .05);
+}
+
+/* ---------- 输入框：26/28 高，6px 圆角，去掉 Windows 微调箭头 ---------- */
+.settings-window input[type="number"]::-webkit-outer-spin-button,
+.settings-window input[type="number"]::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+.settings-window input[type="number"] { -moz-appearance: textfield; }
+.settings-window :is(.st-input, .select-field-trigger, .st-select) {
+  height: 28px;
+  border-radius: 6px;
+  border: 1px solid var(--st-field-edge);
+  background: var(--st-field);
+  box-shadow: none;
+}
+.settings-window .st-winsize-row {
+  padding: 8px 12px;
+  background: transparent;
+  border-radius: 0;
+}
+.settings-window .st-winsize-field { gap: 6px; font-size: 11px; }
+.settings-window .st-winsize-field input {
+  width: 64px;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--st-field-edge);
+  border-radius: 6px;
+  background: var(--st-field);
+  color: var(--text-1);
+  font-size: 12px;
+}
+
+/* ---------- 开关：macOS 尺寸与配色 ---------- */
+.settings-window .switch {
+  width: 40px;
+  height: 24px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--st-fill);
+  box-shadow: none;
+}
+.settings-window .switch i {
+  top: 2px;
+  left: 2px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #FFFFFF;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, .2);
+}
+.settings-window .switch.on {
+  background: var(--accent);
+  border-color: transparent;
+  box-shadow: none;
+}
+.settings-window .switch.on i { left: 18px; background: #FFFFFF; }
+
+/* ---------- 配色/背景选择卡：10px 圆角，选中 1px 强调描边 ---------- */
+.settings-window :is(.st-palette-card, .st-bg-card, .ds-choice-card) {
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--ds-edge);
+  border-radius: 10px;
+  background: transparent;
+}
+.settings-window :is(.st-palette-card, .st-bg-card, .ds-choice-card):hover { border-color: var(--st-fill-hover); }
+.settings-window :is(.st-palette-card, .st-bg-card, .ds-choice-card).active {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+  background: color-mix(in srgb, var(--accent) 6%, transparent);
+}
+.settings-window .st-palette-grid {
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 8px;
+  margin-top: 8px;
+}
+.settings-window .st-palette-swatches i { height: 12px; border-radius: 3px; }
+.settings-window .st-palette-desc { font-size: 11px; }
+
+/* 侧栏条目：macOS 6px 圆角、30px 行高 */
+.st-nav-item { border-radius: 6px; }
+
+/* 卡片标题行与内容之间的呼吸（关于/维护等短分区） */
+.settings-window .st-section-card > :first-child { border-top: 0; }
+
+/* 玻璃主题下材质注入带 !important，这里对统一后的控件做同层覆盖 */
+html[data-theme] .settings-window .st-seg {
+  background: var(--st-fill) !important;
+  border: 0 !important;
+  border-radius: 7px !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+html[data-theme] .settings-window .st-seg-btn.active {
+  border-color: transparent !important;
+  background: var(--st-thumb) !important;
+}
+html[data-theme] .settings-window :is(.st-input, .select-field-trigger, .st-select) {
+  background: var(--st-field) !important;
+  border: 1px solid var(--st-field-edge) !important;
+  border-radius: 6px !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+html[data-theme] .settings-window .btn-secondary {
+  background: var(--st-fill) !important;
+  border: 0 !important;
+}
+html[data-theme] .settings-window .btn-danger {
+  background: color-mix(in srgb, var(--err) 12%, transparent) !important;
+  border: 0 !important;
+}
+html[data-theme] .settings-window .btn-primary {
+  background: var(--accent) !important;
+  border: 0 !important;
+}
+
+/* 隐藏分区：display:flex 会盖掉 [hidden] 的 display:none，必须显式关掉，否则所有分区会堆在同一个滚动区里 */
+.settings-window .st-section[hidden] { display: none !important; }
+
+/* 残留的私有控件样式，归一到同一套按钮/输入规格 */
+.settings-window .st-ocr-links button {
+  height: 26px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 6px;
+  background: var(--st-fill);
+  color: var(--text-1);
+  font-size: 12px;
+}
+.settings-window .st-ocr-links button:hover { background: var(--st-fill-hover); color: var(--text-1); }
+.settings-window .st-shortcut-reset {
+  height: 26px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 6px;
+  background: var(--st-fill);
+  color: var(--text-2);
+  font-size: 12px;
+  font-weight: 500;
+}
+.settings-window .st-shortcut-reset:hover { background: var(--st-fill-hover); color: var(--text-1); }
+.settings-window .st-data-root {
+  border: 1px solid var(--st-field-edge);
+  border-radius: 6px;
+  background: var(--st-field);
+}
+.settings-window .st-backup-note,
+.settings-window .st-backup-panel {
+  border-radius: 8px;
+}
+
+/* =========================================================
+   结构：顶栏贴边，左侧分组导航 + 右侧一整块连续滚动内容
+   主体从顶栏下沿直接开始，不再留浮层间隙
+   ========================================================= */
+
+/* ---------- 顶栏：贴边、不浮动、只有标题与关闭 ---------- */
+.settings-window .st-titlebar {
+  margin: 0 !important;
+  padding: 0 12px 0 18px !important;
+  min-height: 48px;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  border-bottom: 1px solid var(--ds-edge) !important;
+  gap: 8px;
+}
+.settings-window .st-titlebar .st-title {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+/* 主体从顶栏下沿直接开始，不再留浮层间隙 */
+.settings-window .st-body {
+  margin-top: 0 !important;
+  padding: 0 !important;
+}
+
+/* ---------- 内容区：一整块，连续滚动 ---------- */
+.st-pane-scroll {
+  padding: 0;
+}
+.st-pane-inner {
+  max-width: 680px;
+  margin: 0 auto;
+  padding: 20px 28px 56px 24px;
+  display: block;
+}
+.st-pane-scroll { scroll-behavior: smooth; }
+
+/* 分区：不再是卡片，只是连续内容里的一段 */
+.settings-window .st-section {
+  display: block;
+  padding: 0 0 8px;
+  margin: 0 0 26px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  scroll-margin-top: 8px;
+}
+.settings-window .st-section:last-of-type { margin-bottom: 0; }
+
+/* 分区头：大标题 + 一行说明 */
+.settings-window .st-section-head {
+  padding: 2px 4px 10px;
+}
+.settings-window .st-section-title {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  font-size: 18px;
+  line-height: 1.3;
+  font-weight: 600;
+  letter-spacing: 0;
+  color: var(--text-1);
+}
+.settings-window .st-section-desc {
+  margin: 4px 0 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-3, color-mix(in srgb, var(--text-1) 52%, transparent));
+}
+
+/* 组小标题：与上一组之间留 12px，浅灰小字 */
+.settings-window .st-group-title {
+  margin-top: 12px;
+  padding: 0 4px 6px;
+  border-top: 0 !important;
+  font-size: 12px;
+  line-height: 1.4;
+  font-weight: 600;
+  color: var(--text-3, color-mix(in srgb, var(--text-1) 52%, transparent));
+}
+.settings-window .st-section-head + .st-group-title { margin-top: 0; }
+
+/* 行：通栏发丝线分隔，不再有卡片圆角与内缩 */
+.settings-window .st-section > * + * {
+  border-top: 1px solid var(--ds-edge);
+}
+.settings-window .st-section > :is(.st-group-title, .st-section-head) { border-top: 0 !important; }
+.settings-window .st-section > :is(.st-row, .st-glass-row, .st-action-row, .st-shortcut, .st-danger-zone, .st-wm-default, .st-wm-item, .st-palette-row, .toggle-row) {
+  min-height: 40px;
+  padding: 10px 4px;
+  border-radius: 0;
+  box-sizing: border-box;
+}
+.settings-window .st-section > .st-palette-row { padding: 12px 4px; }
+.settings-window .st-section > .st-danger-zone { margin: 0; }
+.settings-window .st-section :is(.st-row, .st-glass-row, .st-action-row, .st-shortcut):hover {
+  background: transparent;
+}
+
+/* 其它自带块的间距归零，交给发丝线 */
+.settings-window .st-wm-form,
+.settings-window .st-bg-gallery,
+.settings-window .st-bg-grid,
+.settings-window .st-wm-list,
+.settings-window .st-data-root,
+.settings-window .st-backup-panel,
+.settings-window .st-backup-note {
+  padding-left: 4px;
+  padding-right: 4px;
+}
+
+/* 侧栏：与内容同底，只有一条分隔线 */
+.st-sidebar {
+  border-right: 1px solid var(--ds-edge) !important;
+}
+.st-nav-item {
+  border-radius: 6px;
+}
+
+/* 顶栏在两种材质下都必须贴边：去掉玻璃/实色注入的整圈描边、圆角与外投影 */
+html[data-theme] .settings-window .st-titlebar,
+html[data-surface="solid"] .settings-window .st-titlebar {
+  margin: 0 !important;
+  border: 0 !important;
+  border-bottom: 1px solid var(--ds-edge) !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+}
+
+/* 旧样式里 `.settings-window .st-section` 被当作卡片上色（含调色板变体），这里强制还原为透明段落 */
+.settings-window .st-section {
+  background: transparent !important;
+  background-image: none !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  border-radius: 0 !important;
+}
+
+/* 滚动容器是 flex 纵向布局，内容块必须禁止收缩，否则超长内容会被压扁而无法滚动 */
+.st-pane-inner { flex: 0 0 auto; }
+
+/* =========================================================
+   问题：水印分区里 SelectField 的 width:100% 撑满，把左侧标签列压到最小内容宽，
+   出现「默认水印资源」这种竖排折字。统一：标签列自适应且不折行，
+   右侧控件按内容宽度、不抢空间。
+   ========================================================= */
+.settings-window .st-row,
+.settings-window .st-action-row {
+  gap: 16px;
+}
+.settings-window .st-row .st-row-main {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.settings-window .st-row .st-row-label,
+.settings-window .st-action-row .st-row-label {
+  white-space: nowrap;
+  line-height: 1.4;
+}
+.settings-window .st-row .st-row-sub {
+  line-height: 1.5;
+  text-wrap: pretty;
+}
+/* 行内右侧控件不允许撑满整行 */
+.settings-window .st-row > :not(.st-row-main) {
+  flex: 0 0 auto;
+  max-width: 52%;
+}
+.settings-window .st-row .select-field-trigger {
+  width: 200px;
+  min-width: 180px;
+  max-width: 260px;
+}
+/* 中文标签的字距与大标题、小标题统一 */
+.settings-window .st-row-label { letter-spacing: 0; }
+
+/* =========================================================
+   2026-12-02 设置页：分区独立显示 + 水印资源改版
+   ========================================================= */
+
+/* 左侧点哪个分区，右侧只显示哪个（不再整页连续滚动） */
+.settings-window .st-pane-inner > .st-section { display: none; }
+.settings-window .st-pane-inner[data-active="st-appearance"] > #st-appearance,
+.settings-window .st-pane-inner[data-active="st-bg"] > #st-bg,
+.settings-window .st-pane-inner[data-active="st-clipboard"] > #st-clipboard,
+.settings-window .st-pane-inner[data-active="st-ocr"] > #st-ocr,
+.settings-window .st-pane-inner[data-active="st-watermark"] > #st-watermark,
+.settings-window .st-pane-inner[data-active="st-shortcuts"] > #st-shortcuts,
+.settings-window .st-pane-inner[data-active="st-data"] > #st-data,
+.settings-window .st-pane-inner[data-active="st-maintenance"] > #st-maintenance,
+.settings-window .st-pane-inner[data-active="st-about"] > #st-about {
+  display: block;
+}
+.settings-window .st-pane-inner > .st-section { margin-bottom: 0; }
+
+/* 水印资源：添加区并入「资源列表」，列表改为卡片网格 */
+.settings-window .st-wm-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 4px;
+  border-top: 0 !important;
+}
+.settings-window .st-wm-tools .st-input {
+  flex: 0 1 200px;
+  width: 200px;
+  min-width: 150px;
+  height: 30px;
+}
+.settings-window .st-wm-add {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 12px;
+  border: 1px solid var(--ds-edge);
+  border-radius: 8px;
+  background: var(--ds-fill-control);
+  color: var(--text-1);
+  font: inherit;
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.settings-window .st-wm-add:hover { background: var(--surface-hover); }
+.settings-window .st-wm-add:disabled { opacity: .45; cursor: not-allowed; }
+.settings-window .st-wm-add.is-busy { opacity: .55; pointer-events: none; }
+
+.settings-window .st-wm-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(272px, 1fr));
+  gap: 10px;
+  padding: 2px 4px 8px;
+  border-top: 0 !important;
+}
+.settings-window .st-wm-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 10px;
+  border: 1px solid var(--ds-edge);
+  border-radius: 10px;
+  background: var(--ds-fill-control);
+  transition: border-color .15s, box-shadow .15s;
+}
+.settings-window .st-wm-card:hover {
+  border-color: color-mix(in srgb, var(--accent, #0a84ff) 30%, var(--ds-edge));
+  box-shadow: 0 2px 10px rgba(16, 24, 40, .06);
+}
+.settings-window .st-wm-card.is-default {
+  border-color: color-mix(in srgb, var(--accent, #0a84ff) 46%, var(--ds-edge));
+  background: color-mix(in srgb, var(--accent, #0a84ff) 6%, var(--ds-fill-control));
+}
+.settings-window .st-wm-thumb {
+  width: 52px;
+  height: 52px;
+  flex: none;
+  border-radius: 8px;
+  background-color: #f1f2f5;
+  background-image:
+    linear-gradient(45deg, #e6e8ec 25%, transparent 25%, transparent 75%, #e6e8ec 75%),
+    linear-gradient(45deg, #e6e8ec 25%, transparent 25%, transparent 75%, #e6e8ec 75%);
+  background-size: 12px 12px;
+  background-position: 0 0, 6px 6px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  color: var(--text-2);
+}
+.settings-window .st-wm-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  background: transparent;
+}
+.settings-window .st-wm-thumb-text {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--ds-fill-transient);
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text-2);
+}
+.settings-window .st-wm-meta { flex: 1; min-width: 0; }
+.settings-window .st-wm-name {
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.4;
+  color: var(--text-1);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.settings-window .st-wm-kind {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 2px;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--text-3, color-mix(in srgb, var(--text-1) 52%, transparent));
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.settings-window .st-wm-badge {
+  flex: none;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--accent, #0a84ff) 12%, transparent);
+  color: var(--accent, #0a84ff);
+  font-size: 10px;
+  line-height: 16px;
+}
+.settings-window .st-wm-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+}
+.settings-window .st-wm-empty {
+  border-top: 0 !important;
+  margin: 0 4px 6px;
+}
+
+/* =========================================================
+   所有分区共用一套几何：左标签列 13px/500；右控件列固定；
+   行内 10px/4px，行间通栏发丝线；开关 / 滑块 / 动作 / 危险 / 快捷键
+   都复用 .st-row，只有右侧内容不同。
+   ========================================================= */
+.settings-window .st-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  width: 100%;
+  min-height: 40px;
+  box-sizing: border-box;
+  padding: 10px 4px;
+  margin: 0;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  text-align: left;
+  font: inherit;
+  color: inherit;
+  cursor: default;
+}
+
+/* 整行可点的行（开关、快捷键）：去掉按钮默认外观 */
+.settings-window button.st-row {
+  appearance: none;
+  cursor: pointer;
+}
+.settings-window .st-row:hover { background: transparent; }
+
+.settings-window .st-row .st-row-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.settings-window .st-row .st-row-label {
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.4;
+  color: var(--text-1);
+  letter-spacing: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.settings-window .st-row .st-row-sub {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--text-3, color-mix(in srgb, var(--text-1) 52%, transparent));
+  text-wrap: pretty;
+}
+
+.settings-window .st-row .st-row-control {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex: 0 0 auto;
+  max-width: 52%;
+}
+
+/* 右列控件统一宽度：下拉 / 输入 一律 200px，右边缘对齐 */
+.settings-window .st-row .st-row-control .select-field-trigger,
+.settings-window .st-row .st-row-control .st-select,
+.settings-window .st-row .st-row-control .st-input {
+  width: 200px;
+  min-width: 200px;
+  max-width: 200px;
+  flex: 0 0 auto;
+}
+
+/* 滑块行：右侧固定 240px，数值右对齐且等宽数字 */
+.settings-window .st-row-slider .st-row-control {
+  width: 240px;
+  max-width: 240px;
+  gap: 10px;
+}
+.settings-window .st-row-slider .glass-range {
+  flex: 1 1 auto;
+  width: auto;
+  min-width: 0;
+}
+.settings-window .st-row-slider .st-slider-value {
+  flex: 0 0 44px;
+  text-align: right;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-2);
+}
+
+/* 动作 / 危险行：按钮组右对齐、可换行，与标签严格同一条基线 */
+.settings-window .st-row-actions .st-row-control,
+.settings-window .st-row-danger .st-row-control {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  max-width: 62%;
+}
+.settings-window .st-row-danger .st-row-label { color: var(--danger, #ff453a); }
+
+/* 快捷键行：标签位置放键帽，说明作为副标题，右侧「恢复默认」 */
+.settings-window .st-row-keys .st-row-label {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  overflow: visible;
+}
+.settings-window .st-kbd-set { display: inline-flex; gap: 4px; }
+.settings-window .st-row-keys .st-shortcut-hint {
+  font-size: 12px;
+  color: var(--text-3);
+  margin-right: 4px;
+}
+.settings-window .st-row-keys .st-shortcut-reset {
+  height: 26px;
+  padding: 0 10px;
+  border-radius: var(--st-l3-radius);
+  font-size: 12px;
+  color: var(--text-2);
+  background: transparent;
+  border: 1px solid transparent;
+  cursor: pointer;
+}
+.settings-window .st-row-keys .st-shortcut-reset:hover {
+  color: var(--text-1);
+  background: var(--st-fill-hover);
+}
+
+/* 堆叠行（窗口尺寸 / 主题色）：同一外壳，标签在上、内容占满整行 */
+.settings-window .st-row.is-stack {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+  padding: 12px 4px;
+}
+.settings-window .st-row.is-stack .st-row-label { white-space: normal; }
+.settings-window .st-row.is-stack .st-row-control {
+  width: 100%;
+  max-width: none;
+  justify-content: flex-start;
+}
+.settings-window .st-row.is-stack .st-row-control > * { max-width: 100%; }
+
+/* 分区内裸块（图库、网格、工具条、备份面板）与行同内缩、同样式分隔 */
+.settings-window .st-section > .st-bg-grid,
+.settings-window .st-section > .st-bg-gallery,
+.settings-window .st-section > .st-wm-tools,
+.settings-window .st-section > .st-wm-grid,
+.settings-window .st-section > .st-wm-empty,
+.settings-window .st-section > .st-backup-panel {
+  padding: 12px 4px;
+  box-sizing: border-box;
+}
+.settings-window .st-section > .st-actions {
+  padding: 10px 4px 12px;
+  gap: 8px;
+}
+
+/* OCR 外链按钮与其它右列控件同宽 */
+.settings-window .st-row .st-ocr-links { display: inline-flex; gap: 6px; }
+.settings-window .st-row .st-ocr-links button {
+  height: 30px;
+  padding: 0 10px;
+  border-radius: var(--st-l3-radius);
+}
+
+/* 行间发丝线：统一行系统里行自带 border 被清零，这里重新给出分隔规则 */
+.settings-window .st-section > .st-row,
+.settings-window .st-section > .st-row-actions,
+.settings-window .st-section > .st-row-danger {
+  border-top: 1px solid var(--ds-edge);
+}
+/* 小标题 / 分区大标题下不打线，标题自己承担分组 */
+.settings-window .st-section > :is(.st-section-head, .st-group-title) + .st-row {
+  border-top: 0;
+}
+
+/* =========================================================
+   左列（标签 + 说明）占剩余宽度，右列固定 260px。
+   所有行共用两条竖网格线：标签左对齐、控件左对齐且同宽，
+   垂直方向按 24px 栅格（行内 10/12px、组间 12px）。
+   ========================================================= */
+.settings-window .st-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--st-col, 260px);
+  column-gap: 16px;
+  align-items: center;
+  padding: 12px 4px;
+  min-height: 44px;
+}
+.settings-window .st-row .st-row-control {
+  width: 100%;
+  max-width: none;
+  justify-content: flex-start;
+  gap: 8px;
+}
+/* 右列控件一律占满整列，左右边缘都对到网格线 */
+.settings-window .st-row .st-row-control > .st-seg,
+.settings-window .st-row .st-row-control .select-field-trigger,
+.settings-window .st-row .st-row-control .st-select,
+.settings-window .st-row .st-row-control .st-input,
+.settings-window .st-row .st-row-control .st-ocr-links,
+.settings-window .st-row .st-row-control .st-bg-actions {
+  width: 100%;
+  min-width: 0;
+  max-width: none;
+}
+.settings-window .st-row .st-row-control .st-seg { display: flex; }
+.settings-window .st-row .st-row-control .st-seg-btn { flex: 1 1 0; justify-content: center; }
+.settings-window .st-row .st-row-control .st-bg-actions { justify-content: flex-start; }
+
+/* 滑块：滑块占满右列，数值固定在列尾 */
+.settings-window .st-row-slider .st-row-control { width: 100%; max-width: none; }
+.settings-window .st-row-slider .st-slider-value { flex: 0 0 44px; }
+
+/* 动作 / 危险行：按钮同列、左对齐换行，不再各自贴边 */
+.settings-window .st-row-actions .st-row-control,
+.settings-window .st-row-danger .st-row-control {
+  width: 100%;
+  max-width: none;
+  flex-wrap: wrap;
+  justify-content: flex-start;
+}
+.settings-window .st-row-danger .st-row-control > .btn-danger { margin-left: auto; }
+
+/* 快捷键行：说明在左列，右列是「键帽 + 恢复默认」同一组（不再留一格空白） */
+.settings-window .st-row-keys .st-row-control { width: 100%; max-width: none; }
+.settings-window .st-kbd-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.settings-window .st-kbd-line .st-kbd-btn { flex: 0 0 auto; min-width: 0; }
+.settings-window .st-kbd-line .st-shortcut-reset { flex: 0 0 auto; margin-left: 0; }
+/* 键帽行的启用开关：与键帽同一行垂直居中，点开关即启停该热键 */
+.settings-window .st-kbd-line .st-kbd-switch { flex: 0 0 auto; margin-right: var(--ds-space-2); cursor: pointer; }
+.settings-window .st-kbd-btn.is-off { opacity: .45; }
+.settings-window .st-shortcut-reset:disabled { color: var(--text-3); cursor: default; }
+.settings-window .st-shortcut-hint { margin: var(--ds-space-2) 0 0; color: var(--text-3); font-size: var(--ds-fs-label); }
+
+/* 堆叠行：单列网格，标签在上，内容从同一左网格线开始、占满整行 */
+.settings-window .st-row.is-stack {
+  grid-template-columns: minmax(0, 1fr);
+  row-gap: 10px;
+  padding: 12px 4px;
+}
+.settings-window .st-row.is-stack .st-row-control {
+  width: 100%;
+  max-width: none;
+  justify-content: flex-start;
+}
+
+/* 窄窗兜底：面板过窄时右列跟着收，避免标签被压成竖排 */
+@media (max-width: 700px) {
+  .settings-window .st-row { grid-template-columns: minmax(0, 1fr) minmax(0, 200px); }
+}
+
+/* 备份说明块：与行同一网格，不再自成一张卡 */
+.settings-window .st-backup-note {
+  padding: 12px 4px;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  border-radius: 0;
+  font-size: 11.5px;
+  line-height: 1.6;
+  color: var(--text-3);
+}
+.settings-window .st-backup-note strong { color: var(--text-1); font-weight: 500; }
+
+/* =========================================================
+   1) 分区不再有标题与说明，内容从第一条网格线开始
+   2) 所有直接子块（行、工具条、图库、卡片网格、备份面板…）
+      左右一律不内缩、不外加边距，全部贴齐容器同一条左/右竖线
+   3) 垂直节奏统一：每块上 12px，块与块之间一条通栏发丝线
+   ========================================================= */
+.settings-window .st-section-head,
+.settings-window .st-section-title,
+.settings-window .st-section-desc { display: none !important; }
+
+.settings-window .st-pane-inner {
+  padding: 8px 28px 40px 24px;
+}
+
+.settings-window .st-pane-inner > .st-section {
+  margin: 0 !important;
+  padding: 0 !important;
+}
+
+.settings-window .st-section > * {
+  margin: 0 !important;
+  padding: 12px 0 !important;
+  width: 100%;
+  box-sizing: border-box;
+  border-radius: 0 !important;
+  border-left: 0 !important;
+  border-right: 0 !important;
+  border-bottom: 0 !important;
+  border-top: 1px solid var(--ds-edge);
+}
+
+/* 第一块不画线；标签/小标题已不渲染，无例外需要保留 */
+.settings-window .st-section > :first-child {
+  border-top: 0 !important;
+}
+
+/* 行本身仍是两列网格：左标签、右固定 260px 控件列，两条竖线全页一致 */
+.settings-window .st-section > .st-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--st-col, 260px);
+  column-gap: 16px;
+  align-items: center;
+  min-height: 48px;
+}
+
+/* 行内控件：右列左对齐、占满列宽，与竖网格线对齐 */
+.settings-window .st-section > .st-row .st-row-control {
+  width: 100%;
+  max-width: none;
+  justify-content: flex-start;
+}
+
+/* 裸块统一：工具条、图库、卡片网格、说明块全部同一条左线、同样的上下留白 */
+.settings-window .st-section > :is(.st-wm-tools, .st-wm-grid, .st-wm-empty, .st-bg-gallery, .st-bg-grid, .st-backup-note, .st-actions) {
+  padding: 12px 0 !important;
+  margin: 0 !important;
+  border: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+
+/* 带框的两块（数据目录路径、备份选项面板）：外缘贴齐网格线，框内自带 12px 呼吸 */
+.settings-window .st-section > :is(.st-data-root, .st-backup-panel) {
+  margin: 12px 0 !important;
+  padding: 12px !important;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+/* 这些块仍是列表里的一段：只保留通栏发丝线，左右/底边不画线 */
+.settings-window .st-section > :is(.st-wm-tools, .st-wm-grid, .st-wm-empty, .st-bg-grid, .st-bg-gallery, .st-backup-note, .st-actions) {
+  border-top: 1px solid var(--ds-edge) !important;
+  border-left: 0 !important;
+  border-right: 0 !important;
+  border-bottom: 0 !important;
+}
+
+/* 卡片网格：列间距 10px，卡片左缘与其它块对齐 */
+.settings-window .st-section > .st-wm-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(272px, 1fr));
+  gap: 10px;
+}
+
+/* 堆叠行（窗口尺寸 / 配色方案）：单列，控件从同一条左线开始占满整行 */
+.settings-window .st-section > .st-row.is-stack {
+  grid-template-columns: minmax(0, 1fr);
+  row-gap: 10px;
+}
+
+/* 危险动作按钮也回到第二列起始线，不再单独贴右 */
+.settings-window .st-section > .st-row-danger .st-row-control > .btn-danger {
+  margin-left: 0;
+}
+
+/* 数据目录路径框移入堆叠行后，去掉它自带的外边距，左缘仍对齐网格 */
+.settings-window .st-row .st-data-root {
+  margin: 0;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+/* =========================================================
+   2026-12-02 侧栏底部移除 + 背景页改卡
+   1) 侧栏不再有官网入口与版本行
+   2) 背景页：5 张内置壁纸 + 纯色 + 「恢复默认背景」= 6 张卡同格
+   3) 导入区：第一格固定为「导入图片」卡，导入的图追加在它后面
+   ========================================================= */
+.settings-window .st-sidebar-foot { display: none !important; }
+
+.settings-window .st-bg-reset-card {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 96px;
+  padding: 10px 12px;
+  border: 1px solid var(--ds-edge);
+  border-radius: 10px;
+  background: var(--ds-fill-control);
+  color: var(--text-1);
+  font: inherit;
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color .15s ease, background .15s ease;
+}
+.settings-window .st-bg-reset-card:hover {
+  border-color: color-mix(in srgb, var(--accent, #0a84ff) 40%, var(--ds-edge));
+  background: color-mix(in srgb, var(--accent, #0a84ff) 6%, var(--ds-fill-control));
+}
+
+.settings-window .st-bg-import-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  align-items: start;
+}
+.settings-window .st-bg-import-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 96px;
+  padding: 10px 12px;
+  border: 1px dashed var(--ds-edge);
+  border-radius: 10px;
+  background: var(--ds-fill-control);
+  color: var(--text-1);
+  font-size: 13px;
+  cursor: pointer;
+  transition: border-color .15s ease, background .15s ease;
+}
+.settings-window .st-bg-import-card:hover {
+  border-color: color-mix(in srgb, var(--accent, #0a84ff) 40%, var(--ds-edge));
+  background: color-mix(in srgb, var(--accent, #0a84ff) 6%, var(--ds-fill-control));
+}
+.settings-window .st-bg-import-card.is-busy { opacity: .55; pointer-events: none; }
+.settings-window .st-bg-import-card span { line-height: 1.3; }
+
+/* 导入区里的自定义背景卡：与内置壁纸卡同宽同高，缩略图占满卡片上方 */
+.settings-window .st-bg-import-grid .st-bg-gallery-item {
+  padding: 6px;
+  border-width: 1px;
+  border-color: var(--ds-edge);
+  border-radius: 10px;
+  background: var(--ds-fill-control);
+}
+.settings-window .st-bg-import-grid .st-bg-gallery-item.is-active {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.settings-window .st-bg-import-grid .st-bg-gallery-thumb {
+  height: 62px;
+  border-radius: 6px;
+}
+
+/* ---------- 页面之间的几何一致性（强制，覆盖此前任何居中/收缩规则） ----------
+   现象：不同分区的内容左缩进、宽度不一样（水印页 224..838，关于页 267..791）。
+   原因：容器上残留的 max-width + auto 居中 / flex 收缩，让「内容宽」随该页最宽一行而变。
+   做法：容器固定为整块宽度 + 左右各 24px，分区与行一律 width:100%，不再有 auto 外边距。 */
+.settings-window .st-pane-inner {
+  display: block !important;
+  width: auto !important;
+  max-width: none !important;
+  margin: 0 !important;
+  padding: 8px 24px 40px 24px !important;
+  box-sizing: border-box;
+}
+.settings-window .st-pane-inner > .st-section {
+  /* 注意：这里不能写 display，否则会盖掉「点哪个只显示哪个」的 display:none 规则 */
+  width: 100% !important;
+  max-width: none !important;
+  margin: 0 !important;
+  padding: 0 !important;
+}
+.settings-window .st-section > * {
+  width: 100% !important;
+  max-width: none !important;
+  margin-left: 0 !important;
+  margin-right: 0 !important;
+}
+.settings-window .st-section > .st-row {
+  width: 100% !important;
+}
+
+/* ---------- 实色：设置页卡片改回实色面板（不在玻璃里透底色） ---------- */
+html[data-theme][data-surface="solid"] .settings-window .st-bg-reset-card,
+html[data-theme][data-surface="solid"] .settings-window .st-bg-import-card,
+html[data-theme][data-surface="solid"] .settings-window .st-bg-import-grid .st-bg-gallery-item,
+html[data-theme][data-surface="solid"] .settings-window .st-wm-card {
+  background: var(--solid-panel);
+  border-color: var(--solid-edge);
+}
+html[data-theme][data-surface="solid"] .settings-window .st-bg-reset-card:hover,
+html[data-theme][data-surface="solid"] .settings-window .st-bg-import-card:hover,
+html[data-theme][data-surface="solid"] .settings-window .st-wm-card:hover {
+  border-color: color-mix(in srgb, var(--accent) 40%, var(--solid-edge));
+  background: color-mix(in srgb, var(--accent) 4%, var(--solid-panel));
+}
+html[data-theme][data-surface="solid"] .settings-window .st-bg-import-grid .st-bg-gallery-item.is-active,
+html[data-theme][data-surface="solid"] .settings-window .st-wm-card.is-default {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 5%, var(--solid-panel));
+}
+/* 资料区分区：加入分区显示白名单 */
+.settings-window .st-pane-inner[data-active="st-stash"] > #st-stash {
+  display: block;
+}

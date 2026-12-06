@@ -115,29 +115,10 @@ html[data-theme] .ee-rich-wrap,
 html[data-theme] .ee-code-host {
   background: transparent !important;
 }
-/* ee-dark（代码条目）原本整窗换实色 token，玻璃化后取消这块实色底 */
-html[data-theme] .ee-root.ee-dark {
-  background: transparent !important;
-}
-html[data-theme] .ee-dark .ee-titlebar,
-html[data-theme] .ee-dark .ee-toolbar,
-html[data-theme] .ee-dark .ee-footer,
-html[data-theme] .ee-dark .ee-body {
-  color: var(--ds-text-on-glass) !important;
-}
-/* 代码窗标题栏按钮：与玻璃前景同色，避免落在浅色玻璃上隐形 */
-html[data-theme] .ee-dark .ee-titlebar .ee-win-btn,
-html[data-theme] .ee-dark .ee-titlebar .ee-kind {
-  color: var(--ds-text-on-glass) !important;
-}
-html[data-theme] .ee-dark .ee-titlebar .ee-win-btn:hover {
-  background: var(--ds-fill-transient, rgba(127,127,127,.16)) !important;
-  color: var(--ds-text-on-glass) !important;
-}
-html[data-theme] .ee-dark .ee-titlebar .ee-win-btn.on,
-html[data-theme] .ee-dark .ee-titlebar .ee-win-btn.ee-win-close:hover {
-  color: var(--accent) !important;
-}
+/* ee-dark 仅为代码条目的语义标记（代码区高亮由 Monaco 的 vs-dark 主题自绘）。
+   窗口外壳（标题栏 / 工具栏 / 状态栏 / 按钮）不再跟随它换肤：
+   代码窗与富文本窗共用同一套外壳配方，始终跟随当前全局主题。
+   root 透明由上方 [data-window="main"] 规则覆盖，无需在此重复。 */
 
 /* ---------- 7. OCR 结果窗玻璃化（与条目编辑器共用同一套配方） ----------
    OCR 页与编辑条目不是同一个页面，但共用 RichTextEditor 内核；

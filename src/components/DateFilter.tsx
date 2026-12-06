@@ -66,6 +66,7 @@ export default function DateFilter() {
   const dateTo = useClipboardStore((s) => s.dateTo);
   const setDateRange = useClipboardStore((s) => s.setDateRange);
   const clearDateRange = useClipboardStore((s) => s.clearDateRange);
+  const stashMode = useClipboardStore((s) => s.stashMode);
 
   const [open, setOpen] = useState(false);
   const [days, setDays] = useState<Map<string, number> | null>(null);
@@ -159,8 +160,9 @@ export default function DateFilter() {
     if (!open) return;
     let cancelled = false;
     setLoading(true);
-    api
-      .getHistoryDays()
+    // 资料夹源下显示资料夹自己的日期分布，剪贴板源沿用历史聚合
+    const loadDays = stashMode ? api.stashHistoryDays() : api.getHistoryDays();
+    loadDays
       .then((list) => {
         if (cancelled) return;
         setDays(new Map(list));
@@ -180,7 +182,7 @@ export default function DateFilter() {
     return () => {
       cancelled = true;
     };
-  }, [open, dateFrom, dateTo, jumpToMonthOf]);
+  }, [open, dateFrom, dateTo, jumpToMonthOf, stashMode]);
 
   // 外点 / Esc 关闭
   useEffect(() => {

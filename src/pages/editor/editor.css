@@ -1,6 +1,6 @@
 /* ============================================================
    条目编辑器独立窗口（图片双击直接贴图，无预览窗）
-   颜色消费现役主题 token（--bg/--text-*/--surface/--border/--accent）。
+   颜色消费现役主题 token（--bg / --text-1 / --surface / --border / --accent）。
    富文本跟随主题；代码条目通过 .ee-dark 整窗切到统一暗色。
    ============================================================ */
 
@@ -794,3 +794,29 @@ html[data-theme] .ee-export-menu {
 .ee-math-actions button.danger { margin-right: auto; color: #b91c1c; border-color: #fca5a5; }
 .ee-math-actions button.primary { background: #0969da; color: #fff; border-color: #0969da; }
 .ee-math-actions button:disabled { opacity: .5; cursor: not-allowed; }
+
+/* 资料夹图片条目：编辑器内大图查看（缩放 + 适应窗口） */
+.ee-image-view {
+  display: flex; flex-direction: column; height: 100%; min-height: 0;
+  background: #1b1e24;
+}
+.ee-image-bar {
+  display: flex; align-items: center; gap: 6px; padding: 8px 12px; flex: 0 0 auto;
+  color: #e7edf7; border-bottom: 1px solid rgba(255,255,255,.10);
+}
+.ee-image-zoom { min-width: 46px; text-align: center; font-size: 12px; font-variant-numeric: tabular-nums; }
+.ee-image-fit {
+  margin-left: auto; border: 1px solid rgba(255,255,255,.18); border-radius: 7px;
+  background: rgba(255,255,255,.06); color: #e7edf7; font: inherit; font-size: 12px;
+  padding: 4px 10px; cursor: pointer;
+}
+.ee-image-fit:hover { background: rgba(255,255,255,.12); }
+.ee-image-stage {
+  flex: 1 1 auto; min-height: 0; overflow: auto; display: flex;
+  align-items: center; justify-content: center; padding: 16px;
+}
+.ee-image-stage img {
+  max-width: 100%; max-height: 100%; transform-origin: center center;
+  transition: transform .12s ease-out; user-select: none; -webkit-user-drag: none;
+  box-shadow: 0 8px 28px -12px rgba(0,0,0,.7); border-radius: 4px;
+}

@@ -44,9 +44,11 @@ import {
   FolderOpen as PFolderOpen,
   Gear as PGear,
   GearSix as PGearSix,
+  GithubLogo as PGithubLogo,
   House as PHouse,
   Image as PImage,
   ImageSquare as PImageSquare,
+  Info as PInfo,
   Key as PKey,
   Link as PLink,
   LinkBreak as PLinkBreak,
@@ -92,6 +94,7 @@ import {
   Trash as PTrash,
   Tray as PTray,
   UploadSimple as PUploadSimple,
+  Wrench as PWrench,
   X as PX,
 } from "@phosphor-icons/react";
 
@@ -139,8 +142,10 @@ export const Heading1 = PTextHOne;
 export const Heading2 = PTextHTwo;
 export const Heading3 = PTextHThree;
 export const House = PHouse;
+export const Github = PGithubLogo;
 export const Image = PImage;
 export const ImagePlus = PImageSquare;
+export const Info = PInfo;
 export const Indent = PTextIndent;
 export const Italic = PTextItalic;
 export const Key = PKey;
@@ -190,6 +195,7 @@ export const Unlink = PLinkBreak;
 export const Upload = PUploadSimple;
 export const Wand2 = PMagicWand;
 export const WholeWord = PTextAa;
+export const Wrench = PWrench;
 export const X = PX;
 export const ZoomIn = PMagnifyingGlassPlus;
 export const ZoomOut = PMagnifyingGlassMinus;

@@ -21,6 +21,8 @@ import "./styles/cardpage-surface.css";
 import "./styles/filterbar-unify.css";
 import "./styles/solid-skin.css";
 import "./styles/editor-readability.css";
+import "./styles/polish.css";
+import "./styles/surface-parity.css";
 
 // 首屏写入主题（含 ic_skin → ic_theme 迁移），避免挂载前无配色
 try {

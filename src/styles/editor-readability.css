@@ -49,19 +49,49 @@ html[data-glass]:not([data-surface="solid"]) .ee-body {
 }
 
 /* ---------- C1-C5 行号：独立实色 gutter + 提对比度 + 加深竖线 ---------- */
-/* 行号数字：text-3 → text-2，去掉 0.85 透明度 */
+/* 行号栏：整列通高的底 + 一条竖线，压在正文之上，任何内容都进不了行号区 */
+.ee-rich-scroll .ee-rich-zoom {
+  position: relative;
+  isolation: isolate;
+}
+.ee-rich-scroll .ee-rich-zoom::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: var(--ee-line-num-width, 2.4em);
+  background-color: var(--ee-gutter-bg, var(--ee-paper, var(--surface))) !important;
+  border-right: 1px solid color-mix(in srgb, var(--text-1) 20%, transparent) !important;
+  z-index: 2;
+  pointer-events: none;
+}
+.ee-rich-scroll .editor-prosemirror {
+  position: relative;
+}
+html[data-show-line-numbers="false"] .ee-rich-scroll .ee-rich-zoom::before {
+  display: none !important;
+}
+/* 行号数字压在竖列之上；每块不再各画一条短线，避免竖线断成几截 */
 .ee-rich-scroll .editor-prosemirror > *::before {
   color: var(--text-2) !important;
   opacity: 1 !important;
-  /* 独立实色 gutter 底：壁纸透不上来；高度铺满整块（含多行表格） */
   height: 100% !important;
-  background-color: var(--ee-gutter-bg, var(--ee-paper, var(--surface))) !important;
-  border-right: 1px solid var(--border-strong, var(--accent)) !important;
+  background-color: transparent !important;
+  border-right: none !important;
   font-weight: 500;
+  position: absolute;
+  z-index: 3;
 }
-/* 内容缩进让出行号栏宽度 */
+/* 正文缩进：整块让出行号列，并清掉粘贴带来的负外边距/首行缩进，避免文字钻回行号区 */
 .ee-rich-scroll .editor-prosemirror > * {
   padding-left: calc(var(--ee-line-num-width, 2.4em) + 12px) !important;
+  margin-left: 0 !important;
+  text-indent: 0 !important;
+}
+.ee-rich-scroll .editor-prosemirror > * > :where(p, div, h1, h2, h3, h4, h5, h6, pre) {
+  margin-left: 0 !important;
+  text-indent: 0 !important;
 }
 
 /* ---------- C6 隐藏行号：设置开关关闭时 ---------- */

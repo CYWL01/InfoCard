@@ -1884,3 +1884,19 @@ html[data-theme="dark"] .shot-root {
   box-shadow: none !important;
   background-image: none !important;
 }
+
+/* ---- 水印面板「资源」标签折字修复（2026-12-02） ----
+   截图面板宽 320px，下拉触发器占满整行会挤压标签：标签固定列宽、不换行、不压缩。
+   特异性高于前面的 `.shot-ctx-panel * { white-space: normal }`。 */
+.shot-ctx-panel .shot-wm-text-row > span,
+.shot-wm-text-row > span {
+  flex: 0 0 auto;
+  min-width: 46px;
+  white-space: nowrap;
+  overflow-wrap: normal;
+  word-break: keep-all;
+}
+.shot-ctx-panel .shot-wm-text-row .shot-font-select {
+  flex: 1 1 auto;
+  min-width: 0;
+}

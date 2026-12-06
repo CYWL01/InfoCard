@@ -3,11 +3,13 @@ import type { PointerEvent as ReactPointerEvent } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { listen } from "@tauri-apps/api/event";
 import { api, toLocalUrl } from "../../lib/api";
+import { detRecCacheKey, isUsableDoc, readCache, vlmCacheKey, writeCache } from "../../lib/ocr-cache";
 import AnnotIcon from "../../components/annotation/AnnotIcon";
 import WatermarkPanel, { type WmPanelPatch } from "../../components/annotation/WatermarkPanel";
 import { useI18nStore } from "../../store/i18n";
 import type {
   OcrDoc,
+  OcrPayload,
   PinBounds,
   PinInfo,
   SnapRect,
@@ -252,13 +254,21 @@ export default function PinPage() {
   const [ocrRect, setOcrRect] = useState<Bounds | null>(null);
   const [ocrBusy, setOcrBusy] = useState(false);
   /** 大模型 OCR：贴图创建后自动识别，结果缓存供右键查看；进度条贴边显示 */
-  const [vlmDoc, setVlmDoc] = useState<OcrDoc | null>(null);
+  const [vlmDoc, setVlmDoc] = useState<OcrPayload | null>(null);
   const [vlmBusy, setVlmBusy] = useState(false);
   const [vlmProgress, setVlmProgress] = useState<{ stage: string; progress: number } | null>(null);
-  const vlmDocRef = useRef<OcrDoc | null>(null);
+  const vlmDocRef = useRef<OcrPayload | null>(null);
   const vlmPathRef = useRef<string>("");
   /** 图上可选文本层：VLM 文本按行对齐到 det 检测框，用户可直接框选复制 */
-  const [textLayer, setTextLayer] = useState<{ text: string; x: number; y: number; w: number; h: number }[]>([]);
+  /** 可选文本层：坐标为相对图片显示尺寸的百分比（0–100），fontPct 由 det 框高度自适应 */
+  const [textLayer, setTextLayer] = useState<{
+    text: string;
+    left: number;
+    top: number;
+    width: number;
+    height: number;
+    fontPct: number;
+  }[]>([]);
   const [textDraft, setTextDraft] = useState<{ x: number; y: number; value: string } | null>(null);
   /** Esc 取消文字输入时置位，避免随后 blur 又把它提交 */
   const textCancelRef = useRef(false);
@@ -537,9 +547,8 @@ export default function PinPage() {
       if (!boxes.length || !doc.text) return;
       const el = baseImgRef.current;
       const natW = el?.naturalWidth ?? 0;
-      const dispW = el?.clientWidth ?? 0;
-      if (!natW || !dispW) return;
-      const scale = dispW / natW; // 物理像素 → 显示像素
+      const natH = el?.naturalHeight ?? 0;
+      if (!natW || !natH) return;
       // VLM 文本按行拆分，去掉 Markdown 语法标记，按阅读顺序对齐到 det 框
       const rawLines = doc.text
         .split(/\r?\n/)
@@ -547,43 +556,80 @@ export default function PinPage() {
         .map((l) => l.replace(/^\s*[|#>\-*]+\s*/, "").replace(/\s*\|\s*$/, "").trim())
         .filter(Boolean);
       if (!rawLines.length) return;
-      const layer = boxes.map((b, i) => ({
-        text: rawLines[i] ?? "",
-        x: b.x * scale,
-        y: b.y * scale,
-        w: b.w * scale,
-        h: b.h * scale,
-      }));
+      // 百分比归一化：det 框是物理像素，直接按 natW/natH 归一化，与识别时刻 scale / 窗口缩放无关
+      const minBoxPx = 8; // 框过小（物理像素 < 8）视为对齐失败，不渲染
+      const layer = boxes
+        .map((b, i) => ({ b, text: rawLines[i] ?? "" }))
+        .filter(({ b, text }) => !!text && b.w >= minBoxPx && b.h >= minBoxPx)
+        .map(({ b, text }) => ({
+          text,
+          left: (b.x / natW) * 100,
+          top: (b.y / natH) * 100,
+          width: (b.w / natW) * 100,
+          height: (b.h / natH) * 100,
+          // 字号按框高自适应：框高占图片高度的百分比 × 78%（避免撑满）
+          fontPct: (b.h / natH) * 78,
+        }));
       setTextLayer(layer);
     } catch {
-      /* 文本层失败不影响结果窗口与缓存 */
+      // 文本层构建失败：补兜底提示（不再静默吞错）
+      showStatus(L("文字层定位失败", "Text layer alignment failed"));
     }
-  }, []);
+  }, [showStatus, L]);
 
   /** 大模型 OCR：静默识别当前贴图，结果缓存；同一张图不重复识别。返回缓存或新结果。 */
   const runVlm = useCallback(
-    async (openWindow: boolean): Promise<OcrDoc | null> => {
+    async (openWindow: boolean): Promise<OcrPayload | null> => {
       const path = info?.path ?? "";
       if (!path) return null;
-      // 命中缓存（同一张图已识别过）：直接复用结果，绝不重复识别。
-      // 打开窗口时用缓存显示已识别完的结果；仅在无缓存时才现场识别。
+      const sourceRef = { kind: "path" as const, value: path };
+      const cacheKey = await vlmCacheKey(sourceRef, "faithful");
+      // 第一层：内存缓存（同一张图已识别过）：直接复用结果，绝不重复识别。
       if (vlmDocRef.current && vlmPathRef.current === path) {
         const cached = vlmDocRef.current;
-        if (openWindow && cached.text) await api.ocrOpenResult(cached);
-        return cached;
+        const payload = { ...cached, sourceRef, cacheKey, mode: "faithful" as const };
+        if (openWindow && cached.doc.text) await api.ocrOpenResult(payload);
+        return payload;
+      }
+      // 第二层：落盘缓存（重启后内存为空也要命中）
+      const diskCached = await readCache(cacheKey);
+      if (diskCached && isUsableDoc(diskCached)) {
+        const payload = { ...diskCached, sourceRef, cacheKey, mode: "faithful" as const };
+        vlmDocRef.current = payload;
+        vlmPathRef.current = path;
+        setVlmDoc(payload);
+        if (openWindow) await api.ocrOpenResult(payload);
+        // 命中缓存仍需按当前图重跑 det 重建文本层（VLM lines 恒空）
+        void buildTextLayer(path, payload.doc);
+        return payload;
       }
       if (vlmBusy) return vlmDocRef.current;
       setVlmBusy(true);
       setVlmProgress({ stage: "准备识别", progress: 2 });
       try {
-        const doc = await api.ocrVlmRecognize(path, "faithful");
-        vlmDocRef.current = doc;
+        const requestId = crypto.randomUUID();
+        // openWindow 时投空占位（带 requestId）供编辑器显示进度
+        if (openWindow) {
+          await api.ocrOpenResult({
+            doc: { text: "", lang: "vlm", lines: [] },
+            sourceRef,
+            cacheKey,
+            mode: "faithful",
+            pending: true,
+            requestId,
+          });
+        }
+        const doc = await api.ocrVlmRecognize(path, "faithful", requestId);
+        const payload: OcrPayload = { doc, sourceRef, cacheKey, mode: "faithful", requestId };
+        vlmDocRef.current = payload;
         vlmPathRef.current = path;
-        setVlmDoc(doc);
-        if (openWindow && doc.text) await api.ocrOpenResult(doc);
+        setVlmDoc(payload);
+        if (openWindow && doc.text) await api.ocrOpenResult(payload);
+        // 仅成功且非空才写缓存（取消 / 报错不污染）
+        if (doc.text) await writeCache(cacheKey, payload, "vlm");
         // 后台补建图上可选文本层（不阻塞窗口显示）
         void buildTextLayer(path, doc);
-        return doc;
+        return payload;
       } catch (e) {
         if (openWindow) showStatus(`OCR 识别失败：${String(e)}`);
         return vlmDocRef.current;
@@ -620,6 +666,21 @@ export default function PinPage() {
     }).then((f) => (un = f));
     return () => un();
   }, []);
+
+  /** 其他窗口覆盖 OCR 缓存后：清本窗口内存缓存并按新缓存重建文本层（G4 / J2）。 */
+  useEffect(() => {
+    let un = () => {};
+    void listen<{ cacheKey?: string | null }>("ocr-cache-updated", () => {
+      vlmDocRef.current = null;
+      vlmPathRef.current = "";
+      setVlmDoc(null);
+      setTextLayer([]);
+      // 若当前贴图有 OCR 结果，后台按新缓存重跑 det 重建文本层
+      const path = info?.path ?? "";
+      if (path) void runVlmRef.current(false);
+    }).then((f) => (un = f));
+    return () => un();
+  }, [info?.path]);
 
   // 独立右键菜单的动作回投：进来先关菜单窗（菜单自己也会关，这里做幂等兜底）。
   useEffect(() => {
@@ -1251,8 +1312,8 @@ export default function PinPage() {
     // 点回贴图时收起独立菜单窗（hide 是幂等的）
     void api.closePinMenu();
     const target = e.target as HTMLElement;
-    // 浮层（工具条/面板/文字输入）自己处理事件
-    if (target.closest(".pin-float, .pin-text-input, .pin-grip")) return;
+    // 浮层（工具条/面板/文字输入）+ 可选文本行自己处理事件，不启动窗口拖拽
+    if (target.closest(".pin-float, .pin-text-input, .pin-grip, .pin-text-line")) return;
     if (annotating) {
       onCanvasPointerDown(e);
       return;
@@ -1308,6 +1369,9 @@ export default function PinPage() {
         }
       }
       setSel(null);
+      // 标注态 + 选择工具：点在图片空白处时拖动窗口（C1）。
+      // 此时 root 已捕获该 pointer，beginWindowGesture 再次捕获同一元素不冲突。
+      beginWindowGesture("drag", undefined, e);
       return;
     }
     if (tool === "watermark") {
@@ -1489,8 +1553,28 @@ export default function PinPage() {
       setOcrBusy(true);
       showStatus("正在识别文字…");
       try {
-        const doc = await api.ocrDataUrlDoc(data, "auto");
-        await api.ocrOpenResult(doc);
+        const imgPath = info?.path ?? "";
+        const sourceRef = imgPath
+          ? ({ kind: "path" as const, value: imgPath })
+          : ({ kind: "dataUrl" as const, value: shownSrc });
+        // 归一化框（物理像素 / 原图尺寸），用于缓存键与刷新重新裁剪
+        const box = {
+          x: sx / img.naturalWidth,
+          y: sy / img.naturalHeight,
+          w: sw / img.naturalWidth,
+          h: sh / img.naturalHeight,
+        };
+        const cacheKey = await detRecCacheKey(sourceRef, "auto", box);
+        const cached = await readCache(cacheKey);
+        const requestId = crypto.randomUUID();
+        let doc: OcrDoc;
+        if (cached && isUsableDoc(cached)) {
+          doc = cached.doc;
+        } else {
+          doc = await api.ocrDataUrlDoc(data, "auto", requestId);
+          if (doc.text) await writeCache(cacheKey, { doc, sourceRef, box }, "det-rec");
+        }
+        await api.ocrOpenResult({ doc, sourceRef, cacheKey, box, requestId });
         showStatus(L(`已识别 ${doc.lines.length} 行`, `Recognized ${doc.lines.length} lines`));
       } catch (e) {
         showStatus(String(e));
@@ -1597,7 +1681,83 @@ export default function PinPage() {
   };
 
   const onRootPointerMove = (e: ReactPointerEvent) => {
-    // 中键手势由原生捕获阶段处理，避免与 React 事件重复移动/覆盖光标
+    // 窗口手势（左键空白拖动 / 中键拖动 / 缩放）优先于标注画布：
+    // 只要存在匹配的 gesture，就先推进窗口，不再被 annotating 或 middle 过滤截断。
+    const g = gestureRef.current;
+    if (g && e.pointerId === g.pointerId) {
+      // 中键事件由原生捕获阶段驱动，这里不再重复 preventDefault，只推进手势
+      const scale = dpr();
+      const dx = (e.screenX - g.startScreenX) * scale;
+      const dy = (e.screenY - g.startScreenY) * scale;
+      if (!g.moved && Math.abs(dx) < 2 && Math.abs(dy) < 2) return;
+      g.moved = true;
+      const { start, edge } = g;
+      if (g.kind === "drag") {
+        let next: PinBounds = { x: start.x + dx, y: start.y + dy, width: start.width, height: start.height };
+        // R5：Alt 全程关闭吸附；否则按图像边缘（而非阴影留白）做 8 逻辑像素软吸附
+        if (!e.altKey && g.snap) {
+          const pad = (info?.pad ?? 3) * scale;
+          const dockH = annotatingRef.current ? dockHeightRef.current : 0;
+          const dockW = annotatingRef.current ? dockWidthRef.current : 0;
+          const visual = {
+            x: next.x + pad,
+            y: next.y + pad,
+            w: Math.max(1, next.width - pad * 2 - dockW),
+            h: Math.max(1, next.height - pad * 2 - dockH),
+          };
+          const d = snapDelta(visual, g.snap, SNAP_LOGICAL * scale);
+          next = { ...next, x: next.x + d.dx, y: next.y + d.dy };
+        }
+        scheduleBounds(next);
+        return;
+      }
+      if (!edge) return;
+      // 拖哪条边就以对侧图片边为锚点等比缩放；角上同时命中两条边时取相对变化更大的一轴。
+      // 计算始终基于图片区（扣除 pad 与工具坞高度），工具坞不会参与/干扰缩放。
+      const pad = (info?.pad ?? 3) * scale;
+      const dockH = annotatingRef.current ? dockHeightRef.current : 0;
+      const dockW = annotatingRef.current ? dockWidthRef.current : 0;
+      const imgW = Math.max(1, start.width - pad * 2 - dockW);
+      const imgH = Math.max(1, start.height - pad * 2 - dockH);
+      const dW = (edge.left ? -dx : 0) + (edge.right ? dx : 0);
+      const dH = (edge.top ? -dy : 0) + (edge.bottom ? dy : 0);
+      const min = MIN_WIDTH_LOGICAL * scale;
+      const max = MAX_WIDTH_LOGICAL * scale;
+      let s: number;
+      if (dW !== 0 && dH !== 0) {
+        s =
+          Math.abs(dW) / imgW >= Math.abs(dH) / imgH
+            ? (imgW + dW) / imgW
+            : (imgH + dH) / imgH;
+      } else if (dW !== 0) {
+        s = (imgW + dW) / imgW;
+      } else if (dH !== 0) {
+        s = (imgH + dH) / imgH;
+      } else {
+        return;
+      }
+      const nextImgW = Math.min(max, Math.max(min, imgW * s));
+      const nextImgH = nextImgW * (imgH / imgW);
+      const width = nextImgW + pad * 2 + dockW;
+      const height = nextImgH + pad * 2 + dockH;
+      const oldLeft = start.x + pad;
+      const oldTop = start.y + pad;
+      const oldRight = oldLeft + imgW;
+      const oldBottom = oldTop + imgH;
+      const nextLeft = edge.right
+        ? oldLeft
+        : edge.left
+          ? oldRight - nextImgW
+          : oldLeft + (imgW - nextImgW) / 2;
+      const nextTop = edge.bottom
+        ? oldTop
+        : edge.top
+          ? oldBottom - nextImgH
+          : oldTop + (imgH - nextImgH) / 2;
+      scheduleBounds({ x: nextLeft - pad, y: nextTop - pad, width, height });
+      return;
+    }
+    // 中键事件由原生捕获阶段处理，避免与 React 事件重复移动/覆盖光标
     if (middlePointerRef.current === e.pointerId) return;
     if (annotating) {
       if (moveRef.current || drawRef.current || ocrRef.current || wmRef.current) {
@@ -1608,84 +1768,11 @@ export default function PinPage() {
       setCursor((prev) => (prev === edgeCursor ? prev : edgeCursor));
       return;
     }
-    const g = gestureRef.current;
-    if (!g || e.pointerId !== g.pointerId) {
-      if (!g) {
-        const edge = hitEdge(e.clientX, e.clientY);
-        const next = edge ? cursorForEdge(edge) : "";
-        setCursor((prev) => (prev === next ? prev : next));
-      }
-      return;
+    if (!gestureRef.current) {
+      const edge = hitEdge(e.clientX, e.clientY);
+      const next = edge ? cursorForEdge(edge) : "";
+      setCursor((prev) => (prev === next ? prev : next));
     }
-    const scale = dpr();
-    const dx = (e.screenX - g.startScreenX) * scale;
-    const dy = (e.screenY - g.startScreenY) * scale;
-    if (!g.moved && Math.abs(dx) < 2 && Math.abs(dy) < 2) return;
-    g.moved = true;
-    const { start, edge } = g;
-    if (g.kind === "drag") {
-      let next: PinBounds = { x: start.x + dx, y: start.y + dy, width: start.width, height: start.height };
-      // R5：Alt 全程关闭吸附；否则按图像边缘（而非阴影留白）做 8 逻辑像素软吸附
-      if (!e.altKey && g.snap) {
-        const pad = (info?.pad ?? 3) * scale;
-        const dockH = annotatingRef.current ? dockHeightRef.current : 0;
-        const dockW = annotatingRef.current ? dockWidthRef.current : 0;
-        const visual = {
-          x: next.x + pad,
-          y: next.y + pad,
-          w: Math.max(1, next.width - pad * 2 - dockW),
-          h: Math.max(1, next.height - pad * 2 - dockH),
-        };
-        const d = snapDelta(visual, g.snap, SNAP_LOGICAL * scale);
-        next = { ...next, x: next.x + d.dx, y: next.y + d.dy };
-      }
-      scheduleBounds(next);
-      return;
-    }
-    if (!edge) return;
-    // 拖哪条边就以对侧图片边为锚点等比缩放；角上同时命中两条边时取相对变化更大的一轴。
-    // 计算始终基于图片区（扣除 pad 与工具坞高度），工具坞不会参与/干扰缩放。
-    const pad = (info?.pad ?? 3) * scale;
-    const dockH = annotatingRef.current ? dockHeightRef.current : 0;
-    const dockW = annotatingRef.current ? dockWidthRef.current : 0;
-    const imgW = Math.max(1, start.width - pad * 2 - dockW);
-    const imgH = Math.max(1, start.height - pad * 2 - dockH);
-    const dW = (edge.left ? -dx : 0) + (edge.right ? dx : 0);
-    const dH = (edge.top ? -dy : 0) + (edge.bottom ? dy : 0);
-    const min = MIN_WIDTH_LOGICAL * scale;
-    const max = MAX_WIDTH_LOGICAL * scale;
-    let s: number;
-    if (dW !== 0 && dH !== 0) {
-      s =
-        Math.abs(dW) / imgW >= Math.abs(dH) / imgH
-          ? (imgW + dW) / imgW
-          : (imgH + dH) / imgH;
-    } else if (dW !== 0) {
-      s = (imgW + dW) / imgW;
-    } else if (dH !== 0) {
-      s = (imgH + dH) / imgH;
-    } else {
-      return;
-    }
-    const nextImgW = Math.min(max, Math.max(min, imgW * s));
-    const nextImgH = nextImgW * (imgH / imgW);
-    const width = nextImgW + pad * 2 + dockW;
-    const height = nextImgH + pad * 2 + dockH;
-    const oldLeft = start.x + pad;
-    const oldTop = start.y + pad;
-    const oldRight = oldLeft + imgW;
-    const oldBottom = oldTop + imgH;
-    const nextLeft = edge.right
-      ? oldLeft
-      : edge.left
-        ? oldRight - nextImgW
-        : oldLeft + (imgW - nextImgW) / 2;
-    const nextTop = edge.bottom
-      ? oldTop
-      : edge.top
-        ? oldBottom - nextImgH
-        : oldTop + (imgH - nextImgH) / 2;
-    scheduleBounds({ x: nextLeft - pad, y: nextTop - pad, width, height });
   };
 
   // 让原生捕获阶段调用最新版的交互处理，避免 useEffect([]) 闭包过期
@@ -1853,17 +1940,30 @@ export default function PinPage() {
         )}
         {!annotating && textLayer.length > 0 && (
           <div className="pin-text-layer" aria-label="可选文字层">
-            {textLayer.map((ln, i) =>
-              ln.text ? (
-                <span
-                  key={i}
-                  className="pin-text-line"
-                  style={{ left: ln.x, top: ln.y, width: ln.w, height: ln.h }}
-                >
-                  {ln.text}
-                </span>
-              ) : null,
-            )}
+            {textLayer.map((ln, i) => (
+              <span
+                key={i}
+                className="pin-text-line"
+                style={{
+                  left: `${ln.left}%`,
+                  top: `${ln.top}%`,
+                  width: `${ln.width}%`,
+                  height: `${ln.height}%`,
+                  fontSize: `${ln.fontPct}cqh`,
+                }}
+                title={ln.text}
+                onClick={() => {
+                  // 划选优先：选区非空时不整行复制，交给划选复制
+                  const sel = window.getSelection()?.toString() ?? "";
+                  if (sel.trim()) return;
+                  void api.ocrCopyText(ln.text)
+                    .then(() => showStatus(L("已复制该行文字", "Line copied")))
+                    .catch((e) => showStatus(String(e)));
+                }}
+              >
+                {ln.text}
+              </span>
+            ))}
           </div>
         )}
         {vlmBusy && vlmProgress && (
@@ -1926,7 +2026,7 @@ export default function PinPage() {
             <button
               type="button"
               className="pin-grip"
-              title={"拖动窗口"}
+              title={L("拖动窗口（也可在图片空白处按住拖动，或按中键拖动）", "Drag window (or drag empty image area / middle button)")}
               onPointerDown={(e) => {
                 e.stopPropagation();
                 beginWindowGesture("drag", undefined, e);

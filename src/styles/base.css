@@ -23,6 +23,9 @@ body {
   font-size: var(--ds-fs-body);
   line-height: var(--ds-lh-body);
   -webkit-font-smoothing: antialiased;
+  /* 界面字体换了比例字宽的 Inter + Noto Sans SC：数字开等宽数字特性，
+     列表时间 / 计数 / 序号上下对齐不抖动。 */
+  font-variant-numeric: tabular-nums;
   user-select: none;
   -webkit-user-select: none;
 }
@@ -695,23 +698,11 @@ body {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 0;
+  padding: 12%;
   border-radius: 26%;
-  background: linear-gradient(135deg, #adc2a5 0%, #4f6850 100%);
-  border: 1px solid rgba(255, 255, 255, 0.42);
-  color: #f8f3e8;
-  font-family: var(--font-display);
-  font-weight: 600;
-  letter-spacing: -0.09em;
-  line-height: 1;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.32), 0 4px 12px -6px rgba(35, 49, 42, 0.6);
+  background: var(--brand-b, #007AFF);
+  color: var(--brand-fg, #FFFFFF);
   user-select: none;
-}
-.brand-mark-i {
-  transform: translateY(-0.02em);
-}
-.brand-mark-c {
-  color: #e8d8b9;
 }
 
 /* 衬线仅保留给正文标题 h1-h3；窗口标题栏与设置标题用无衬线（布局规范 §11.1） */
@@ -790,15 +781,6 @@ html[data-theme="dark"] .app-shell::after {
   line-height: 1.7;
   color: var(--text-2);
   max-width: 280px;
-}
-
-/* 品牌标记颜色跟随当前配色 */
-.brand-mark {
-  background: linear-gradient(135deg, var(--brand-a, #adc2a5) 0%, var(--brand-b, #4f6850) 100%);
-  color: var(--brand-fg, #f8f3e8);
-}
-.brand-mark-c {
-  color: var(--brand-c, #e8d8b9);
 }
 
 /* 弹窗是专注层：高不透明度毛玻璃，文字不能被下层穿透 */

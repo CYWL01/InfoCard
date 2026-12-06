@@ -1,4 +1,4 @@
-/* ==========================================================
+﻿/* ==========================================================
    InfoCard · 非玻璃实色皮肤（2026-11-28）
    ----------------------------------------------------------
    与液态玻璃正交的第二套材质：面板不透明、零 backdrop-filter，
@@ -22,10 +22,11 @@
    - 实色 = 简白 / 简黑：中性灰阶只跟随明暗主题，与 palette 完全解耦。
      切换主题色只改 --brand-* / --accent 强调色族，界面底色始终保持中性，
      明亮一套简白、暗色一套简黑。
-   - 层次靠「背景 / 面板 / 控件 / 边框」四级明度递进 + 1px 边框，
-     不靠渐变、彩色高光或多层阴影（那是 AI 装饰套路，已被用户否决）。
+   - 层次靠「背景 / 面板 / 控件 / 边框」四级明度递进 + 极淡的单层柔和投影，
+     不靠渐变、彩色高光或多层阴影堆叠（那是 AI 装饰套路，已被用户否决）。
+   - 2026-12-02 苹果风升级：背景 n0 比面板 n1 略深拉开层次，描边取苹果
+     separator 冷灰，面板加一层极淡大扩散投影形成悬浮感。
    - 强调色只出现在交互态：激活 chip、hover 边框、选中单元格、焦点圈。
-   - 阴影只保留一层极淡的浮层投影（菜单/弹窗），面板本身不用阴影。
 
    灰阶变量（每套 6 级，明暗各一）：
    --n0 背景外框 / --n1 面板 / --n2 控件 / --n3 描边 / --n4 强描边 / --n5 次级文字
@@ -35,29 +36,50 @@
 html[data-surface="solid"] {
   --solid-bg: var(--n0);
   --solid-panel: var(--n1);
-  --solid-nav: var(--n1);
+  --solid-nav: var(--n6);
   --solid-control: var(--n2);
   --solid-transient: var(--n1);
   --solid-edge: var(--n3);
   --solid-edge-strong: var(--n4);
   --solid-veil: transparent;
+  --solid-field: var(--n9);
   --solid-text-2: var(--n5);
-  --solid-text-3: var(--n4);
-  /* 单层极淡浮层投影：只有菜单/弹窗用，面板不用 */
-  --solid-shadow-menu: 0 12px 28px -14px rgba(0, 0, 0, .22), 0 2px 6px rgba(0, 0, 0, .06);
-  --solid-shadow: none;
+  --solid-text-3: var(--n8);
+  /* 苹果风：单层柔和投影。浮层用较深一档，卡片面板用极淡一档，
+     靠大扩散 + 负 spread 呈现悬浮感，不堆叠多层、不做彩色高光。 */
+  --solid-shadow-menu: 0 16px 48px -12px rgba(0, 0, 0, .16), 0 2px 8px rgba(0, 0, 0, .06);
+  --solid-shadow: 0 1px 2px rgba(0, 0, 0, .04), 0 8px 24px -12px rgba(0, 0, 0, .10);
   --solid-highlight: none;
 }
 
-/* ===== 明亮：统一简白（中性灰，不含任何主题色色相） =====
-   无论当前 palette 是薄荷青 / 朱砂红 / 极光蓝…，实色底色恒定为这一套。 */
+/* ===== 明亮：对齐 macOS 原生 App（Finder / 系统设置 · 浅色） =====
+   - n0 窗口底 #ECECEF（窗口外框，略深）
+   - n1 内容面板 #FFFFFF（列表 / 表单卡片）
+   - n6 工具栏 / 标题栏 #F6F6F8（比面板略灰，带 1px 发丝线）
+   - n2 控件 #F0F0F3，n3 分隔线 #DCDCE1（苹果 separator 冷灰）
+   - 文字改用系统 label（#1D1D1F / #6E6E73），不跟随主题色色相，
+     只有强调色（选中、焦点圈、主按钮）继续吃 palette。 */
 html[data-surface="solid"][data-theme="light"] {
-  --n0: #F4F5F7; --n1: #FFFFFF; --n2: #F7F8FA; --n3: #DDE1E6; --n4: #AEB6C0; --n5: #525B66;
+  --n0: #ECECEF; --n1: #FFFFFF; --n6: #F6F6F8; --n2: #F0F0F3;
+  --n3: #DDDDE2; --n4: #BDBDC4; --n5: #616168;
+  --n7: #1D1D1F; --n8: #85858C; --n9: #F5F5F7;
+  --text-1: var(--n7) !important;
+  --text-2: var(--n5) !important;
+  --text-3: var(--n8) !important;
+  --text: var(--n7) !important;
   color-scheme: light;
 }
-/* ===== 暗色：统一简黑（中性灰，不含任何主题色色相） ===== */
+/* ===== 暗色：对齐 macOS 原生 App（Finder / 系统设置 · 深色） =====
+   - n0 窗口底 #1A1A1C，n1 内容面板 #242427，n6 工具栏 #2C2C2F
+   - 控件 #333338，分隔线 #3B3B40；文字 system label（#F5F5F7 / #A1A1A6） */
 html[data-surface="solid"][data-theme="dark"] {
-  --n0: #16181C; --n1: #1F2228; --n2: #272B32; --n3: #383E47; --n4: #58626F; --n5: #B5BDC7;
+  --n0: #1A1A1C; --n1: #242427; --n6: #2C2C2F; --n2: #333338;
+  --n3: #3B3B40; --n4: #545459; --n5: #A8A8AE;
+  --n7: #EBEBEF; --n8: #9A9AA0; --n9: #1B1B1D;
+  --text-1: var(--n7) !important;
+  --text-2: var(--n5) !important;
+  --text-3: var(--n8) !important;
+  --text: var(--n7) !important;
   color-scheme: dark;
 }
 
@@ -111,7 +133,7 @@ html[data-surface="solid"] :is(
   .detail-sticky,
   .card-detail,
   .info-card-detail,
-  .settings-window .st-section,
+  .settings-window .st-section-card,
   .cardpage .card-view,
   .ee-body,
   .ocr-editor
@@ -119,11 +141,19 @@ html[data-surface="solid"] :is(
   background-color: var(--solid-panel) !important;
   background-image: none !important;
   border-color: var(--solid-edge) !important;
-  /* 层次靠 1px 边框，不靠阴影/高光 */
-  box-shadow: none !important;
+  /* 苹果风：极淡单层投影拉开层次，配合略深的窗口背景（n0）形成悬浮感 */
+  box-shadow: var(--solid-shadow) !important;
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
   color: var(--text-1) !important;
+}
+/* 编辑器 / OCR 内容承载面是整窗铺满区，不是浮起卡片，取消投影 */
+html[data-surface="solid"] :is(.ee-body, .ocr-editor) {
+  box-shadow: none !important;
+}
+/* 设置分组卡：统一 10px 圆角（macOS 系统设置） */
+html[data-surface="solid"] .settings-window .st-section-card {
+  border-radius: 10px !important;
 }
 
 /* 卡片 hover / active：靠边框与底色分层；强调色只在 active 的 1px 边框上出现 */
@@ -189,9 +219,19 @@ html[data-surface="solid"] :is(
   color: var(--text-1) !important;
 }
 html[data-surface="solid"] .card-editor-pane :is(input, textarea, select) {
-  background-color: var(--solid-control) !important;
+  background-color: var(--solid-field) !important;
   border-color: var(--solid-edge) !important;
   box-shadow: none !important;
+}
+/* macOS 输入框：白底（深色为更深的 #1C1C1E）+ 发丝线，与灰色工具按钮区分 */
+html[data-surface="solid"] :is(
+  .st-input,
+  .st-color-hex,
+  .search-input,
+  textarea:where(:not(.shot-textarea):not(.pin-text-input))
+) {
+  background-color: var(--solid-field) !important;
+  border-color: var(--n3) !important;
 }
 html[data-surface="solid"] :is(.btn-secondary:hover, .btn-ghost:hover, .ee-toolbar-btn:hover, .ocr-tool-btn:hover) {
   background-color: var(--solid-edge) !important;
@@ -304,4 +344,419 @@ html[data-surface="solid"] .ee-rich-scroll .editor-prosemirror > *::before {
   background-color: var(--n1) !important;
   border-right-color: var(--n3) !important;
   color: var(--n5) !important;
+}
+
+/* ---------- 11. macOS 结构细节：工具栏底部 1px 发丝线 ----------
+   原生 App 的标题栏/工具栏与内容区之间是一条 separator，而不是投影。 */
+html[data-surface="solid"] :is(
+  .titlebar,
+  .cardpage-toolbar,
+  .settings-window .st-titlebar,
+  .ee-titlebar,
+  .ee-toolbar,
+  .ocr-titlebar,
+  .ocr-toolbar
+) {
+  box-shadow: inset 0 -1px 0 var(--n3) !important;
+}
+html[data-surface="solid"] :is(.clipboard-footer, .ee-footer, .ocr-footer) {
+  box-shadow: inset 0 1px 0 var(--n3) !important;
+}
+
+/* ---------- 12. macOS 聚焦态：3px 半透明强调色光圈 ---------- */
+html[data-surface="solid"] :is(.st-input, .search-input, .st-color-hex):focus,
+html[data-surface="solid"] :is(input, textarea, select):focus-visible {
+  outline: none !important;
+  border-color: color-mix(in srgb, var(--accent) 62%, var(--n3)) !important;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 26%, transparent) !important;
+}
+html[data-surface="solid"] ::selection {
+  background: color-mix(in srgb, var(--accent) 26%, transparent);
+}
+
+/* ---------- 13. 主按钮：macOS 填充式强调色（只在主操作出现） ---------- */
+html[data-surface="solid"] .btn-primary {
+  background-color: var(--accent) !important;
+  border-color: color-mix(in srgb, var(--accent) 82%, #000) !important;
+  color: var(--accent-text) !important;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, .12) !important;
+}
+html[data-surface="solid"] .btn-primary:hover {
+  background-color: color-mix(in srgb, var(--accent) 88%, #000) !important;
+}
+
+
+
+/* ---------- 12. 单面统一（2026-12-02） ----------
+   口径：实色模式下，除「剪贴板的记录卡」(.list-slot .card) 之外，
+   所有结构容器都退回同一块面板（--solid-panel），只用 1px 发丝线分层，
+   与设置页保持同一种语言：不浮、不套壳、不各自成块。
+   保留例外：.list-slot .card 保持卡片形态（用户明确要求保留）。 */
+
+/* 12.1 结构容器去壳：面板同色、无边框、无圆角、无投影 */
+html[data-surface="solid"] :is(
+  .cardpage .card-list-pane,
+  .cardpage .card-editor-pane,
+  .cardpage .card-detail,
+  .cardpage .info-card-detail,
+  .cardpage .card-view,
+  .ee-body,
+  .ocr-editor
+) {
+  background-color: var(--solid-panel) !important;
+  background-image: none !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+/* 12.2 卡片页整窗一块面：去掉 8px/10px 外框缝与间隙，改由发丝线分栏 */
+html[data-surface="solid"] .cardpage,
+html[data-surface="solid"] .cardpage .cardpage-body {
+  padding: 0 !important;
+  gap: 0 !important;
+  background-color: var(--solid-panel) !important;
+  background-image: none !important;
+}
+html[data-surface="solid"] .cardpage .card-list-pane {
+  border-right: 1px solid var(--solid-edge) !important;
+}
+html[data-surface="solid"] .cardpage.narrow .card-list-pane {
+  border-right: 0 !important;
+  border-bottom: 1px solid var(--solid-edge) !important;
+}
+
+/* 12.3 列表条目：改成「行」，条目之间一条发丝线 */
+html[data-surface="solid"] .cardpage .card-list-item {
+  background-color: transparent !important;
+  background-image: none !important;
+  border: 0 !important;
+  border-bottom: 1px solid var(--solid-edge) !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+}
+html[data-surface="solid"] .cardpage .card-list-item:hover {
+  background-color: var(--solid-control) !important;
+  border-bottom-color: var(--solid-edge) !important;
+}
+html[data-surface="solid"] .cardpage .card-list-item.active {
+  background-color: color-mix(in srgb, var(--accent) 8%, var(--solid-panel)) !important;
+  background-image: none !important;
+  border: 0 !important;
+  border-bottom: 1px solid var(--solid-edge) !important;
+  box-shadow: inset 2px 0 0 var(--accent) !important;
+}
+
+/* 12.4 详情的分段：不再一张张小卡，改成发丝线分隔的区块 */
+html[data-surface="solid"] .cardpage .editor-sec {
+  background: transparent !important;
+  background-image: none !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  padding-left: 18px !important;
+  padding-right: 18px !important;
+}
+html[data-surface="solid"] .cardpage .editor-sec + .editor-sec {
+  margin-top: 0 !important;
+  border-top: 1px solid var(--solid-edge) !important;
+}
+html[data-surface="solid"] .cardpage .detail-sticky {
+  background-color: var(--solid-panel) !important;
+  background-image: none !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: inset 0 -1px 0 var(--solid-edge) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+/* 12.5 结构带与内容同色：只靠一条发丝线分界，不再有灰色工具栏/底栏
+   注意：:is() 的特异性取决于列表里最具体的那个，所以这里必须带一个
+   「两段类」选择器（.settings-window .st-titlebar）压过第 3 段的灰色配方。 */
+html[data-surface="solid"] body :is(
+  .titlebar,
+  .cardpage-toolbar,
+  .ee-titlebar,
+  .ee-toolbar,
+  .ocr-titlebar,
+  .ocr-toolbar,
+  .tag-column,
+  .settings-window .st-titlebar
+) {
+  background: var(--solid-panel) !important;
+  background-image: none !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  margin: 0 !important;
+  box-shadow: inset 0 -1px 0 var(--solid-edge) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+html[data-surface="solid"] body :is(.app-shell .clipboard-footer, .ee-footer, .ocr-footer) {
+  background-color: var(--solid-panel) !important;
+  background-image: none !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: inset 0 1px 0 var(--solid-edge) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+/* 12.5b 主窗标题栏不再画分界线（用户口径：剪贴板标题下面不要细线），
+   分界线改到筛选栏（.clipboard-toolbar）下面。 */
+html[data-surface="solid"] body :is(.app-shell .titlebar, .clipboard-page .titlebar) {
+  box-shadow: none !important;
+}
+html[data-surface="solid"] body :is(.clipboard-page .clipboard-toolbar, .app-shell .clipboard-toolbar) {
+  box-shadow: inset 0 -1px 0 var(--solid-edge) !important;
+}
+
+/* 12.6 编辑器 / OCR 的滚动容器与内容同色 */
+html[data-surface="solid"] :is(.ee-rich-scroll, .ee-paper, .ocr-canvas, .ocr-stage) {
+  background-color: var(--solid-panel) !important;
+  background-image: none !important;
+}
+
+/* ---------- 13. 主界面统一到设置页的面（2026-12-02 · 按用户口径回调） ----------
+   用户口径：
+   1) 剪贴板的记录卡、信息卡片的左列表卡都保留（卡是内容对象，不是要拆的结构壳）；
+   2) 主界面整体要和设置页同一块面：窗口底就是内容面板色，
+      不再"灰色底 + 白色卡片浮在上面"那种两块分离的观感。
+   所以这里把窗口底抬到 --solid-panel，并把卡片还原成卡（有边、有圆角、淡投影）。 */
+
+/* 13.1 窗口底 = 内容面板色（与设置窗一致） */
+html[data-surface="solid"] body,
+html[data-surface="solid"] .app-shell,
+html[data-surface="solid"] .clipboard-page,
+html[data-surface="solid"] .list-viewport,
+html[data-surface="solid"] .list-virtual,
+html[data-surface="solid"] .cardpage,
+html[data-surface="solid"] .cardpage-body,
+html[data-surface="solid"] .card-list-pane,
+html[data-surface="solid"] .card-editor-pane {
+  background-color: var(--solid-panel) !important;
+  background-image: none !important;
+}
+
+/* 13.2 剪贴板记录卡：保持卡（1px 边 + 圆角 + 极淡投影），只统一到面板色系 */
+html[data-surface="solid"] .list-slot .card {
+  background-color: var(--solid-panel) !important;
+  background-image: none !important;
+  border: 1px solid var(--solid-edge) !important;
+  border-radius: 10px !important;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, .03) !important;
+}
+html[data-surface="solid"] .list-slot .card:hover {
+  border-color: var(--solid-edge-strong) !important;
+}
+
+/* 13.3 信息卡片左列表：恢复成卡，取消 12.3 的行式改造 */
+html[data-surface="solid"] .cardpage .card-list-item {
+  background-color: var(--solid-panel) !important;
+  background-image: none !important;
+  border: 1px solid var(--solid-edge) !important;
+  border-radius: 10px !important;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, .03) !important;
+}
+html[data-surface="solid"] .cardpage .card-list-item:hover {
+  background-color: var(--solid-control) !important;
+  border-color: var(--solid-edge-strong) !important;
+}
+html[data-surface="solid"] .cardpage .card-list-item.active {
+  background-color: color-mix(in srgb, var(--accent) 8%, var(--solid-panel)) !important;
+  background-image: none !important;
+  border: 1px solid var(--accent) !important;
+  box-shadow: inset 3px 0 0 var(--accent) !important;
+}
+
+/* 13.4 卡片页两栏：左列表用发丝线分栏，右详情与窗口同面同色 */
+html[data-surface="solid"] .cardpage .card-list-pane {
+  border-right: 1px solid var(--solid-edge) !important;
+  padding: 10px 10px 14px !important;
+}
+html[data-surface="solid"] .cardpage .card-editor-pane {
+  border: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+}
+html[data-surface="solid"] .cardpage.narrow .card-list-pane {
+  border-right: 0 !important;
+  border-bottom: 1px solid var(--solid-edge) !important;
+}
+
+/* ---------- 14. 控件高度对齐（2026-12-03） ----------
+   口径：同一行里的控件统一到搜索框的高度，别出现"搜索框 38、两个跳转按钮 30"
+   这种高低不齐。统一高度变量 = 38px（= 实色模式下的 .search-input 高度）。 */
+html[data-surface="solid"] .clipboard-toolbar .scroll-jump {
+  align-items: stretch !important;
+}
+html[data-surface="solid"] .clipboard-toolbar .scroll-jump-btn,
+html[data-surface="solid"] .cardpage-toolbar .scroll-jump-btn {
+  width: 38px !important;
+  height: 38px !important;
+  border-radius: 8px !important;
+}
+html[data-surface="solid"] .cardpage-toolbar .icon-btn {
+  width: 38px !important;
+  height: 38px !important;
+}
+html[data-surface="solid"] :is(.clipboard-toolbar, .cardpage-toolbar) .btn {
+  height: 38px !important;
+}
+/* 工具栏整行居中对齐，避免基线错位 */
+html[data-surface="solid"] :is(.clipboard-toolbar, .cardpage-toolbar) {
+  align-items: center !important;
+}
+
+/* ==========================================================
+   15. 精修（2026-12-03）：把「平」做成「精致」
+   ----------------------------------------------------------
+   病因（用户反馈"实色模式廉价、没质感"）：
+   ① 三级文字只有两级真用：辅助小字被塞进边框色（#C2C2C8 / 1.9:1）；
+   ② 满屏 1px #DCDCE1 线框 + 同色面板，层次只剩线；
+   ③ 激活 chip 直接灌满高饱和强调色，色块面积大、抢眼；
+   ④ 圆角 16/24/10/8/6 与控件高度 28/30/36/38 混排。
+   本段只做这四件事，不引入渐变 / 彩色高光 / 多层阴影。
+   ========================================================== */
+
+/* 15.1 圆角与控件高度收成一套（8 控件 / 10 面板 / 12 浮层） */
+html[data-theme][data-surface="solid"] {
+  --ds-radius-control: 8px;
+  --ds-radius-panel: 10px;
+  --ds-radius-window: 12px;
+  --radius-ctrl: 8px;
+  --radius-card: 10px;
+}
+
+/* 15.2 三级文字各归其位：辅助文字用 --solid-text-3（≈4.2:1），不再借边框色 */
+html[data-theme][data-surface="solid"] :is(
+  .result-line,
+  .entry-source,
+  .entry-more,
+  .entry-meta,
+  .clipboard-count,
+  .st-row-sub,
+  .st-hint,
+  .cv-label
+) {
+  color: var(--solid-text-3) !important;
+}
+/* 结果行（"共 N 条 · X ms"）11px 抬到 12px，并改用次要文字色 */
+html[data-theme][data-surface="solid"] .result-line {
+  font-size: 12px !important;
+  line-height: 1.5 !important;
+  color: var(--solid-text-2) !important;
+}
+/* 条目里真正要读的次要信息（来源、文件行）保持 text-2 */
+html[data-theme][data-surface="solid"] :is(.entry-file-row, .entry-tag) {
+  color: var(--solid-text-2) !important;
+}
+
+/* 15.3 强调色收敛：激活 chip 改「淡染 + 描边 + 强调文字」，
+   实心强调色只留给主按钮（一个界面里最多一个）。 */
+html[data-theme][data-surface="solid"] :is(.st-filter-chip, .sec-nav-chip, .chip):not(.active) {
+  background-color: transparent !important;
+  border-color: color-mix(in srgb, var(--solid-edge) 78%, var(--solid-panel)) !important;
+  color: var(--solid-text-2) !important;
+  font-weight: 500 !important;
+}
+html[data-theme][data-surface="solid"] :is(.st-filter-chip, .sec-nav-chip, .chip):not(.active):hover {
+  background-color: var(--solid-control) !important;
+  border-color: var(--solid-edge-strong) !important;
+  color: var(--text-1) !important;
+}
+html[data-theme][data-surface="solid"] :is(.st-filter-chip, .sec-nav-chip, .chip).active {
+  background-color: color-mix(in srgb, var(--accent) 20%, var(--solid-panel)) !important;
+  background-image: none !important;
+  border-color: color-mix(in srgb, var(--accent) 58%, var(--solid-edge)) !important;
+  color: color-mix(in srgb, var(--accent) 72%, #1D1D1F) !important;
+  box-shadow: none !important;
+  font-weight: 600 !important;
+}
+html[data-theme][data-surface="solid"] .chip.active .chip-count {
+  background: color-mix(in srgb, var(--accent) 16%, transparent) !important;
+  color: inherit !important;
+}
+html[data-theme][data-surface="solid"] .chip .chip-count {
+  font-weight: 500 !important;
+}
+html[data-theme="dark"][data-surface="solid"] :is(.st-filter-chip, .sec-nav-chip, .chip).active {
+  color: color-mix(in srgb, var(--accent) 62%, #FFFFFF) !important;
+  border-color: color-mix(in srgb, var(--accent) 52%, var(--solid-edge)) !important;
+}
+
+/* 15.4 输入域做成「凹槽」：界面是一整块白面，凹槽才有纵深；
+   搜索框 / 输入框用 --solid-field（浅色 #F5F5F7），按钮用 --solid-control（#F0F0F3） */
+html[data-theme][data-surface="solid"] :is(.search-input, .st-input, .st-color-hex, textarea:where(:not(.shot-textarea):not(.pin-text-input))) {
+  background-color: var(--solid-field) !important;
+  border-color: color-mix(in srgb, var(--solid-edge) 62%, var(--solid-panel)) !important;
+  border-radius: 8px !important;
+}
+html[data-theme][data-surface="solid"] :is(.search-input, .st-input, .st-color-hex):hover {
+  border-color: var(--solid-edge-strong) !important;
+}
+/* 聚焦光圈收薄：由 26% / 3px 改为 18% / 3px，少一点"塑料蓝圈" */
+html[data-theme][data-surface="solid"] :is(.search-input, .st-input, .st-color-hex):focus,
+html[data-theme][data-surface="solid"] :is(input, textarea, select):focus-visible {
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent) !important;
+}
+
+/* 15.5 卡片：边框退成"发丝"（不再满屏硬线），层次交给 1px 内阴影 + 极淡投影 */
+html[data-theme][data-surface="solid"] .list-slot .card,
+html[data-theme][data-surface="solid"] .cardpage .card-list-item {
+  border: 1px solid color-mix(in srgb, var(--solid-edge) 88%, var(--solid-panel)) !important;
+  border-radius: 8px !important;
+  box-shadow:
+    0 1px 2px rgba(0, 0, 0, .04),
+    0 4px 10px -6px rgba(0, 0, 0, .10) !important;
+}
+html[data-theme="dark"][data-surface="solid"] .list-slot .card,
+html[data-theme="dark"][data-surface="solid"] .cardpage .card-list-item {
+  box-shadow:
+    0 1px 1px rgba(0, 0, 0, .18),
+    0 3px 8px -5px rgba(0, 0, 0, .35) !important;
+}
+html[data-theme][data-surface="solid"] .list-slot .card:hover,
+html[data-theme][data-surface="solid"] .cardpage .card-list-item:hover {
+  border-color: color-mix(in srgb, var(--solid-edge-strong) 70%, var(--solid-panel)) !important;
+  box-shadow:
+    0 1px 1px rgba(0, 0, 0, .03),
+    0 6px 16px -8px rgba(0, 0, 0, .12) !important;
+}
+/* 选中态收敛：淡染 6% + 2px 左竖条 + 强调色 1px 边，取消 3px 粗条与外圈 */
+html[data-theme][data-surface="solid"] .cardpage .card-list-item.active {
+  background-color: color-mix(in srgb, var(--accent) 7%, var(--solid-panel)) !important;
+  border: 1px solid color-mix(in srgb, var(--accent) 55%, var(--solid-edge)) !important;
+  box-shadow: inset 2px 0 0 var(--accent) !important;
+}
+
+/* 15.6 控件高度统一到 34px（搜索框 / 跳转 / 图标 / 工具栏按钮同一行齐平） */
+html[data-theme][data-surface="solid"] .clipboard-toolbar .search-input,
+html[data-theme][data-surface="solid"] .cardpage-toolbar .search-input {
+  height: 34px !important;
+}
+html[data-theme][data-surface="solid"] .clipboard-toolbar .scroll-jump-btn,
+html[data-theme][data-surface="solid"] .cardpage-toolbar .scroll-jump-btn,
+html[data-theme][data-surface="solid"] .cardpage-toolbar .icon-btn {
+  width: 34px !important;
+  height: 34px !important;
+  border-radius: 8px !important;
+}
+html[data-theme][data-surface="solid"] :is(.clipboard-toolbar, .cardpage-toolbar) .btn {
+  height: 34px !important;
+  border-radius: 8px !important;
+}
+
+/* 15.7 浮层 / 弹窗圆角：菜单 10，弹窗 12（与控件 8 形成三档体系） */
+html[data-theme][data-surface="solid"] :is(
+  .ctx-menu, .paste-menu, .skin-pop, .date-panel, .cmd-palette,
+  .prefs-box, .st-popover, .select-field-menu, .rich-table-menu, .ee-export-menu
+) {
+  border-radius: 10px !important;
+}
+html[data-theme][data-surface="solid"] .modal {
+  border-radius: 12px !important;
 }

@@ -7,8 +7,8 @@ import {
   FileText,
   Files,
   FolderOpen,
+  Folder,
   Image as ImageIcon,
-  Star,
   Trash2,
   ClipboardPaste,
   Braces,
@@ -26,6 +26,7 @@ import {
 import type { AnyEntryKind, ClipboardEntry, PasteMode } from "../types";
 import { isCodeKind, codeLang } from "../types";
 import { api, toLocalUrl } from "../lib/api";
+import { isUsableDoc, readCache, vlmCacheKey, writeCache } from "../lib/ocr-cache";
 import { timeAgo, fmtSize, langDisplay, maskSensitive, isSensitiveEntry } from "../lib/format";
 import { useI18nStore } from "../store/i18n";
 import { useToastStore } from "../store/toast";
@@ -198,10 +199,10 @@ function endReflow() {
   reflowCount = Math.max(0, reflowCount - 1);
   window.clearTimeout(reflowTimer);
   if (reflowCount === 0) {
-    // 留出兄弟卡片补位过渡的时间再撤掉 class，之后不再干扰滚动
+    // 留出兄弟卡片补位过渡的时间（对齐 200ms 退出/补位动画）再撤掉 class，之后不再干扰滚动
     reflowTimer = window.setTimeout(() => {
       if (reflowCount === 0) document.querySelector(".list-virtual")?.classList.remove("reflowing");
-    }, 320);
+    }, 220);
   }
 }
 
@@ -344,8 +345,8 @@ function EntryItemInner({ entry, q }: Props) {
       const ok = await api.pasteEntry(entry.id, mode);
       if (ok) {
         push(t("pasted"));
-        // 已输入到目标窗口,自动收起本窗口
-        void api.hideWindow();
+        // 已输入到目标窗口：强制收起（即使窗口处于置顶/刚调整过尺寸也要消失）
+        void api.hideWindow(true);
       } else {
         push(t("noTarget"), "err");
       }
@@ -360,11 +361,12 @@ function EntryItemInner({ entry, q }: Props) {
     if (removing) return;
     setRemoving(true);
     beginReflow();
-    // 等淡出动画完整播完（与 motion.div 的 240ms 对齐）再真正删数据，
-    // 否则组件提前卸载会把动画拦腰截断，出现“闪一下就没”的顿挫感。
-    await new Promise<void>((r) => window.setTimeout(r, 250));
+    // 后端删除与退出动画并行发出，不再先等动画时长再请求；
+    // 退出动画（200ms）播完后再从本地列表移除，避免组件提前卸载把动画截断。
+    const req = api.deleteEntry(entry.id);
+    await new Promise<void>((r) => window.setTimeout(r, 200));
     try {
-      await api.deleteEntry(entry.id);
+      await req;
       removeFromList(entry.id);
       // A3：删除后立即刷新筛选 chip 计数，不再依赖可能丢失的广播事件
       void useClipboardStore.getState().refreshKinds();
@@ -373,22 +375,16 @@ function EntryItemInner({ entry, q }: Props) {
       push(String(e), "err");
       setRemoving(false);
     } finally {
-      // endReflow 会安排 320ms 后撤掉 class，正好覆盖兄弟卡片的 transform 补位过渡
+      // endReflow 会安排后撤掉 class，覆盖兄弟卡片的 transform 补位过渡
       endReflow();
     }
   };
 
-  const doFavorite = async () => {
+  // 收进资料夹：复制一份到资料夹（独立存储，删剪贴板条目不影响到它）
+  const doStash = async () => {
     try {
-      await api.favoriteEntry(entry.id, !entry.favorite);
-      bump(entry.id);
-      useClipboardStore.setState((st) => ({
-        entries: { ...st.entries, [entry.id]: { ...entry, favorite: !entry.favorite } },
-      }));
-      // A3：收藏/取消收藏后刷新计数；收藏筛选下取消收藏时该条目应离开当前列表
-      void useClipboardStore.getState().refreshKinds();
-      const st = useClipboardStore.getState();
-      if (st.favoriteOnly && entry.favorite) void st.fetch({ reset: true });
+      await api.stashAddEntry(entry.id);
+      push("已收进资料夹");
     } catch (e) {
       push(String(e), "err");
     }
@@ -405,11 +401,30 @@ function EntryItemInner({ entry, q }: Props) {
     setOcrStage("");
     push(t("ocrRunning"));
     try {
-      // 先开结果窗口（空内容），实时显示大模型识别进度
-      await api.ocrOpenResult({ text: "", lang: "vlm", lines: [] });
-      // 大模型 OCR：识别 → 文本写剪贴板 → 打开结果窗口显示
-      const doc = await api.ocrVlmRecognize(entry.image_path, "faithful");
-      if (doc.text) await api.ocrOpenResult(doc);
+      const sourceRef = { kind: "path" as const, value: entry.image_path! };
+      const cacheKey = await vlmCacheKey(sourceRef, "faithful");
+      // 命中缓存：直接投完整包装载荷（含源图 / 缓存键），不重复识别
+      const cached = await readCache(cacheKey);
+      if (cached && isUsableDoc(cached)) {
+        await api.ocrOpenResult({
+          ...cached,
+          sourceRef: cached.sourceRef ?? sourceRef,
+          cacheKey,
+          mode: "faithful",
+        });
+        push(t("ocrDone"));
+        return;
+      }
+      // 大模型 OCR：先投空占位（带 requestId 供进度过滤），识别 → 文本写剪贴板 → 打开结果窗口显示
+      const requestId = crypto.randomUUID();
+      await api.ocrOpenResult({ doc: { text: "", lang: "vlm", lines: [] }, sourceRef, cacheKey, mode: "faithful" as const, pending: true, requestId });
+      const doc = await api.ocrVlmRecognize(entry.image_path, "faithful", requestId);
+      if (doc.text) {
+        const payload = { doc, sourceRef, cacheKey, mode: "faithful" as const, requestId };
+        await api.ocrOpenResult(payload);
+        // 仅成功且非空才写缓存（不写进 finally，避免取消 / 报错污染）
+        await writeCache(cacheKey, payload, "vlm");
+      }
       push(t("ocrDone"));
     } catch (e) {
       const msg = String(e);
@@ -473,14 +488,13 @@ function EntryItemInner({ entry, q }: Props) {
   return (
     <motion.div
       layout
-      className={removing ? "remove-anim" : ""}
       initial={{ opacity: 0, y: 12, scale: 0.98 }}
-      animate={{ opacity: removing ? 0 : 1, y: removing ? -8 : 0, scale: removing ? 0.9 : 1 }}
-      exit={{ opacity: 0, scale: 0.9, y: -8 }}
-      transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+      animate={{ opacity: removing ? 0 : 1, y: removing ? -8 : 0, scale: removing ? 0.95 : 1 }}
+      exit={{ opacity: 0, scale: 0.95, y: -8 }}
+      transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
     >
       <div
-        className={`card entry ${entry.favorite ? "favorite" : ""}`}
+        className="card entry"
         draggable
         onDragStart={dragData}
         onClick={handleCardClick}
@@ -583,13 +597,13 @@ function EntryItemInner({ entry, q }: Props) {
               </button>
             )}
             <button
-              className={`icon-btn fav ${entry.favorite ? "active" : ""}`}
-              title={entry.favorite ? t("unfavorite") : t("favorite")}
-              onClick={() => void doFavorite()}
+              className="icon-btn stash-add"
+              title="收进资料夹"
+              onClick={() => void doStash()}
             >
-              <Star size={16} weight={entry.favorite ? "fill" : "regular"} />
+              <Folder size={16} />
             </button>
-<button className="icon-btn del" title={t("delete")} onClick={() => void doDelete()}>
+            <button className="icon-btn del" title={t("delete")} onClick={() => void doDelete()}>
               <Trash2 size={16} />
             </button>
           </div>
@@ -615,3 +629,4 @@ function Chevron() {
 
 const EntryItem = memo(EntryItemInner);
 export default EntryItem;
+

@@ -18,7 +18,7 @@ export const DEFAULT_SIZE: Record<SizeState, WinSize> = {
 export const ALL_SIZE_STATES: SizeState[] = ["clipboard", "infocard_narrow", "infocard_wide"];
 
 export const SIZE_STATE_LABEL: Record<SizeState, string> = {
-  clipboard: "剪贴板",
+  clipboard: "剪贴板 / 资料夹",
   infocard_narrow: "信息卡片 · 窄列",
   infocard_wide: "信息卡片 · 宽版",
 };
@@ -107,6 +107,15 @@ export function saveTunedSize(state: SizeState, w: number, h: number) {
   if (!size) return;
   try {
     localStorage.setItem(LS_KEY[state], JSON.stringify(size));
+  } catch {
+    /* ignore */
+  }
+}
+
+/** 清掉某状态的拖拽记忆（在设置页保存预设 / 恢复默认时用，让明确动作压过旧拖动） */
+export function clearTunedSize(state: SizeState) {
+  try {
+    localStorage.removeItem(LS_KEY[state]);
   } catch {
     /* ignore */
   }

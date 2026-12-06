@@ -1,0 +1,159 @@
+/* ==========================================================================
+   Surface Parity（2026-12-03）
+   口径：玻璃与实色「层级一致、度量一致」，只允许材质（透明度/模糊/底色明度）不同。
+   - 标题栏：两模式都不再是浮起的独立面板；玻璃只保留一条略亮的同层底带
+             （明度差 8–12 灰度），分区靠 1px 下沿分隔线，两模式同值。
+   - 度量：搜索框 34 / 跳转按钮 34 / chip 28·12 / 区块间距 12·8 / 左右 18 / 标题 15。
+   本文件最后导入，压过 glass-surfaces / solid-skin / pages 里的历史覆盖。
+   ========================================================================== */
+
+html[data-theme] {
+  --ui-field-h: 34px;
+  --ui-btn-h: 34px;
+  --ui-gap-sec: 12px;
+  --ui-gap-chips: 8px;
+  --ui-pad-x: 12px;
+  --ui-title-size: 15px;
+  --ui-chip-h: 28px;
+  --ui-sep: color-mix(in srgb, var(--text-1) 12%, transparent);
+  /* chip 之间的竖分隔：两模式共用一条，和胶囊等高，不允许被模糊或透明度稀释 */
+  --ui-sep-chip: color-mix(in srgb, var(--text-1) 22%, transparent);
+}
+/* 标题文字用不透明的固定前景色：玻璃下的 --text-1 带 alpha，会被壁纸稀释 */
+html[data-theme="light"] { --ui-title-color: #1D211D; }
+html[data-theme="dark"] { --ui-title-color: #F2F3EF; }
+
+/* ---------- 1. 标题栏：同一层，只留明度差 ---------- */
+/* 两模式共用几何：满宽、贴顶、不浮起；标题栏本身不再画线 */
+html[data-theme] .titlebar {
+  margin: 0 !important;
+  padding: 10px var(--ui-pad-x) 8px !important;
+  border-radius: var(--ds-radius-window, 12px) var(--ds-radius-window, 12px) 0 0 !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  color: var(--text-1) !important;
+}
+
+/* 玻璃：去掉独立玻璃面板的一切痕迹（描边/投影/内高光/独立模糊/veil 渐变），
+   只保留一层比正文略亮的半透底（亮 8–12 灰度） */
+html[data-theme][data-surface="glass"] .titlebar {
+  background-color: color-mix(in srgb, #FFFFFF 8%, transparent) !important;
+  background-image: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+html[data-theme="dark"][data-surface="glass"] .titlebar {
+  background-color: color-mix(in srgb, #FFFFFF 7%, transparent) !important;
+}
+
+/* 实色：保留自身导航底色，不做反向加玻璃；只收掉多余的边与角 */
+html[data-theme][data-surface="solid"] .titlebar {
+  box-shadow: none !important;
+}
+
+/* 分隔线唯一挂点：工具区（.clipboard-toolbar）底部，两模式同一条线、同一个 token。
+   标题栏不画线；筛选栏也不单独画线——避免同页面出现两条错位的 1px。 */
+html[data-theme] .clipboard-toolbar {
+  box-shadow: inset 0 -1px 0 var(--ui-sep) !important;
+}
+html[data-theme] .filter-row {
+  border-bottom: 0 !important;
+}
+
+/* 标题文字：两模式同一个不透明色，不随材质稀释 */
+html[data-theme] .titlebar-name {
+  font-size: var(--ui-title-size) !important;
+  color: var(--ui-title-color) !important;
+}
+html[data-theme] .titlebar .icon-btn {
+  color: var(--text-2);
+}
+html[data-theme] .titlebar .icon-btn:hover {
+  color: var(--text-1);
+}
+html[data-theme] .titlebar .icon-btn.active {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent) !important;
+  box-shadow: none !important;
+}
+
+/* ---------- 2. 度量：两种材质同一套数字 ---------- */
+html[data-theme] .search-input {
+  height: var(--ui-field-h) !important;
+}
+html[data-theme] .search-with-jump {
+  gap: 6px !important;
+}
+html[data-theme] .scroll-jump {
+  gap: 6px !important;
+  align-items: center !important;
+}
+html[data-theme] :is(.scroll-jump-btn, .clipboard-toolbar > .icon-btn, .cardpage-toolbar > .icon-btn) {
+  width: var(--ui-btn-h) !important;
+  height: var(--ui-btn-h) !important;
+  border-radius: 8px !important;
+}
+html[data-theme] .clipboard-toolbar {
+  padding: var(--ui-gap-sec) var(--ui-pad-x) 0 !important;
+}
+html[data-theme] .filter-row {
+  margin: var(--ui-gap-sec) 0 var(--ui-gap-chips) !important;
+  gap: var(--ui-gap-chips) !important;
+}
+html[data-theme] .filter-chips {
+  gap: var(--ui-gap-chips) 6px !important;
+}
+html[data-theme] .filter-chips .chip {
+  height: 28px !important;
+  padding: 0 12px !important;
+}
+/* 纯图标 chip（眼睛 / 新建 / 新分组）不占文字宽度 */
+html[data-theme] .filter-chips .chip.chip-mask {
+  padding: 0 6px !important;
+  min-width: 26px;
+  justify-content: center;
+}
+html[data-theme] .result-line {
+  padding: 0 2px 8px !important;
+}
+
+/* ---------- 3. chip 之间的竖分隔：与胶囊等高 ---------- */
+html[data-theme] .chip-sep {
+  width: 1px !important;
+  height: var(--ui-chip-h) !important;
+  margin: 0 var(--ui-gap-chips) !important;
+  background: var(--ui-sep-chip) !important;
+  opacity: 1 !important;
+  border-radius: 1px;
+  align-self: center !important;
+}
+
+/* ---------- 4. 信息卡片页工具栏：降为与标题栏同层的平铺带 ---------- */
+html[data-theme][data-surface="glass"] .cardpage-toolbar {
+  background-color: color-mix(in srgb, #FFFFFF 8%, transparent) !important;
+  background-image: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: inset 0 -1px 0 var(--ui-sep) !important;
+}
+html[data-theme="dark"][data-surface="glass"] .cardpage-toolbar {
+  background-color: color-mix(in srgb, #FFFFFF 7%, transparent) !important;
+}
+html[data-theme][data-surface="solid"] .cardpage-toolbar {
+  border: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: inset 0 -1px 0 var(--ui-sep) !important;
+}
+
+/* ---------- 5. 尺寸只留一套：历史上按材质写死的 38px 收敛到 34 ---------- */
+html[data-theme] :is(.clipboard-toolbar, .cardpage-toolbar) .scroll-jump-btn,
+html[data-theme] .cardpage-toolbar .icon-btn {
+  width: var(--ui-btn-h) !important;
+  height: var(--ui-btn-h) !important;
+  border-radius: 8px !important;
+}
+html[data-theme] :is(.clipboard-toolbar, .cardpage-toolbar) .btn {
+  height: var(--ui-btn-h) !important;
+}

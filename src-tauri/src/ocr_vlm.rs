@@ -68,7 +68,14 @@ impl Drop for Guard {
     }
 }
 
-fn emit(app: &tauri::AppHandle, phase: &str, stage: &str, progress: u32, elapsed_ms: u64) {
+fn emit(
+    app: &tauri::AppHandle,
+    phase: &str,
+    stage: &str,
+    progress: u32,
+    elapsed_ms: u64,
+    request_id: Option<&str>,
+) {
     let _ = app.emit(
         "vlm-progress",
         serde_json::json!({
@@ -76,6 +83,7 @@ fn emit(app: &tauri::AppHandle, phase: &str, stage: &str, progress: u32, elapsed
             "stage": stage,
             "progress": progress,
             "elapsedMs": elapsed_ms,
+            "requestId": request_id,
         }),
     );
 }
@@ -463,18 +471,28 @@ pub async fn ocr_vlm_recognize(
     app: tauri::AppHandle,
     source: String,
     mode: Option<String>,
+    request_id: Option<String>,
 ) -> Result<OcrDoc, String> {
     let _guard = Guard::acquire().ok_or_else(|| "OCR 识别进行中，请稍候再试".to_string())?;
     let mode = mode.unwrap_or_else(|| "text".to_string());
     let started = Instant::now();
-    emit(&app, "start", "准备识别", 2, 0);
+    emit(&app, "start", "准备识别", 2, 0, request_id.as_deref());
 
     let app2 = app.clone();
     let mode_for_task = mode.clone();
+    let req_for_task = request_id.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
+        let req_ref = req_for_task.as_deref();
         check_cancel()?;
         let data_url = to_data_url(&source)?;
-        emit(&app2, "loading", "加载 OCR 引擎", 8, started.elapsed().as_millis() as u64);
+        emit(
+            &app2,
+            "loading",
+            "加载 OCR 引擎",
+            8,
+            started.elapsed().as_millis() as u64,
+            req_ref,
+        );
         check_cancel()?;
         ensure_server(&app2)?;
         emit(
@@ -483,6 +501,7 @@ pub async fn ocr_vlm_recognize(
             "正在识别并排版",
             20,
             started.elapsed().as_millis() as u64,
+            req_ref,
         );
         check_cancel()?;
         // 端口监听 != 模型加载完成：llama-server 在 warmup 阶段会返回 503 Loading model。
@@ -559,7 +578,14 @@ pub async fn ocr_vlm_recognize(
         if !text.is_empty() {
             crate::clipboard::write_text_to_clipboard(&text);
         }
-        emit(&app2, "done", "识别完成", 100, started.elapsed().as_millis() as u64);
+        emit(
+            &app2,
+            "done",
+            "识别完成",
+            100,
+            started.elapsed().as_millis() as u64,
+            req_ref,
+        );
         Ok::<OcrDoc, String>(OcrDoc {
             text,
             lang: "vlm".to_string(),
@@ -577,7 +603,14 @@ pub async fn ocr_vlm_recognize(
             started.elapsed().as_millis()
         )),
         Err(e) => {
-            emit(&app, "fail", e, 0, started.elapsed().as_millis() as u64);
+            emit(
+                &app,
+                "fail",
+                e,
+                0,
+                started.elapsed().as_millis() as u64,
+                request_id.as_deref(),
+            );
             crate::log::log(&format!("[vlm] fail mode={mode} err={e}"));
         }
     }

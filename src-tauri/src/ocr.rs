@@ -95,7 +95,24 @@ fn check_cancelled() -> Result<(), String> {
 /// 发送进度事件（审计 C4）：事件名 `ocr-progress`，payload 为
 /// `{phase, lang, attempt, total, elapsedMs, ...}`；前端监听后即可显示真实进度
 /// （命令注册/前端监听属于本批写范围之外，见报告建议）。
-fn emit_progress(app: &tauri::AppHandle, payload: serde_json::Value) {
+/// 当前 det/rec 识别的 requestId。det/rec 由 `OCR_IN_FLIGHT` 全局锁串行化，
+/// 同一时刻只有一个任务在跑，故用全局槽保存即可安全附加到进度事件。
+static CURRENT_REQUEST_ID: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+fn set_current_request_id(id: Option<String>) {
+    if let Ok(mut guard) = CURRENT_REQUEST_ID.lock() {
+        *guard = id;
+    }
+}
+
+fn emit_progress(app: &tauri::AppHandle, mut payload: serde_json::Value) {
+    if let Ok(guard) = CURRENT_REQUEST_ID.lock() {
+        if let Some(id) = guard.as_ref() {
+            if let Some(obj) = payload.as_object_mut() {
+                obj.insert("requestId".to_string(), serde_json::json!(id));
+            }
+        }
+    }
     let _ = app.emit("ocr-progress", payload);
 }
 
@@ -880,9 +897,11 @@ pub async fn ocr_image_doc(
     app: tauri::AppHandle,
     path: String,
     lang: Option<String>,
+    request_id: Option<String>,
 ) -> Result<OcrDoc, String> {
     let _guard = OcrInflightGuard::acquire()
         .ok_or_else(|| "OCR 识别进行中，请稍候再试".to_string())?;
+    set_current_request_id(request_id);
     let lang = lang.unwrap_or_else(|| "ch".to_string());
     let lang_for_log = lang.clone();
     let started = Instant::now();
@@ -947,6 +966,7 @@ pub async fn ocr_data_url_doc(
     app: tauri::AppHandle,
     data: String,
     lang: Option<String>,
+    request_id: Option<String>,
 ) -> Result<OcrDoc, String> {
     use base64::Engine as _;
     if data.len() > 60 * 1024 * 1024 {
@@ -962,6 +982,7 @@ pub async fn ocr_data_url_doc(
     let img = image::load_from_memory(&bytes).map_err(|e| format!("图片解码失败: {e}"))?;
     let _guard = OcrInflightGuard::acquire()
         .ok_or_else(|| "OCR 识别进行中，请稍候再试".to_string())?;
+    set_current_request_id(request_id);
     let lang = lang.unwrap_or_else(|| "ch".to_string());
     let started = Instant::now();
     emit_progress(

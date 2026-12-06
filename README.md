@@ -6,15 +6,11 @@
 
 `Alt+W` / `Alt+E` 直接开信息卡片（窄版 / 宽版）。所有数据只存在你自己的电脑上，不联网、不上传。
 
-
-
 ![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)    ![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-lightgrey)    ![Tauri](https://img.shields.io/badge/Tauri-2.x-24C8D8)
 
 > A local-first clipboard manager with screenshot annotation, image pinning and
 > business-info card editing for Windows. Built with Tauri 2 + Rust + React 18.
 > No network access, no cloud sync — your clipboard never leaves your machine.
-
-
 
 ***
 
@@ -41,8 +37,6 @@
 
 > 第 0 步自检已经全绿的话，第 1～3 步整段跳过，直接去第 4 步。
 
-
-
 1. 打开 [https://nodejs.org/](https://nodejs.org/) ，点绿色的 **LTS** 版本下载。
 
 2. 双击安装，一路点 "下一步"，**不要改任何勾选项**。
@@ -51,16 +45,12 @@
 
 4. 输入下面两行，都能看到版本号就说明成功：
 
-
-
 ```
 node -v
 npm -v
 ```
 
 ### 第 2 步：装 Rust（后端语言）
-
-
 
 1. 打开 [https://www.rust-lang.org/tools/install](https://www.rust-lang.org/tools/install) ，下载 **rustup-init.exe** 并双击。
 
@@ -69,8 +59,6 @@ npm -v
 3. 装完后可能提示 "是否重启"，重启电脑最省事。
 
 4. 重新打开 PowerShell，输入：
-
-
 
 ```
 rustc -V
@@ -86,15 +74,11 @@ rustc -V
 
 ### 第 3 步：装 Python 3
 
-
-
 1. 打开 [https://www.python.org/downloads/](https://www.python.org/downloads/) ，点黄色的 **Download Python 3.x** 。
 
 2. 双击安装，**第一屏一定要勾上 "Add python.exe to PATH"**（这一步漏了后面必失败），然后点 Install Now。
 
 3. 重新打开 PowerShell，输入：
-
-
 
 ```
 python --version
@@ -108,8 +92,6 @@ python --version
 
 任选一种：
 
-
-
 * **会用 git**：`git clone 仓库地址`（比如 `git clone https://github.com/CYWL01/InfoCard.git`）
 
 * **不会用 git**：在 GitHub 页面点绿色 **Code → Download ZIP**，解压。
@@ -119,8 +101,6 @@ python --version
 放在桌面、OneDrive 里有时会因为同步或权限出怪问题。
 
 ### 第 5 步：装项目依赖（约 600 MB，第一次要几分钟）
-
-
 
 ```
 cd D:\InfoCard
@@ -133,8 +113,6 @@ npm install
 
 ### 第 6 步：先跑起来看看（不需要打包）
 
-
-
 ```
 npm run tauri:dev
 ```
@@ -142,8 +120,6 @@ npm run tauri:dev
 这一步会编译 Rust 后端（**第一次要 5～15 分钟**，屏幕上一堆编译日志是正常的）。
 
 编译完成后会自己弹出一个窗口，那就是应用。可以先用起来：
-
-
 
 * `Win+V`：剪贴板历史
 
@@ -173,8 +149,6 @@ npm run tauri:dev
 
 需要往 `src-tauri\resources\` 里放三个目录，目录名和文件名必须完全一致：
 
-
-
 ```
 src-tauri\resources\
 ├─ vlm\
@@ -186,8 +160,6 @@ src-tauri\resources\
 ```
 
 三点要留意：
-
-
 
 * OCR 是**两个文件一套**：主权重 + 视觉投影层，缺一个就用不了。
 * 智能整理是纯文本模型，只有一个文件，没有投影层。
@@ -228,8 +200,6 @@ npm run installer -- --out "D:\xxx"  # 指定产物目录，默认桌面
 
 压缩用 `lzma2/max`，但 `.gguf` 单独标了 `nocompression`——模型再压也小不了多少，压一遍要多花十几分钟。整套编译约 45 秒。
 
-**旧的 NSIS 命令还留着**（`npm run release`、`npm run tauri:build` 系列），只适用于不含模型的轻量包，带模型必然失败。日常打包一律用 `npm run installer`。
-
 **安装包外观**由 Inno 自带的向导页决定，定制点只有两个：
 
 | 位置 | 作用 |
@@ -237,15 +207,12 @@ npm run installer -- --out "D:\xxx"  # 指定产物目录，默认桌面
 | `installer/infocard.iss` 的 `SetupIconFile` | 安装包 exe 与卸载程序的图标 |
 | `installer/infocard.iss` 的 `[Languages]` | 界面语言，用的是 Inno 官方的简体中文语言文件 |
 
-`src-tauri\nsis\` 里的 `sidebar.bmp` 和 `hooks.nsh` 是旧 NSIS 链路的遗留，只对 `npm run release` 那条命令有效，`npm run installer` 不会用到它们。那份 `hooks.nsh` 原本负责结束占用进程、去重快捷方式、卸载时询问删数据——这几件事现在由 `infocard.iss` 的 `[InstallDelete]`、`[Icons]` 和 `CurUninstallStepChanged` 接管。
 
 **说明书**：项目根目录的 `infocard-guide.html` 会被打包进安装目录；程序里「设置 → 关于 → 打开使用说明」走的也是同一份文件（`commands::open_manual`）。改完说明书要重新打包才会更新到安装包里。
 
 > 安装包没有代码签名，Windows 会提示"未知发布者"，杀毒软件也可能拦一下，选"仍要运行 / 允许"即可。
 > 打包前请确认 `ISCC.exe` 存在：`npm run installer` 会依次找 `%LOCALAPPDATA%\Programs\Inno Setup 6\`、`C:\Program Files (x86)\Inno Setup 6\`、`C:\Program Files\Inno Setup 6\`，都找不到就直接报错退出。
 > 覆盖安装前请退出正在运行的 InfoCard，否则模型文件被占用会写不进去。
-
-
 
 ***
 
@@ -293,8 +260,6 @@ Rust 首次编译要 5～15 分钟，属正常；但编译产物 `src-tauri\targ
 **调用粘贴时没粘到目标窗口**
 
 先点一下要粘贴的地方（让那个窗口在最前面），再按 Win+V 选条目。
-
-
 
 ***
 
@@ -388,26 +353,16 @@ Rust 首次编译要 5～15 分钟，属正常；但编译产物 `src-tauri\targ
 >
 > `infocard-guide.html` 是面向已安装用户的操作说明，会随包装进安装目录，可从开始菜单的「使用说明」或程序内「设置 → 关于」打开。
 
-
-
 ***
 
 ## 四、给进阶使用者
 
 ### 常用命令
 
-
-
 ```
 npm run tauri:dev          # 开发模式运行（改代码自动热更新）
 npm run installer          # 【推荐】构建 + Inno 打包 + 复制到桌面，含全部模型
 npm run installer -- --out "D:\xxx"   # 指定产物目录，默认桌面
-npm run release            # 【旧】NSIS 链路，仅适合不含模型的轻量包
-npm run release:fast       # 【旧】同上，zlib 压缩
-npm run tauri:build        # 【旧】只打包不放桌面
-npm run tauri:build:fast   # 【底层】同上（zlib，快）
-npm run tauri:build:small  # 【底层】同上（lzma）
-npm run tauri:build:none   # 【底层】同上（不压缩：最快、包最大）
 npm run check              # 类型检查 + 导出校验 + 单元测试
 npm run check:rust         # Rust 后端测试
 npm run check:all          # 两者一起
@@ -423,8 +378,6 @@ tools\build-env-check.bat        # 改了自检逻辑后重新编译它
 
 ### 技术栈
 
-
-
 | 层    | 选型                                                                                                                 |
 | ---- | ------------------------------------------------------------------------------------------------------------------ |
 | 桌面框架 | Tauri 2（多窗口、全局热键、托盘、无边框自绘）                                                                                         |
@@ -433,11 +386,9 @@ tools\build-env-check.bat        # 改了自检逻辑后重新编译它
 | 智能整理 | 同一套 llama.cpp 运行时，加载 MiniCPM5-2B，代码在 `src-tauri/src/text_ai.rs`（独立端口，只输出切分与标签）                  |
 | 前端   | React 18 + TypeScript + Vite 6、Zustand、TipTap 3、Monaco、KaTeX / MathLive、Tailwind                                   |
 | 导出   | `docx`、`exceljs`、`jspdf`、`html-to-image`                                                                           |
-| 打包   | Inno Setup 6（`installer/infocard.iss` + `scripts/inno.mjs`）；旧 NSIS 配置仍留在 `src-tauri/nsis/`，只对 `npm run release` 有效 |
+| 打包   | Inno Setup 6（`installer/infocard.iss` + `scripts/inno.mjs`），产物为单个 exe |
 
 ### 目录结构
-
-
 
 ```
 .
@@ -455,10 +406,9 @@ tools\build-env-check.bat        # 改了自检逻辑后重新编译它
 │  │  └─ textai/            智能整理的 MiniCPM5-2B 权重
 │  ├─ capabilities/         Tauri 权限声明
 │  ├─ icons/                应用图标（由 src/assets/brand 生成）
-│  ├─ nsis/                 旧 NSIS 链路的侧边图与钩子（仅 `npm run release` 使用）
 │  └─ tauri.conf.json       窗口、CSP、打包配置
 ├─ public/                  静态资源（手写模型、壁纸）
-├─ scripts/                 图标生成、KaTeX CSS、导出校验、打包脚本（inno.mjs / dist.mjs）、测试数据
+├─ scripts/                 图标生成、KaTeX CSS、导出校验、打包脚本（inno.mjs）、测试数据
 ├─ installer/               Inno Setup 安装脚本 infocard.iss
 ├─ tools/                   环境自检工具（exe + 源码 + 重新编译脚本）
 ├─ patches/                 patch-package 补丁
@@ -469,8 +419,6 @@ tools\build-env-check.bat        # 改了自检逻辑后重新编译它
 ```
 
 ### 环境版本要求
-
-
 
 * Windows 10 / 11 x64
 
@@ -497,12 +445,9 @@ tools\build-env-check.bat        # 改了自检逻辑后重新编译它
 
 真正会"版本不一致就出错"的只有 npm 依赖——那个由仓库里的 `package-lock.json` 锁死，`npm install` 会自动装对应的版本，与你本机的 Node 版本无关。
 
-
 ### 运行数据位置
 
 数据不会写 `%APPDATA%` 或系统临时目录，只在这两处：
-
-
 
 1. **安装根目录（exe 同级）的** `data\` —— 默认位置，含 `db\infocard.db`、`index\`、`images\`、`clips\`、`editor\`、`stash\`、`wallpapers\`、`cache\`、`logs\`、`local\`（WebView2 profile）。
 
@@ -513,8 +458,6 @@ tools\build-env-check.bat        # 改了自检逻辑后重新编译它
 卸载时会弹原生询问框「是否同时删除本地数据」，默认「是」（回车即删）；想留数据就选「否」，程序卸载、`data\` 原样保留。如果数据挪到过别的盘，卸载会读 `custom-root.txt` 删真实目录。
 
 ### 已知限制
-
-
 
 * 仅支持 Windows，未在 4K 以上分辨率做专项验证。
 
@@ -528,15 +471,11 @@ tools\build-env-check.bat        # 改了自检逻辑后重新编译它
 
 * 安装包约 2.2 GB（两个模型占 2.2 GB 中的绝大部分），安装时还需要额外的临时解压空间，建议至少留 6 GB 空闲；模型是离线内置的，装完不需要再下载任何东西。
 
-
-
 ***
 
 ## 五、许可证
 
 **MIT 或 Apache-2.0 双许可**，任选其一：
-
-
 
 * [LICENSE-MIT](LICENSE-MIT)
 
@@ -547,8 +486,6 @@ SPDX 标识：`MIT OR Apache-2.0`
 第三方组件、字体、模型与内置图片的许可与来源见 [THIRD\_PARTY\_LICENSES.md](THIRD_PARTY_LICENSES.md)。
 
 字体为 SIL OFL-1.1，内置壁纸为本项目自制。两个模型（Xiaomi-OCR-0、MiniCPM5-2B）的权重不随仓库分发，许可条款以各自上游发布页为准，下载与分发前请自行确认；本项目自带的 `vlm\bin\` 运行时来自 llama.cpp（MIT）。
-
-
 
 ***
 

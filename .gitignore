@@ -30,11 +30,9 @@ dist-old*/
 # ---------------------------------------------------------------------------
 # 模型权重：仓库不收录，按 README「模型文件」章节自行放置
 # ---------------------------------------------------------------------------
-src-tauri/resources/ocr/*.onnx
 src-tauri/resources/vlm/models/*.gguf
 src-tauri/resources/vlm/bin/*
 src-tauri/resources/textai/models/*.gguf
-!src-tauri/resources/ocr/.gitkeep
 !src-tauri/resources/vlm/bin/.gitkeep
 !src-tauri/resources/vlm/models/.gitkeep
 !src-tauri/resources/textai/models/.gitkeep
@@ -77,6 +75,3 @@ desktop.ini
 # ---------------------------------------------------------------------------
 docs/
 IMG/
-
-# Tauri 构建时重新生成的安装脚本模板（不进仓库）
-src-tauri/nsis/installer.nsi

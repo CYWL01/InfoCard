@@ -177,9 +177,7 @@
   },
   "bundle": {
     "active": true,
-    "targets": [
-      "nsis"
-    ],
+    "targets": [],
     "resources": {
       "resources/vlm": "vlm",
       "resources/textai": "textai",
@@ -194,17 +192,6 @@
       "icons/128x128.png",
       "icons/128x128@2x.png",
       "icons/icon.ico"
-    ],
-    "windows": {
-      "nsis": {
-      "installMode": "perMachine",
-      "languages": [
-        "SimpChinese"
-      ],
-      "sidebarImage": "nsis/sidebar.bmp",
-      "installerIcon": "icons/icon.ico",
-      "installerHooks": "nsis/hooks.nsh"
-      }
-    }
+    ]
   }
 }

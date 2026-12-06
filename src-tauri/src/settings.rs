@@ -22,7 +22,7 @@ pub struct Settings {
     pub winv_takeover: bool,
     #[serde(default)]
     pub winv_prev: Option<String>,
-    /// OCR 识别语言（对应 ocr/rec_<lang>.onnx，默认 ch）
+    /// OCR 识别来源标记：auto / vlm（默认 auto，用于界面显示与旧数据迁移）
     #[serde(default = "default_ocr_lang")]
     pub ocr_lang: String,
     /// 智能整理所用本地小模型（GGUF 绝对路径，空 = 未安装组件）

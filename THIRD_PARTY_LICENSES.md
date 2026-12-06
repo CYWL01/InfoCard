@@ -91,9 +91,9 @@ Sans SC；本轮按上述口径重新引入 Inter / Noto Sans SC 作为界面字
 | 资产 | 位置 | 许可 | 说明 |
 | --- | --- | --- | --- |
 | CoMER 手写公式模型 | `public/models/comer/{encoder,decoder}_int8.onnx`、`vocab.json` | Apache-2.0 | 取自 ink-on v0.1.0 release：https://github.com/kimseungdae/ink-on/releases |
-| PP-OCRv5 识别/检测模型 | `src-tauri/resources/ocr/*.onnx`（**未入库**） | Apache-2.0 | PaddleOCR 官方模型，随安装包分发时请保留来源声明 |
 | llama.cpp 运行时 | `src-tauri/resources/vlm/bin/`（**未入库**） | MIT | https://github.com/ggml-org/llama.cpp ，同时需保留其中的 `LICENSE-LLVM-OpenMP` |
 | Xiaomi-OCR-0 Q4_K_M / mmproj | `src-tauri/resources/vlm/models/`（**未入库**） | 使用前请自行确认 | 本项目只按其文件名约定调用，未随仓库分发 |
+| MiniCPM5-2B Q4_K_M | `src-tauri/resources/textai/models/`（**未入库**） | 使用前请自行确认 | 资料夹「智能整理」使用，本项目未随仓库分发 |
 
 ## 6. 图像资产
 

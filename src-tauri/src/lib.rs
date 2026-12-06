@@ -6,6 +6,7 @@ mod clipboard;
 mod hotkey;
 mod log;
 mod ocr;
+mod ocr_cache;
 mod ocr_vlm;
 mod paste;
 mod paths;
@@ -162,60 +163,39 @@ pub(crate) fn place_main_near_cursor(app: &tauri::AppHandle) {
 
     let _ = win.set_position(tauri::PhysicalPosition::new(x as f64, y as f64));
 }
-/// 设置窗贴主窗右侧（空间不足贴左侧），并钳制到工作区。
-pub(crate) fn place_settings_beside_main(app: &tauri::AppHandle) {
+/// 设置窗居中到它所在屏幕的工作区（首次打开用，之后不再挪动，避免跟随鼠标）。
+pub(crate) fn center_settings_window(app: &tauri::AppHandle) {
     use tauri::Manager;
     use windows::Win32::Foundation::POINT;
     use windows::Win32::Graphics::Gdi::{
         GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTONEAREST,
     };
-    let (Some(main), Some(settings)) = (
-        app.get_webview_window("main"),
-        app.get_webview_window("settings"),
-    ) else {
+    let Some(settings) = app.get_webview_window("settings") else {
         return;
     };
-    let (Ok(mp), Ok(ms), Ok(ss)) = (
-        main.outer_position(),
-        main.outer_size(),
-        settings.outer_size(),
-    ) else {
+    let (Ok(sp), Ok(ss)) = (settings.outer_position(), settings.outer_size()) else {
+        let _ = settings.center();
         return;
     };
-    let mw = ms.width as i32;
-    let sw = ss.width as i32;
-    let sh = ss.height as i32;
     let mut mi = MONITORINFO {
         cbSize: std::mem::size_of::<MONITORINFO>() as u32,
         rcMonitor: Default::default(),
         rcWork: Default::default(),
         dwFlags: 0,
     };
-    let center = POINT {
-        x: mp.x + mw / 2,
-        y: mp.y + ms.height as i32 / 2,
+    let probe = POINT {
+        x: sp.x + ss.width as i32 / 2,
+        y: sp.y + ss.height as i32 / 2,
     };
-    let hmon = unsafe { MonitorFromPoint(center, MONITOR_DEFAULTTONEAREST) };
-    let got = unsafe { GetMonitorInfoW(hmon, &mut mi) };
-    const GAP: i32 = 12;
-    let (x, y) = if got.as_bool() {
+    let hmon = unsafe { MonitorFromPoint(probe, MONITOR_DEFAULTTONEAREST) };
+    if unsafe { GetMonitorInfoW(hmon, &mut mi) }.as_bool() {
         let r = mi.rcWork;
-        let max_x = (r.right - sw).max(r.left);
-        let max_y = (r.bottom - sh).max(r.top);
-        let right = mp.x + mw + GAP;
-        let left = mp.x - GAP - sw;
-        let x = if right + sw <= r.right {
-            right
-        } else if left >= r.left {
-            left
-        } else {
-            right.clamp(r.left, max_x)
-        };
-        (x.clamp(r.left, max_x), mp.y.clamp(r.top, max_y))
+        let x = r.left + (r.right - r.left - ss.width as i32) / 2;
+        let y = r.top + (r.bottom - r.top - ss.height as i32) / 2;
+        let _ = settings.set_position(tauri::PhysicalPosition::new(x as f64, y as f64));
     } else {
-        (mp.x + mw + GAP, mp.y)
-    };
-    let _ = settings.set_position(tauri::PhysicalPosition::new(x as f64, y as f64));
+        let _ = settings.center();
+    }
 }
 
 /// 关闭设置时恢复主窗置顶状态。
@@ -230,9 +210,19 @@ pub(crate) fn restore_main_topmost(app: &tauri::AppHandle) {
 
 /// 把主窗口唤到前台：显示 → 取消最小化 → 强制激活（Windows 前台权限受限时兜底）
 fn bring_main(app: &tauri::AppHandle) {
+    bring_main_impl(app, false);
+}
+
+/// 快捷键唤出：窗口已经打开也要重新贴到鼠标旁。
+/// 连续按快捷键时每次都按当前光标位置重排，而不是停留在上次的位置。
+fn bring_main_at_cursor(app: &tauri::AppHandle) {
+    bring_main_impl(app, true);
+}
+
+fn bring_main_impl(app: &tauri::AppHandle, reposition: bool) {
     if let Some(win) = app.get_webview_window("main") {
         let was_visible = win.is_visible().unwrap_or(false);
-        if !was_visible {
+        if reposition || !was_visible {
             place_main_near_cursor(app);
         }
         let _ = win.show();
@@ -299,25 +289,57 @@ fn capture_seq_next(has_entry: bool, retry: u8) -> (bool, u8) {
 
 /// 托盘菜单文案（审计 E5：托盘原先硬编码中文，英文界面不跟随）。
 /// 前端 i18n 切换后调用命令 `set_ui_lang`（commands.rs）重建菜单；启动默认用中文。
-pub(crate) fn tray_labels(lang: &str) -> (&'static str, &'static str) {
+pub(crate) fn tray_labels(lang: &str) -> TrayLabels {
     if lang.eq_ignore_ascii_case("en") {
-        ("Open InfoCard", "Quit")
+        TrayLabels {
+            show: "Open InfoCard",
+            shot: "Screenshot",
+            card: "Info Cards",
+            stash: "Stash",
+            settings: "Settings",
+            quit: "Quit",
+        }
     } else {
-        ("打开 InfoCard", "退出")
+        TrayLabels {
+            show: "打开剪贴板",
+            shot: "截图",
+            card: "信息卡片",
+            stash: "资料夹",
+            settings: "设置",
+            quit: "退出",
+        }
     }
 }
 
-/// 构建托盘菜单（`show`/`quit` id 与 on_menu_event 对应）
+pub(crate) struct TrayLabels {
+    show: &'static str,
+    shot: &'static str,
+    card: &'static str,
+    stash: &'static str,
+    settings: &'static str,
+    quit: &'static str,
+}
+
+/// 构建托盘菜单（各项 id 与 on_menu_event 对应）
 pub(crate) fn build_tray_menu(
     app: &tauri::AppHandle,
     lang: &str,
 ) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
-    let (show, quit) = tray_labels(lang);
-    tauri::menu::Menu::with_items(
+    use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+    let l = tray_labels(lang);
+    let sep1 = PredefinedMenuItem::separator(app)?;
+    let sep2 = PredefinedMenuItem::separator(app)?;
+    Menu::with_items(
         app,
         &[
-            &tauri::menu::MenuItem::with_id(app, "show", show, true, None::<&str>)?,
-            &tauri::menu::MenuItem::with_id(app, "quit", quit, true, None::<&str>)?,
+            &MenuItem::with_id(app, "show", l.show, true, None::<&str>)?,
+            &sep1,
+            &MenuItem::with_id(app, "shot", l.shot, true, None::<&str>)?,
+            &MenuItem::with_id(app, "card", l.card, true, None::<&str>)?,
+            &MenuItem::with_id(app, "stash", l.stash, true, None::<&str>)?,
+            &MenuItem::with_id(app, "settings", l.settings, true, None::<&str>)?,
+            &sep2,
+            &MenuItem::with_id(app, "quit", l.quit, true, None::<&str>)?,
         ],
     )
 }
@@ -632,6 +654,22 @@ pub fn run() {
                     .build()?;
             }
 
+            // 「新建资料」窗口点右上角 X：只隐藏不销毁，否则下次「新建」会点不动
+            if let Some(new_win) = app.get_webview_window("stash-new") {
+                let w = new_win.clone();
+                new_win.on_window_event(move |event| {
+                    if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                        api.prevent_close();
+                        let _ = w.hide();
+                        // 走 X 关闭时同样要复位自动隐藏豁免，否则主窗此后不再失焦收起
+                        crate::commands::OVERLAY_VISIBLE
+                            .store(false, std::sync::atomic::Ordering::SeqCst);
+                        use tauri::Emitter;
+                        let _ = w.app_handle().emit("stash-new-closed", ());
+                    }
+                });
+            }
+
             // 主窗原生 resize：记录时间，供失焦隐藏逻辑跳过“拖边框被误判失焦”。
             if let Some(main_win) = app.get_webview_window("main") {
                 main_win.clone().on_window_event(move |event| {
@@ -855,6 +893,24 @@ pub fn run() {
             {
                 let st = crate::settings::load();
                 let _ = hotkey::set_shortcuts(&st.shot_shortcut, &st.show_shortcut);
+                hotkey::set_shot_enabled(st.shot_shortcut_enabled);
+                // 资料夹热键（默认 Win+W）：无兜底键，关闭时只是不注册
+                if let Err(e) = hotkey::set_stash_shortcut(&st.stash_shortcut, st.stash_shortcut_enabled) {
+                    crate::log::log(&format!("[hotkey] 资料夹快捷键无效: {e}"));
+                }
+                // 信息卡片热键（窄版 Alt+W / 宽版 Alt+E）
+                if let Err(e) =
+                    hotkey::set_card_shortcut(hotkey::CARD_NARROW, &st.card_shortcut, st.card_shortcut_enabled)
+                {
+                    crate::log::log(&format!("[hotkey] 窄版信息卡片快捷键无效: {e}"));
+                }
+                if let Err(e) = hotkey::set_card_shortcut(
+                    hotkey::CARD_WIDE,
+                    &st.card_wide_shortcut,
+                    st.card_wide_shortcut_enabled,
+                ) {
+                    crate::log::log(&format!("[hotkey] 宽版信息卡片快捷键无效: {e}"));
+                }
             }
             hotkey::spawn_hook(running_hook.clone()).ok();
             // 审计 D11：覆盖层可能抢不到焦点，轮询全局 Esc 做取消兜底
@@ -899,17 +955,43 @@ pub fn run() {
             {
                 let st = app_state.clone();
                 let app_handle = app.handle().clone();
+                let app_winv = app.handle().clone();
                 let shot_handle = app.handle().clone();
+                let st_stash = app_state.clone();
+                let app_stash = app.handle().clone();
+                let st_card = app_state.clone();
+                let app_card = app.handle().clone();
+                let st_card_w = app_state.clone();
+                let app_card_w = app.handle().clone();
                 hotkey::start_polling(
                     running_hook.clone(),
                     move || {
                         let _rec = crate::paste::record_target_window(&st.target_hwnd);
-                        // bring_main 内部会在窗口隐藏时定位到光标旁；这里不再重复调用
-                        // place_main_near_cursor（原来两次 GetCursorPos + set_position 造成拖沓）。
-                        bring_main(&app_handle);
+                        // 每次都贴光标：窗口已打开时也重新定位（快捷键反复按 → 始终在鼠标旁）
+                        bring_main_at_cursor(&app_handle);
+                        // Win+V 语义固定为「剪切板」：通知前端切回剪切板源并清空筛选
+                        let _ = app_winv.emit("clip-open", ());
                     },
                     move || {
                         shot::start_region_from_hotkey(shot_handle.clone());
+                    },
+                    move || {
+                        // 资料夹热键：先定位主窗，再通知前端切到「资料夹」源
+                        let _rec = crate::paste::record_target_window(&st_stash.target_hwnd);
+                        bring_main_at_cursor(&app_stash);
+                        let _ = app_stash.emit("stash-open", ());
+                    },
+                    move || {
+                        // 窄版信息卡片热键：定位主窗后切到信息卡片页（窄列）
+                        let _rec = crate::paste::record_target_window(&st_card.target_hwnd);
+                        bring_main_at_cursor(&app_card);
+                        let _ = app_card.emit("card-open", "narrow");
+                    },
+                    move || {
+                        // 宽版信息卡片热键：定位主窗后切到信息卡片页（宽版）
+                        let _rec = crate::paste::record_target_window(&st_card_w.target_hwnd);
+                        bring_main_at_cursor(&app_card_w);
+                        let _ = app_card_w.emit("card-open", "wide");
                     },
                 );
             }
@@ -935,6 +1017,23 @@ pub fn run() {
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "show" => {
                         bring_main(app);
+                    }
+                    "shot" => {
+                        // 托盘截图：与 Alt+Q 同一条路径（热键关掉后仍有入口）
+                        crate::shot::start_region_from_hotkey(app.clone());
+                    }
+                    "card" => {
+                        bring_main_at_cursor(app);
+                        let _ = app.emit("card-open", "narrow");
+                    }
+                    "stash" => {
+                        bring_main_at_cursor(app);
+                        let _ = app.emit("stash-open", ());
+                    }
+                    "settings" => {
+                        if let Err(e) = commands::show_settings_window(app) {
+                            crate::log::log(&format!("[tray] 打开设置失败: {e}"));
+                        }
                     }
                     "quit" => {
                         // 先移除托盘图标，再退出；避免 process::exit 跳过析构留下幽灵图标
@@ -984,6 +1083,32 @@ pub fn run() {
             commands::save_entry_text,
             commands::paste_entry,
             commands::copy_entry,
+            commands::stash_list,
+            commands::stash_add_text,
+            commands::stash_add_entry,
+            commands::stash_add_paths,
+            commands::stash_get_content,
+            commands::stash_set_image_type,
+            commands::stash_update_text,
+            commands::stash_delete,
+            commands::stash_reorder,
+            commands::stash_paste,
+            commands::stash_add_many,
+            commands::stash_toggle_favorite,
+        commands::stash_groups,
+        commands::stash_group_create,
+        commands::stash_group_rename,
+        commands::stash_group_delete,
+        commands::stash_group_assign,
+            commands::stash_delete_many,
+            commands::stash_copy_many,
+            commands::stash_history_days,
+            commands::get_stash_hotkey,
+            commands::set_stash_hotkey,
+            commands::get_hotkey_states,
+            commands::set_hotkey_enabled,
+            commands::get_card_hotkey,
+            commands::set_card_hotkey,
             commands::record_target,
             commands::paste_text,
             commands::add_manual_clipboard,
@@ -1004,10 +1129,14 @@ pub fn run() {
             commands::set_main_size,
             commands::set_narrow,
             commands::set_wide,
+            commands::report_win_size,
             commands::get_entry,
             commands::open_settings,
             commands::hide_settings,
             commands::open_entry_editor,
+            commands::open_stash_editor,
+            commands::open_stash_new,
+            commands::close_stash_new,
             commands::editor_take_target,
             commands::close_entry_editor,
             commands::seed_test_entries,
@@ -1035,7 +1164,7 @@ pub fn run() {
             commands::reclassify_all,
             commands::set_entry_kind,
             commands::open_url,
-            commands::open_homepage,
+            commands::open_manual,
             commands::get_image_edge_color,
             commands::get_all_tags,
             commands::list_watermarks,
@@ -1086,6 +1215,11 @@ pub fn run() {
             ocr_vlm::ocr_vlm_cancel,
             ocr_vlm::ocr_copy_text,
             ocr_vlm::ocr_copy_rich,
+            ocr_cache::ocr_cache_get,
+            ocr_cache::ocr_cache_put,
+            ocr_cache::ocr_cache_clear,
+            ocr_cache::ocr_cache_stats,
+            ocr_cache::save_ocr_source_image,
         ])
         .build(tauri::generate_context!())
         .expect("error while running tauri application");

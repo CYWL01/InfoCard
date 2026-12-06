@@ -13,6 +13,9 @@ pub struct Settings {
     /// 敏感内容显示时打码（点击眼睛查看）；旧键 capture_sensitive（不入库语义）作废
     #[serde(default = "default_true")]
     pub mask_sensitive: bool,
+    /// 资料区（资料夹）默认打码；筛选栏右侧的眼睛按钮可直接切换这一项
+    #[serde(default = "default_true")]
+    pub stash_mask_sensitive: bool,
     #[serde(default = "default_true")]
     pub autohide: bool,
     #[serde(default = "default_true")]
@@ -30,32 +33,71 @@ pub struct Settings {
     /// 唤出剪贴板热键，如 Win+V
     #[serde(default = "default_show_shortcut")]
     pub show_shortcut: String,
+    /// 打开资料夹热键，如 Win+W（默认 Win+W；可改成任意组合）
+    #[serde(default = "default_stash_shortcut")]
+    pub stash_shortcut: String,
+    #[serde(default = "default_true")]
+    pub stash_shortcut_enabled: bool,
+    /// 截图热键开关（关闭后 Alt+Q 不再被拦截）
+    #[serde(default = "default_true")]
+    pub shot_shortcut_enabled: bool,
+    /// 打开窄版信息卡片热键，如 Alt+W
+    #[serde(default = "default_card_shortcut")]
+    pub card_shortcut: String,
+    #[serde(default = "default_true")]
+    pub card_shortcut_enabled: bool,
+    /// 打开宽版信息卡片热键，如 Alt+E
+    #[serde(default = "default_card_wide_shortcut")]
+    pub card_wide_shortcut: String,
+    #[serde(default = "default_true")]
+    pub card_wide_shortcut_enabled: bool,
     /// 截图水印默认资源 id（空字符串 = 内置 InfoCard 文字水印）
     #[serde(default)]
     pub default_watermark_id: String,
     /// 截图水印默认模式："tile" = 文档式平铺排列 / "single" = 单独一个
     #[serde(default = "default_watermark_mode")]
     pub default_watermark_mode: String,
-    /// 窗口尺寸（逻辑像素）：三态平铺字段，缺省 = 用写死默认值。
+    /// 窗口尺寸（逻辑像素）：三态平铺字段，首次安装就落具体默认值。
     /// 剪贴板页
-    #[serde(default)]
+    #[serde(default = "default_clipboard_w")]
     pub clipboard_w: Option<i64>,
-    #[serde(default)]
+    #[serde(default = "default_clipboard_h")]
     pub clipboard_h: Option<i64>,
     /// 信息卡片 · 窄列
-    #[serde(default)]
+    #[serde(default = "default_narrow_w")]
     pub infocard_narrow_w: Option<i64>,
-    #[serde(default)]
+    #[serde(default = "default_narrow_h")]
     pub infocard_narrow_h: Option<i64>,
     /// 信息卡片 · 宽版
-    #[serde(default)]
+    #[serde(default = "default_wide_w")]
     pub infocard_wide_w: Option<i64>,
-    #[serde(default)]
+    #[serde(default = "default_wide_h")]
     pub infocard_wide_h: Option<i64>,
 }
 
 fn default_true() -> bool {
     true
+}
+
+// 窗口尺寸默认值：与前端 window-size-config.ts 的 DEFAULT_SIZE 保持一致。
+// 首次安装就落盘成具体数字，用户不用再去设置页点一遍「保存」。
+fn default_clipboard_w() -> Option<i64> {
+    Some(400)
+}
+fn default_clipboard_h() -> Option<i64> {
+    Some(808)
+}
+fn default_narrow_w() -> Option<i64> {
+    Some(400)
+}
+fn default_narrow_h() -> Option<i64> {
+    Some(808)
+}
+fn default_wide_w() -> Option<i64> {
+    Some(1180)
+}
+fn default_wide_h() -> Option<i64> {
+    Some(800)
 }
 
 fn default_watermark_mode() -> String {
@@ -74,25 +116,45 @@ fn default_show_shortcut() -> String {
     "Win+V".to_string()
 }
 
+fn default_stash_shortcut() -> String {
+    "Win+W".to_string()
+}
+
+fn default_card_shortcut() -> String {
+    "Alt+W".to_string()
+}
+
+fn default_card_wide_shortcut() -> String {
+    "Alt+E".to_string()
+}
+
 impl Default for Settings {
     fn default() -> Self {
         Settings {
             mask_sensitive: true,
+            stash_mask_sensitive: true,
             autohide: true,
             winv_takeover: true,
             winv_prev: None,
             ocr_lang: default_ocr_lang(),
             data_migrated: false,
             shot_shortcut: default_shot_shortcut(),
+            shot_shortcut_enabled: true,
             show_shortcut: default_show_shortcut(),
+            stash_shortcut: default_stash_shortcut(),
+            stash_shortcut_enabled: true,
+            card_shortcut: default_card_shortcut(),
+            card_shortcut_enabled: true,
+            card_wide_shortcut: default_card_wide_shortcut(),
+            card_wide_shortcut_enabled: true,
             default_watermark_id: String::new(),
             default_watermark_mode: default_watermark_mode(),
-            clipboard_w: None,
-            clipboard_h: None,
-            infocard_narrow_w: None,
-            infocard_narrow_h: None,
-            infocard_wide_w: None,
-            infocard_wide_h: None,
+            clipboard_w: default_clipboard_w(),
+            clipboard_h: default_clipboard_h(),
+            infocard_narrow_w: default_narrow_w(),
+            infocard_narrow_h: default_narrow_h(),
+            infocard_wide_w: default_wide_w(),
+            infocard_wide_h: default_wide_h(),
         }
     }
 }
@@ -162,17 +224,43 @@ const SETTING_KEYS: [&str; 7] = [
     "data_migrated",
 ];
 
+/// 老版本 settings.json 里三个尺寸字段是 null：补齐成默认值并落盘一次。
+/// 返回是否发生了修改。
+pub fn normalize_sizes(s: &mut Settings) -> bool {
+    let mut changed = false;
+    macro_rules! fill {
+        ($w:ident, $h:ident, $dw:expr, $dh:expr) => {
+            if s.$w.is_none() {
+                s.$w = Some($dw);
+                changed = true;
+            }
+            if s.$h.is_none() {
+                s.$h = Some($dh);
+                changed = true;
+            }
+        };
+    }
+    fill!(clipboard_w, clipboard_h, 400, 808);
+    fill!(infocard_narrow_w, infocard_narrow_h, 400, 808);
+    fill!(infocard_wide_w, infocard_wide_h, 1180, 800);
+    changed
+}
+
 /// 初始化 settings.json 并从内容库 kv 中清除设置键（一次性）
 pub fn init(db: &crate::db::Db) {
     let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
     if path().exists() {
         // 文件已有但 kv 里还有接管记录（异常切换）→ 合并进来，避免恢复原值丢失
+        let mut s = load_unlocked();
+        let mut dirty = normalize_sizes(&mut s);
         if let Ok(Some(prev)) = db.kv_get("winv_prev") {
-            let mut s = load_unlocked();
             if s.winv_prev.is_none() {
                 s.winv_prev = Some(prev);
-                let _ = save_unlocked(&s);
+                dirty = true;
             }
+        }
+        if dirty {
+            let _ = save_unlocked(&s);
         }
         for k in SETTING_KEYS {
             let _ = db.kv_del(k);

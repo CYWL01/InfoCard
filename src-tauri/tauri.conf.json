@@ -32,9 +32,9 @@
         "label": "settings",
         "create": false,
         "title": "InfoCard 设置",
-        "width": 620,
-        "height": 760,
-        "minWidth": 520,
+        "width": 880,
+        "height": 800,
+        "minWidth": 720,
         "minHeight": 560,
         "resizable": true,
         "decorations": false,
@@ -141,6 +141,25 @@
         "center": true,
         "skipTaskbar": false,
         "visible": false
+      },
+      {
+        "label": "stash-new",
+        "create": false,
+        "title": "新建资料",
+        "width": 560,
+        "height": 600,
+        "minWidth": 460,
+        "minHeight": 420,
+        "resizable": true,
+        "maximizable": false,
+        "minimizable": true,
+        "decorations": false,
+        "transparent": false,
+        "shadow": true,
+        "alwaysOnTop": false,
+        "center": true,
+        "skipTaskbar": false,
+        "visible": false
       }
     ],
     "security": {
@@ -164,7 +183,7 @@
     "resources": {
       "resources/ocr": "ocr",
       "resources/vlm": "vlm",
-      "../InfoCard官网.html": "InfoCard官网.html"
+      "../InfoCard-使用说明书.html": "InfoCard-使用说明书.html"
     },
     "publisher": "InfoCard",
     "category": "Utility",
@@ -180,10 +199,10 @@
       "nsis": {
       "installMode": "perMachine",
       "languages": [
-        "SimpChinese",
-        "English"
+        "SimpChinese"
       ],
-      "template": "nsis/installer.nsi",
+      "sidebarImage": "nsis/sidebar.bmp",
+      "installerIcon": "icons/icon.ico",
       "installerHooks": "nsis/hooks.nsh"
       }
     }

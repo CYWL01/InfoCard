@@ -160,6 +160,11 @@ pub struct BackupPayload {
     pub backgrounds: Option<Vec<serde_json::Value>>,
     #[serde(default)]
     pub background_selected: Option<String>,
+    /// V5：资料夹（条目 + 状态：顺序/星标/排版）
+    #[serde(default)]
+    pub stash: Option<serde_json::Value>,
+    #[serde(default)]
+    pub stash_state: Option<serde_json::Value>,
 }
 
 /// 备份面板统计：每类数量/体积 + 按 kind 细分（V3）
@@ -185,6 +190,8 @@ pub struct BackupStats {
     pub cards: CategoryStat,
     pub watermarks: CategoryStat,
     pub background: CategoryStat,
+    #[serde(default)]
+    pub stash: CategoryStat,
 }
 
 #[derive(Debug, Serialize, Deserialize, Default)]
@@ -208,4 +215,11 @@ pub struct ImportResult {
     pub failed: i64,
     #[serde(default)]
     pub failures: Vec<ImportFailure>,
+    /// v5：资料夹
+    #[serde(default)]
+    pub stash_added: i64,
+    #[serde(default)]
+    pub stash_skipped: i64,
+    #[serde(default)]
+    pub stash_failed: i64,
 }

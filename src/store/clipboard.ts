@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import type { AnyEntryKind, Settings } from "../types";
-import { api } from "../lib/api";
+import { api, type StashGroup } from "../lib/api";
 
 const PAGE_SIZE = 20;
 
@@ -24,6 +24,25 @@ interface ClipboardState {
   /** 日期筛选：本地日界毫秒时间戳（闭区间）；两者都为 null 表示不限日期 */
   dateFrom: number | null;
   dateTo: number | null;
+  /** 资料夹模式：筛选栏第一颗常驻标签，内容独立于剪贴板历史 */
+  stashMode: boolean;
+  setStashMode: (b: boolean) => void;
+  /** 三个源：资料夹 / 剪切板 / 收藏。切换源 = 清空所有筛选 */
+  switchSource: (src: "stash" | "clip" | "fav") => void;
+  /** 资料夹源内的筛选（与剪贴板筛选彼此独立，切换源时一起清空） */
+  stashKind: string;
+  stashStarOnly: boolean;
+  setStashKind: (k: string) => void;
+  setStashStarOnly: (b: boolean) => void;
+  /** 资料夹各类型计数（由 StashView 加载后回填，供 chip 显示） */
+  stashCounts: [string, number][];
+  setStashCounts: (c: [string, number][]) => void;
+  /** 用户自建的分组（由 StashView 加载后回填，供筛选 chip 渲染） */
+  stashGroups: StashGroup[];
+  setStashGroups: (g: StashGroup[]) => void;
+  /** 当前选中的分组筛选：null = 全部，0 = 未分组，其他 = 组 id */
+  stashGroup: number | null;
+  setStashGroup: (g: number | null) => void;
   settings: Settings;
   /** 拉取列表；返回是否成功（失败时保留旧数据并写 `error`） */
   fetch: (opts?: { reset?: boolean }) => Promise<boolean>;
@@ -72,18 +91,33 @@ export const useClipboardStore = create<ClipboardState>((set, get) => ({
   cursor: null,
   dateFrom: null,
   dateTo: null,
+  stashMode: false,
+  stashKind: "",
+  stashStarOnly: false,
+  stashCounts: [],
+  stashGroups: [],
+  stashGroup: null,
   settings: {
     mask_sensitive: true,
+    stash_mask_sensitive: true,
     autohide: true,
     winv_takeover: true,
     ocr_lang: "auto",
     autostart: false,
     default_watermark_id: "",
     default_watermark_mode: "tile",
+    stash_shortcut: "Win+W",
+    stash_shortcut_enabled: true,
+    card_shortcut: "Alt+W",
+    card_shortcut_enabled: true,
+    card_wide_shortcut: "Alt+E",
+    card_wide_shortcut_enabled: true,
   },
 
   fetch: async (opts) => {
     const reset = opts?.reset ?? true;
+    // 资料夹源下不查剪贴板（列表由 StashView 自取）
+    if (get().stashMode) return false;
     const s = get();
     const nextPage = reset ? 1 : s.page + 1;
     const cursor = reset ? null : s.cursor ?? cursorFromState(s);
@@ -223,11 +257,44 @@ export const useClipboardStore = create<ClipboardState>((set, get) => ({
       });
   },
   setQ: (q) => set({ q }),
+  setStashMode: (b) => set({ stashMode: b, selectedId: null }),
+  switchSource: (src) => {
+    // 三个源互斥：点任一颗（包括当前已选中的那颗）都回到该源的全量状态。
+    // 清空所有筛选（类型 / 星标 / 日期 / 搜索词）与剪贴板分页游标。
+    ++fetchSeq;
+    set({
+      stashMode: src === "stash",
+      favoriteOnly: src === "fav",
+      kind: "",
+      stashKind: "",
+      stashGroup: null,
+      stashStarOnly: false,
+      q: "",
+      dateFrom: null,
+      dateTo: null,
+      selectedId: null,
+      page: 0,
+      order: [],
+      entries: {},
+      cursor: null,
+      total: 0,
+      error: null,
+    });
+    if (src !== "stash") void get().fetch({ reset: true });
+  },
+  setStashKind: (k) =>
+    set((st) => ({ stashKind: st.stashKind === k ? "" : k, selectedId: null })),
+  setStashStarOnly: (b) => set({ stashStarOnly: b, selectedId: null }),
+  setStashCounts: (c) => set({ stashCounts: c }),
+  setStashGroups: (g) => set({ stashGroups: g }),
+  setStashGroup: (g) => set({ stashGroup: g, selectedId: null }),
   setDateRange: (from, to) => {
     const prevFrom = get().dateFrom;
     const prevTo = get().dateTo;
     const prevSel = get().selectedId;
     set({ dateFrom: from, dateTo: to, selectedId: null });
+    // 资料夹源内日期只影响本地过滤，不查剪贴板
+    if (get().stashMode) return;
     void get()
       .fetch({ reset: true })
       .then((ok) => {
@@ -241,6 +308,7 @@ export const useClipboardStore = create<ClipboardState>((set, get) => ({
     const prevFrom = get().dateFrom;
     const prevTo = get().dateTo;
     set({ dateFrom: null, dateTo: null });
+    if (get().stashMode) return;
     void get()
       .fetch({ reset: true })
       .then((ok) => {
@@ -309,6 +377,9 @@ export const useClipboardStore = create<ClipboardState>((set, get) => ({
       favoriteOnly: false,
       dateFrom: null,
       dateTo: null,
+      stashKind: "",
+      stashStarOnly: false,
+      stashGroup: null,
     });
   },
 }));
@@ -317,3 +388,4 @@ export async function refreshSettings() {
   const cfg = await api.getSettings();
   useClipboardStore.setState({ settings: cfg });
 }
+

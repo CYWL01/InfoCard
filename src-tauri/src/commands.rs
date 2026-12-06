@@ -375,6 +375,64 @@ pub fn get_shortcuts() -> Result<(String, String), String> {
     Ok((crate::hotkey::shot_shortcut(), crate::hotkey::show_shortcut()))
 }
 
+/// 五个全局热键的开关状态（设置页初始化用）
+#[derive(serde::Serialize)]
+pub struct HotkeyStates {
+    pub shot: bool,
+    pub show: bool,
+    pub stash: bool,
+    pub card: bool,
+    pub card_wide: bool,
+}
+
+#[tauri::command]
+pub fn get_hotkey_states() -> Result<HotkeyStates, String> {
+    let s = crate::settings::load();
+    Ok(HotkeyStates {
+        shot: s.shot_shortcut_enabled,
+        show: s.winv_takeover,
+        stash: s.stash_shortcut_enabled,
+        card: s.card_shortcut_enabled,
+        card_wide: s.card_wide_shortcut_enabled,
+    })
+}
+
+/// 单个热键的启用/关闭。关闭后该组合完全不被 hook 匹配（不吞键），
+/// Win+V 关闭时还会把系统剪贴板面板还原。
+#[tauri::command]
+pub fn set_hotkey_enabled(kind: String, enabled: bool) -> Result<(), String> {
+    match kind.as_str() {
+        "shot" => {
+            crate::settings::update(|s| s.shot_shortcut_enabled = enabled)?;
+            crate::hotkey::set_shot_enabled(enabled);
+        }
+        "show" => {
+            // 与「接管 Win+V」是同一个开关：先写注册表，失败则不落盘
+            crate::winv::apply(enabled)?;
+            crate::settings::update(|s| s.winv_takeover = enabled)?;
+            crate::hotkey::WINV_TAKEOVER.store(enabled, std::sync::atomic::Ordering::Relaxed);
+        }
+        "stash" => {
+            let s = crate::settings::load();
+            crate::settings::update(|x| x.stash_shortcut_enabled = enabled)?;
+            crate::hotkey::set_stash_shortcut(&s.stash_shortcut, enabled)?;
+        }
+        "card" => {
+            let s = crate::settings::load();
+            crate::settings::update(|x| x.card_shortcut_enabled = enabled)?;
+            crate::hotkey::set_card_shortcut(crate::hotkey::CARD_NARROW, &s.card_shortcut, enabled)?;
+        }
+        "cardwide" => {
+            let s = crate::settings::load();
+            crate::settings::update(|x| x.card_wide_shortcut_enabled = enabled)?;
+            crate::hotkey::set_card_shortcut(crate::hotkey::CARD_WIDE, &s.card_wide_shortcut, enabled)?;
+        }
+        other => return Err(format!("未知快捷键: {other}")),
+    }
+    crate::log::log(&format!("[hotkey] enabled kind={kind} value={enabled}"));
+    Ok(())
+}
+
 #[tauri::command]
 pub fn set_ui_lang(app: tauri::AppHandle, lang: String) -> Result<(), String> {
     let Some(tray) = app.tray_by_id("main-tray") else {
@@ -478,12 +536,11 @@ pub fn open_url(state: State<AppState>, url: String) -> Result<(), String> {
     crate::clipboard::open_external(t)
 }
 
-/// 打开随应用分发的官网单页（InfoCard官网.html）。
-/// 开发模式优先读项目根目录；安装后读取 bundle 资源目录，并兼容 exe 同级。
-/// 文件名固定、不接受前端传入路径，避免被用于打开任意本地文件。
+/// 打开随应用分发的使用说明书（InfoCard-使用说明书.html）。
+/// 与官网单页同样的候选路径顺序：开发模式读项目根，安装后读资源目录，最后兼容 exe 同级。
 #[tauri::command]
-pub fn open_homepage(app: tauri::AppHandle) -> Result<(), String> {
-    const NAME: &str = "InfoCard官网.html";
+pub fn open_manual(app: tauri::AppHandle) -> Result<(), String> {
+    const NAME: &str = "InfoCard-使用说明书.html";
     let mut candidates: Vec<PathBuf> = Vec::new();
     if cfg!(debug_assertions) {
         if let Ok(root) = std::env::var("CARGO_MANIFEST_DIR") {
@@ -504,7 +561,7 @@ pub fn open_homepage(app: tauri::AppHandle) -> Result<(), String> {
     let file = candidates
         .into_iter()
         .find(|p| p.is_file())
-        .ok_or_else(|| format!("未找到首页文件：{NAME}"))?;
+        .ok_or_else(|| format!("未找到说明书文件：{NAME}"))?;
     crate::clipboard::open_external(Path::new(&file).to_string_lossy().as_ref())
 }
 
@@ -538,11 +595,12 @@ pub fn favorite_entry(state: State<AppState>, id: i64, favorite: bool) -> Result
 
 /// 清空全部（审计 B2）：语义 = **全删**。
 ///
-/// 同步清理三处，避免长时间运行后 DB/索引/磁盘无界增长：
+/// 同步清理四处，避免长时间运行后 DB/索引/磁盘无界增长：
 /// 1. DB：物理 DELETE 所有条目（含收藏），返回被引用的图片路径；
 /// 2. 全文索引：DB 已无行，用 `rebuild_from_db` 删除全部文档并 commit（旧实现只软删 SQL 行，索引永远留着）；
-/// 3. 磁盘：删除 DB 引用过的图片 + 回收 images 目录里的孤儿 `ic_clip_*.png`。
-/// 保留 OCR 模型、配置（settings.json/kv）与备份文件，不动 `ocr/`、`logs/` 等目录。
+/// 3. 磁盘：删除 DB 引用过的图片 + 回收 images 目录里的孤儿 `ic_clip_*.png`；
+/// 4. OCR 结果缓存：`data/cache/ocr` 下的条目与源图一并清空（与「清理 OCR 缓存」同一套逻辑）。
+/// 保留 OCR 模型、配置（settings.json/kv）与备份文件，不动模型目录、`logs/` 等目录。
 #[tauri::command]
 pub fn clear_all(state: State<AppState>) -> Result<(), String> {
     let image_paths = {
@@ -592,8 +650,15 @@ pub fn clear_all(state: State<AppState>) -> Result<(), String> {
         }
     }
     removed += crate::paths::gc_orphan_images(&images_dir, &protected);
+    // 清空全部 = 条目 + 图片 + OCR 缓存一起清（用户约定：不用再单独点“清理 OCR 缓存”）
+    if let Err(e) = crate::ocr_cache::clear_files() {
+        crate::log::log(&format!("[clear_all] 清理 OCR 缓存失败: {e}"));
+    }
+    if let Some(app) = state.app_handle.lock().ok().and_then(|g| g.clone()) {
+        let _ = app.emit("ocr-cache-updated", serde_json::json!({ "cacheKey": null }));
+    }
     crate::log::log(&format!(
-        "[clear_all] 已清空全部：条目 + 搜索索引 + 图片({removed} 个)"
+        "[clear_all] 已清空全部：条目 + 搜索索引 + 图片({removed} 个) + OCR 缓存"
     ));
     notify_clipboard(&state);
     Ok(())
@@ -878,6 +943,7 @@ pub fn get_settings(_state: State<AppState>) -> Result<serde_json::Value, String
     let s = crate::settings::load();
     Ok(serde_json::json!({
         "mask_sensitive": s.mask_sensitive,
+        "stash_mask_sensitive": s.stash_mask_sensitive,
         "autohide": s.autohide,
         "winv_takeover": s.winv_takeover,
         "ocr_lang": s.ocr_lang,
@@ -898,6 +964,7 @@ pub fn set_settings(
     app: tauri::AppHandle,
     _state: State<AppState>,
     mask_sensitive: Option<bool>,
+    stash_mask_sensitive: Option<bool>,
     autohide: Option<bool>,
     winv_takeover: Option<bool>,
     ocr_lang: Option<String>,
@@ -941,6 +1008,9 @@ pub fn set_settings(
     crate::settings::update(|s| {
         if let Some(v) = mask_sensitive {
             s.mask_sensitive = v;
+        }
+        if let Some(v) = stash_mask_sensitive {
+            s.stash_mask_sensitive = v;
         }
         if let Some(v) = autohide {
             s.autohide = v;
@@ -1129,6 +1199,51 @@ pub fn get_backup_stats(state: State<AppState>) -> Result<BackupStats, String> {
         });
     }
 
+    // 5. 资料夹：条目 + 图片/文件副本体积
+    {
+        let db = state.db.lock().map_err(|e| e.to_string())?;
+        if let Ok(rows) = db.stash_list() {
+            let mut star = 0i64;
+            let mut img = 0i64;
+            let mut file = 0i64;
+            let mut text = 0i64;
+            let mut bytes = 0i64;
+            for r in &rows {
+                let kind = r.1.as_str();
+                let mut b = r.2.as_ref().map(|t| t.len() as i64).unwrap_or(0);
+                if r.5 != 0 {
+                    star += 1;
+                }
+                if let Some(p) = r.3.as_ref() {
+                    if let Ok(m) = std::fs::metadata(p) {
+                        b += m.len() as i64;
+                    }
+                }
+                if let Some(j) = r.4.as_ref() {
+                    if let Ok(items) = serde_json::from_str::<Vec<String>>(j) {
+                        for p in items {
+                            if let Ok(m) = std::fs::metadata(&p) {
+                                b += m.len() as i64;
+                            }
+                        }
+                    }
+                }
+                bytes += b;
+                match kind {
+                    "image" => img += 1,
+                    "file" => file += 1,
+                    _ => text += 1,
+                }
+            }
+            s.stash.count = rows.len() as i64;
+            s.stash.bytes = bytes;
+            s.stash.parts.push(SubStat { key: "text".into(), label: "文本".into(), count: text, bytes: 0 });
+            s.stash.parts.push(SubStat { key: "image".into(), label: "图片".into(), count: img, bytes: 0 });
+            s.stash.parts.push(SubStat { key: "file".into(), label: "文件".into(), count: file, bytes: 0 });
+            s.stash.parts.push(SubStat { key: "star".into(), label: "星标".into(), count: star, bytes: 0 });
+        }
+    }
+
     Ok(s)
 }
 
@@ -1152,16 +1267,18 @@ pub fn export_backup(
     let want_cards = pick("cards");
     let want_watermarks = pick("watermarks");
     let want_background = pick("background");
+    let want_stash = pick("stash");
 
     let mut root = serde_json::json!({
         "type": "infocard",
-        "version": 4,
+        "version": 5,
         "exported_at": Utc::now().to_rfc3339(),
         "options": {
             "entries": want_entries,
             "cards": want_cards,
             "watermarks": want_watermarks,
             "background": want_background,
+            "stash": want_stash,
         },
     });
 
@@ -1323,6 +1440,66 @@ pub fn export_backup(
         root["background_selected"] = serde_json::json!(idx.selected_id);
         // 兼容字段：放当前选中图给旧版程序读
         if let Some(v) = compat { root["background"] = v; }
+    }
+
+    if want_stash {
+        let rows = {
+            let db = state.db.lock().map_err(|e| e.to_string())?;
+            db.stash_list().map_err(|e| e.to_string())?
+        };
+        // 排版偏好存在前端 localStorage，由前端在 options 里带上来；这里兜底为 list
+        let layout = opt.get("stash_layout").and_then(|v| v.as_str()).unwrap_or("list").to_string();
+        let mut items = Vec::with_capacity(rows.len());
+        let group_names: std::collections::HashMap<i64, String> = {
+            let db = state.db.lock().map_err(|e| e.to_string())?;
+            db.stash_groups().unwrap_or_default().into_iter().map(|(id, n, _o)| (id, n)).collect()
+        };
+        for (id, kind, text, image_path, files_json, favorite, ord, created_at, image_type, group_id) in rows {
+            let mut j = serde_json::json!({
+                "kind": kind, "text": text, "favorite": favorite != 0,
+                "ord": ord, "created_at": created_at, "id": id,
+                "image_type": image_type,
+                "group": group_names.get(&group_id).cloned(),
+            });
+            // 图片：内嵌字节，换机器后原路径不存在
+            if let Some(p) = image_path.as_deref() {
+                if let Ok(bytes) = std::fs::read(p) {
+                    if bytes.len() <= MAX_IMAGE {
+                        let name = std::path::Path::new(p)
+                            .file_name()
+                            .map(|n| n.to_string_lossy().into_owned())
+                            .unwrap_or_else(|| "image".into());
+                        j["image"] = serde_json::json!({
+                            "name": name,
+                            "data": base64::engine::general_purpose::STANDARD.encode(&bytes),
+                        });
+                    }
+                }
+            }
+            // 文件：逐个内嵌副本字节
+            if let Some(json) = files_json.as_deref() {
+                let list: Vec<String> = serde_json::from_str(json).unwrap_or_default();
+                let mut files = Vec::new();
+                for p in list {
+                    if let Ok(bytes) = std::fs::read(&p) {
+                        if bytes.len() <= MAX_IMAGE {
+                            let name = std::path::Path::new(&p)
+                                .file_name()
+                                .map(|n| n.to_string_lossy().into_owned())
+                                .unwrap_or_else(|| "file".into());
+                            files.push(serde_json::json!({
+                                "name": name,
+                                "data": base64::engine::general_purpose::STANDARD.encode(&bytes),
+                            }));
+                        }
+                    }
+                }
+                j["files"] = serde_json::Value::Array(files);
+            }
+            items.push(j);
+        }
+        root["stash"] = serde_json::Value::Array(items);
+        root["stash_state"] = serde_json::json!({ "layout": layout });
     }
 
     emit_backup_progress(&app, 1, 1, "done");
@@ -1630,6 +1807,166 @@ pub fn import_backup(state: State<AppState>, json: String) -> Result<ImportResul
         crate::log::log(&format!("[import] backgrounds added={} total={}", added_bg, idx.items.len()));
     }
 
+    // ---------- 5. 资料夹（v5：数据 + 状态；合并 + 内容去重，只增不删） ----------
+    if let Some(stash) = &payload.stash {
+        let items = stash.as_array().cloned().unwrap_or_default();
+        // 已有分组（导入时按名称复用）
+        let mut groups: Vec<(i64, String)> = {
+            let db = state.db.lock().map_err(|e| e.to_string())?;
+            db.stash_groups()
+                .unwrap_or_default()
+                .into_iter()
+                .map(|(id, n, _o)| (id, n))
+                .collect()
+        };
+        let dir = crate::paths::stash_dir();
+        let _ = std::fs::create_dir_all(&dir);
+        // 现有最大 ord，导入条目顺序接在后面
+        let (mut next_ord, mut existing) = {
+            let db = state.db.lock().map_err(|e| e.to_string())?;
+            let rows = db.stash_list().map_err(|e| e.to_string())?;
+            let max = rows.iter().map(|r| r.6).fold(0.0f64, f64::max);
+            (max, rows)
+        };
+        for (i, item) in items.iter().enumerate() {
+            let kind = item.get("kind").and_then(|v| v.as_str()).unwrap_or("text").to_string();
+            let text = item.get("text").and_then(|v| v.as_str()).map(|s| s.to_string());
+            let favorite = item.get("favorite").and_then(|v| v.as_bool()).unwrap_or(false);
+            let image_type = item.get("image_type").and_then(|v| v.as_str()).map(|s| s.to_string());
+            let created_at = item.get("created_at").and_then(|v| v.as_i64())
+                .unwrap_or_else(|| Utc::now().timestamp_millis());
+
+            // 图片：写回本机 stash 目录
+            let image_path = item.get("image").and_then(|v| {
+                let bytes = decode(v.get("data").and_then(|x| x.as_str()))?;
+                let name = v.get("name").and_then(|x| x.as_str()).unwrap_or("image.png");
+                let dst = dir.join(format!(
+                    "ic_stash_import_{}_{}",
+                    Utc::now().timestamp_millis() + i as i64,
+                    sanitize_file_name(name)
+                ));
+                std::fs::write(&dst, &bytes).ok()?;
+                Some(dst.to_string_lossy().into_owned())
+            });
+
+            // 文件：逐个写回，路径改写成本机路径
+            let files_json = item.get("files").and_then(|v| v.as_array()).map(|arr| {
+                let mut copied = Vec::new();
+                for (k, f) in arr.iter().enumerate() {
+                    if let Some(bytes) = decode(f.get("data").and_then(|x| x.as_str())) {
+                        let name = f.get("name").and_then(|x| x.as_str()).unwrap_or("file");
+                        let dst = dir.join(format!(
+                            "ic_stash_import_{}_{}_{}",
+                            Utc::now().timestamp_millis() + i as i64,
+                            k,
+                            sanitize_file_name(name)
+                        ));
+                        if std::fs::write(&dst, &bytes).is_ok() {
+                            copied.push(dst.to_string_lossy().into_owned());
+                        }
+                    }
+                }
+                serde_json::to_string(&copied).unwrap_or_else(|_| "[]".into())
+            });
+
+            // 去重摘要：图片/文件用内容 sha256
+            let mut digest = String::new();
+            if let Some(p) = image_path.as_deref() {
+                if let Ok(b) = std::fs::read(p) {
+                    digest.push_str(&crate::db::sha256_hex(&b));
+                }
+            }
+            if let Some(j) = files_json.as_deref() {
+                for p in serde_json::from_str::<Vec<String>>(j).unwrap_or_default() {
+                    if let Ok(b) = std::fs::read(&p) {
+                        digest.push_str(&crate::db::sha256_hex(&b));
+                    }
+                }
+            }
+            let dup = existing.iter().any(|r| r.1 == kind && r.2.as_deref() == text.as_deref());
+            if dup {
+                // 字面重复直接跳过；图片/文件再看内容摘要
+                if digest.is_empty() {
+                    res.stash_skipped += 1;
+                    // 清理刚落盘的副本，避免留垃圾
+                    if let Some(p) = image_path.as_deref() { let _ = std::fs::remove_file(p); }
+                    if let Some(j) = files_json.as_deref() {
+                        for p in serde_json::from_str::<Vec<String>>(j).unwrap_or_default() {
+                            let _ = std::fs::remove_file(p);
+                        }
+                    }
+                    continue;
+                }
+                let mut hit = false;
+                for r in &existing {
+                    if r.1 != kind || r.2.as_deref() != text.as_deref() { continue; }
+                    let mut h = String::new();
+                    if let Some(p) = r.3.as_ref() {
+                        if let Ok(b) = std::fs::read(p) { h.push_str(&crate::db::sha256_hex(&b)); }
+                    }
+                    if let Some(j) = r.4.as_ref() {
+                        for p in serde_json::from_str::<Vec<String>>(j).unwrap_or_default() {
+                            if let Ok(b) = std::fs::read(&p) { h.push_str(&crate::db::sha256_hex(&b)); }
+                        }
+                    }
+                    if h == digest { hit = true; break; }
+                }
+                if hit {
+                    res.stash_skipped += 1;
+                    if let Some(p) = image_path.as_deref() { let _ = std::fs::remove_file(p); }
+                    if let Some(j) = files_json.as_deref() {
+                        for p in serde_json::from_str::<Vec<String>>(j).unwrap_or_default() {
+                            let _ = std::fs::remove_file(p);
+                        }
+                    }
+                    continue;
+                }
+            }
+
+            next_ord += 1.0;
+            let db = state.db.lock().map_err(|e| e.to_string())?;
+            match db.stash_add_at(
+                &kind,
+                text.as_deref(),
+                image_path.as_deref(),
+                files_json.as_deref(),
+                next_ord,
+                favorite,
+                created_at,
+            ) {
+                Ok(id) => {
+                    if let Some(t) = image_type.as_deref() {
+                        if !t.is_empty() { let _ = db.stash_set_image_type(id, t); }
+                    }
+                    // 分组按名称还原：没有同名组就建一个
+                    if let Some(gname) = item.get("group").and_then(|v| v.as_str()) {
+                        let gname = gname.trim().to_string();
+                        if !gname.is_empty() {
+                            let known = groups.iter().find(|(_, n)| n == &gname).map(|(g, _)| *g);
+                            let gid = match known {
+                                Some(g) => Some(g),
+                                None => db.stash_group_add(&gname).ok(),
+                            };
+                            if let Some(gid) = gid {
+                                let _ = db.stash_group_assign(&[id], gid);
+                                if known.is_none() {
+                                    groups.push((gid, gname));
+                                }
+                            }
+                        }
+                    }
+                    existing.push((id, kind.clone(), text.clone(), image_path.clone(), files_json.clone(), 0, next_ord, created_at, image_type.clone(), 0));
+                    res.stash_added += 1;
+                }
+                Err(e) => {
+                    res.stash_failed += 1;
+                    res.failures.push(ImportFailure { index: i as i64, name: "资料夹条目".into(), reason: e.to_string() });
+                }
+            }
+        }
+        // 排版状态由前端读取 stash_state.layout 自行应用（后端不持有视图偏好）
+    }
+
     // 记录导出时间（备份提醒用）
     let db = state.db.lock().map_err(|e| e.to_string())?;
     let _ = db.kv_set("last_export_at", &Utc::now().to_rfc3339());
@@ -1730,31 +2067,54 @@ pub fn set_wide(state: State<AppState>, width: f64, height: f64) -> Result<(), S
     Ok(())
 }
 
-/// 独立设置窗口：显示、取消最小化、聚焦并强制重绘
+/// 主窗口拖动尺寸 → 实时投递给设置窗口刷新数字。
+/// WebView2 下前端跨窗 emit 不可靠，由后端 emit_to 精确投递到 settings 窗。
+#[tauri::command]
+pub fn report_win_size(app: tauri::AppHandle, state: String, width: f64, height: f64) -> Result<(), String> {
+    let _ = app.emit_to(
+        "settings",
+        "win-size-changed",
+        serde_json::json!({ "state": state, "w": width, "h": height }),
+    );
+    Ok(())
+}
+
+/// 独立设置窗口：显示、取消最小化、聚焦并强制重绘。
+/// 抽成自由函数供命令与托盘菜单共用。
+pub fn show_settings_window(h: &tauri::AppHandle) -> Result<(), String> {
+    use tauri::Manager;
+    // 设置打开期间主窗保持可见（禁用失焦自动隐藏），并贴主窗右侧
+    if let Some(main) = h.get_webview_window("main") {
+        crate::MAIN_TOPMOST_BEFORE_SETTINGS.store(
+            main.is_always_on_top().unwrap_or(false),
+            std::sync::atomic::Ordering::SeqCst,
+        );
+        let _ = main.show();
+        // 层级交给「点谁谁在最上」：打开设置时不再把主窗钉在顶层，
+        // 否则设置窗永远被主窗压住，用户点设置也抬不起来。
+        let _ = main.set_always_on_top(false);
+    }
+    if let Some(win) = h.get_webview_window("settings") {
+        crate::SETTINGS_VISIBLE.store(true, std::sync::atomic::Ordering::SeqCst);
+        let _ = win.show();
+        let _ = win.unminimize();
+        // 只在本次运行第一次打开时摆位（屏幕居中），之后保持用户拖到的位置，
+        // 不再跟随鼠标/主窗浮动。
+        static PLACED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        if !PLACED.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            crate::center_settings_window(h);
+        }
+        let _ = win.set_focus();
+        crate::nudge_repaint(&win);
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub fn open_settings(state: State<AppState>) -> Result<(), String> {
     let app = state.app_handle.lock().map_err(|e| e.to_string())?;
     if let Some(h) = app.as_ref() {
-        use tauri::Manager;
-        // 设置打开期间主窗保持可见（禁用失焦自动隐藏），并贴主窗右侧
-        if let Some(main) = h.get_webview_window("main") {
-            crate::MAIN_TOPMOST_BEFORE_SETTINGS.store(
-                main.is_always_on_top().unwrap_or(false),
-                std::sync::atomic::Ordering::SeqCst,
-            );
-            let _ = main.show();
-            // 层级交给「点谁谁在最上」：打开设置时不再把主窗钉在顶层，
-            // 否则设置窗永远被主窗压住，用户点设置也抬不起来。
-            let _ = main.set_always_on_top(false);
-        }
-        if let Some(win) = h.get_webview_window("settings") {
-            crate::SETTINGS_VISIBLE.store(true, std::sync::atomic::Ordering::SeqCst);
-            let _ = win.show();
-            let _ = win.unminimize();
-            crate::place_settings_beside_main(h);
-            let _ = win.set_focus();
-            crate::nudge_repaint(&win);
-        }
+        show_settings_window(h)?;
     }
     Ok(())
 }
@@ -1808,10 +2168,89 @@ pub fn open_entry_editor(state: State<AppState>, id: i64) -> Result<(), String> 
 }
 
 /// 编辑器窗口挂载后取走目标 id（取后清空，避免重复打开旧内容）
+/// 约定：正数 = 剪贴板条目；负数 = 资料夹条目（绝对值为 stash id）
 #[tauri::command]
 pub fn editor_take_target() -> Option<i64> {
     let id = EDITOR_TARGET.swap(0, std::sync::atomic::Ordering::SeqCst);
-    if id > 0 { Some(id) } else { None }
+    if id != 0 { Some(id) } else { None }
+}
+
+/// 资料夹「新建」：独立窗口（单实例，重复点只重新聚焦并重置草稿）
+#[tauri::command]
+pub fn open_stash_new(state: State<AppState>) -> Result<(), String> {
+    OVERLAY_VISIBLE.store(true, std::sync::atomic::Ordering::SeqCst);
+    let app = state.app_handle.lock().map_err(|e| e.to_string())?;
+    if let Some(h) = app.as_ref() {
+        use tauri::Manager;
+        if let Some(win) = h.get_webview_window("stash-new") {
+            let _ = win.unminimize();
+            let _ = win.show();
+            let _ = win.set_focus();
+            let _ = h.emit_to("stash-new", "stash-new-open", ());
+        } else {
+            // 窗口被用户用 X 关掉后会被销毁，这里按配置重建，避免「新建」从此失效
+            crate::log::log("[stash-new] 窗口已销毁，按配置重建");
+            if let Some(cfg) = h
+                .config()
+                .app
+                .windows
+                .iter()
+                .find(|w| w.label == "stash-new")
+                .cloned()
+            {
+                match tauri::WebviewWindowBuilder::from_config(h, &cfg) {
+                    Ok(b) => match b.build() {
+                        Ok(win) => {
+                            let _ = win.show();
+                            let _ = win.set_focus();
+                            let _ = h.emit_to("stash-new", "stash-new-open", ());
+                        }
+                        Err(e) => crate::log::log(&format!("[stash-new] 重建失败 {e}")),
+                    },
+                    Err(e) => crate::log::log(&format!("[stash-new] 构建器失败 {e}")),
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// 关闭资料夹新建窗口
+#[tauri::command]
+pub fn close_stash_new(state: State<AppState>) -> Result<(), String> {
+    // 必须复位：这个标记是「主窗失焦自动隐藏」的豁免开关，
+    // 之前只置位不复位，导致用过一次「新建资料」后主窗永不自动收起。
+    OVERLAY_VISIBLE.store(false, std::sync::atomic::Ordering::SeqCst);
+    let app = state.app_handle.lock().map_err(|e| e.to_string())?;
+    if let Some(h) = app.as_ref() {
+        use tauri::Manager;
+        if let Some(win) = h.get_webview_window("stash-new") {
+            let _ = win.hide();
+            let _ = h.emit("stash-new-closed", ());
+        }
+    }
+    Ok(())
+}
+
+/// 资料夹条目双击：复用同一个编辑器窗口（负数编码来源，前端据此走 stash 读写）
+#[tauri::command]
+pub fn open_stash_editor(state: State<AppState>, id: i64) -> Result<(), String> {
+    EDITOR_TARGET.store(-id, std::sync::atomic::Ordering::SeqCst);
+    OVERLAY_VISIBLE.store(true, std::sync::atomic::Ordering::SeqCst);
+    let app = state.app_handle.lock().map_err(|e| e.to_string())?;
+    if let Some(h) = app.as_ref() {
+        use tauri::Manager;
+        if let Some(win) = h.get_webview_window("entry-editor") {
+            let _ = win.unminimize();
+            let _ = win.show();
+            let _ = win.set_focus();
+            let _ = h.emit_to("entry-editor", "editor-open", ());
+        } else {
+            crate::log::log("[editor] entry-editor 窗口不存在");
+        }
+    }
+    crate::log::log(&format!("[editor] open stash id={id}"));
+    Ok(())
 }
 
 #[tauri::command]
@@ -1963,24 +2402,37 @@ pub fn show_main_window(state: State<AppState>) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn hide_main_window(state: State<AppState>) -> Result<(), String> {
+pub fn hide_main_window(state: State<AppState>, force: Option<bool>) -> Result<(), String> {
     let app = state.app_handle.lock().map_err(|e| e.to_string())?;
     if let Some(h) = app.as_ref() {
         use tauri::Manager;
         if let Some(win) = h.get_webview_window("main") {
-            // 收藏或设置窗打开时，主窗不自动隐藏
+            // force：粘贴完成后的强制收起，跳过“置顶 / 刚刚改过尺寸”等软性豁免，
+            // 保证“粘完就消失”的约定不会被常驻置顶状态破坏。
+            let force = force.unwrap_or(false);
             let recently_resized = crate::LAST_RESIZE
                 .lock()
                 .ok()
                 .and_then(|t| *t)
                 .map(|t| t.elapsed().as_millis() < 1200)
                 .unwrap_or(false);
-            if win.is_always_on_top().unwrap_or(false)
-                || crate::SETTINGS_VISIBLE.load(std::sync::atomic::Ordering::SeqCst)
+            // 下列场景无论是否 force 都不收起：设置/编辑器/提示/截图仍在进行。
+            // 弹层窗口（编辑器 / 新建资料）以「窗口实际可见」为准而不是静态标记：
+            // 标记一旦漏复位就会让主窗永远不再自动隐藏（已踩过）。
+            let overlay_really_open = ["entry-editor", "stash-new"].iter().any(|label| {
+                h.get_webview_window(label)
+                    .and_then(|w| w.is_visible().ok())
+                    .unwrap_or(false)
+            });
+            if crate::SETTINGS_VISIBLE.load(std::sync::atomic::Ordering::SeqCst)
                 || crate::TOAST_VISIBLE.load(std::sync::atomic::Ordering::SeqCst)
-                || crate::commands::OVERLAY_VISIBLE.load(std::sync::atomic::Ordering::SeqCst)
+                || overlay_really_open
                 || crate::shot::is_capturing()
-                || recently_resized
+            {
+                return Ok(());
+            }
+            if !force
+                && (win.is_always_on_top().unwrap_or(false) || recently_resized)
             {
                 return Ok(());
             }
@@ -2394,7 +2846,12 @@ Write-Output $changed
 static BRAND_APPLIED: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 
 /// 后台更新快捷方式图标；不阻塞配色切换 UI。
+///
+/// 关键点（治本）：图标文件名带内容哈希（`app-icon-<hash>.ico`）。
+/// Windows 的资源管理器按“图标文件路径”缓存图标，同名覆盖不会刷新，
+/// 覆盖安装后桌面仍旧显示旧图。路径随内容变化即可让缓存自然失效。
 fn update_shortcut_icons(_app: tauri::AppHandle, key: &str, shortcut_bytes: &'static [u8], force: bool) {
+    use std::hash::{Hash, Hasher};
     let target_exe = match std::env::current_exe() {
         Ok(p) => p,
         Err(e) => {
@@ -2408,10 +2865,46 @@ fn update_shortcut_icons(_app: tauri::AppHandle, key: &str, shortcut_bytes: &'st
         return;
     }
     let _ = key; // 品牌统一后不再按配色区分图标，key 仅保留签名兼容
-    let icon_path = brand_dir.join("app-icon.ico");
-    let _ = std::fs::write(&icon_path, shortcut_bytes);
+
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    shortcut_bytes.hash(&mut hasher);
+    let tag = format!("{:08x}", (hasher.finish() & 0xFFFF_FFFF) as u32);
+
+    let marker = brand_dir.join("applied.txt");
+    let applied = std::fs::read_to_string(&marker).unwrap_or_default();
+    let icon_path = brand_dir.join(format!("app-icon-{tag}.ico"));
+    if !force && applied.trim() == tag && icon_path.exists() {
+        return; // 图标内容没变，什么都不用做
+    }
+
+    // 先写临时文件再改名：目标文件可能正被资源管理器占用，直接覆盖会失败
+    let tmp = brand_dir.join(format!("app-icon-{tag}.ico.tmp"));
+    if let Err(e) = std::fs::write(&tmp, shortcut_bytes) {
+        crate::log::log(&format!("[brand] 写图标失败: {e}"));
+        return;
+    }
+    if let Err(e) = std::fs::rename(&tmp, &icon_path) {
+        crate::log::log(&format!("[brand] 替换图标失败: {e}"));
+        let _ = std::fs::remove_file(&tmp);
+        return;
+    }
+    // 清掉旧版本的图标文件（含早期 shortcut-<palette>.ico），只留当前这份
+    if let Ok(entries) = std::fs::read_dir(&brand_dir) {
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            let stale = (name.starts_with("app-icon-") && name.ends_with(".ico") && name != format!("app-icon-{tag}.ico"))
+                || (name.starts_with("shortcut-") && name.ends_with(".ico"));
+            if stale {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
+    }
+    let _ = std::fs::write(&marker, &tag);
+
     let script_path = brand_dir.join("update-shortcuts.ps1");
-    let _ = std::fs::write(&script_path, SHORTCUT_PS);
+    if let Err(e) = std::fs::write(&script_path, SHORTCUT_PS) {
+        crate::log::log(&format!("[brand] 写脚本失败: {e}"));
+    }
 
     let ps1 = script_path.to_string_lossy().to_string();
     let icon_s = icon_path.to_string_lossy().to_string();
@@ -2439,25 +2932,23 @@ fn update_shortcut_icons(_app: tauri::AppHandle, key: &str, shortcut_bytes: &'st
             Ok(out) => {
                 let changed = String::from_utf8_lossy(&out.stdout).trim().to_string();
                 crate::log::log(&format!(
-                    "[brand] shortcuts palette={key} changed={changed} status={}",
+                    "[brand] shortcuts icon={tag} changed={changed} status={}",
                     out.status
                 ));
             }
             Err(e) => crate::log::log(&format!("[brand] shortcuts update failed: {e}")),
         }
-        // 只有显式“修复图标”才做全局图标缓存刷新，避免每次换色卡顿。
-        if force {
-            let _ = std::process::Command::new("ie4uinit.exe")
-                .arg("-show")
-                .creation_flags(CREATE_NO_WINDOW)
-                .status();
-        }
+        // 图标文件换了名字，仍要请 shell 重建一次图标缓存，覆盖安装后立即生效
+        let _ = std::process::Command::new("ie4uinit.exe")
+            .arg("-show")
+            .creation_flags(CREATE_NO_WINDOW)
+            .status();
     }
 }
 
-/// 设置窗口 / 托盘图标为固定的橄榄绿 IC 标记，并确保桌面快捷方式指向该图标。
+/// 设置窗口 / 托盘图标为新版蓝色开口卡片标记，并确保桌面快捷方式指向该图标。
 ///
-/// 2026-12-01 品牌统一：图标不再随配色主题变化（palette 参数保留仅为兼容旧调用方）。
+/// 图标不再随配色主题变化（palette 参数保留仅为兼容旧调用方）。
 /// force=true 时强制重写快捷方式（用于设置页「修复图标」）。
 #[tauri::command]
 pub fn set_app_icon(
@@ -2466,11 +2957,11 @@ pub fn set_app_icon(
     force: Option<bool>,
 ) -> Result<(), String> {
     use tauri::Manager;
-    const KEY: &str = "olive";
+    const KEY: &str = "ic-v2";
     let force = force.unwrap_or(false);
-    // 四套 brand-icons 内容已统一为同一份橄榄绿素材，这里固定取 liquid 一份即可。
-    let icon_bytes: &[u8] = include_bytes!("../brand-icons/liquid.ico");
-    let shortcut_bytes: &'static [u8] = include_bytes!("../brand-icons/shortcut-liquid.ico");
+    // 窗口 / 托盘与桌面快捷方式共用同一份打包图标。
+    let icon_bytes: &[u8] = include_bytes!("../icons/icon.ico");
+    let shortcut_bytes: &'static [u8] = include_bytes!("../icons/icon.ico");
 
     let image = tauri::image::Image::from_bytes(icon_bytes).map_err(|e| e.to_string())?;
     let mut count = 0usize;
@@ -2491,7 +2982,7 @@ pub fn set_app_icon(
             .map(|g| g.as_deref() == Some(KEY))
             .unwrap_or(false);
     if already {
-        crate::log::log(&format!("[brand] app icon fixed=olive targets={count} (cached)"));
+        crate::log::log(&format!("[brand] app icon fixed=ic-v2 targets={count} (cached)"));
         return Ok(());
     }
     if let Ok(mut guard) = BRAND_APPLIED.lock() {
@@ -2504,7 +2995,7 @@ pub fn set_app_icon(
         update_shortcut_icons(app2, KEY, shortcut_bytes, force);
     });
 
-    crate::log::log(&format!("[brand] app icon fixed=olive targets={count}"));
+    crate::log::log(&format!("[brand] app icon fixed=ic-v2 targets={count}"));
     Ok(())
 }
 
@@ -3472,4 +3963,485 @@ pub fn pin_cleanup_stale() {
     if removed > 0 {
         crate::log::log(&format!("[pin] 清理遗留贴图 {removed} 个"));
     }
+}
+
+// ================= 资料夹（stash）：独立于剪贴板历史的用户资料 =================
+
+#[derive(serde::Serialize)]
+pub struct StashItem {
+    pub id: i64,
+    pub kind: String,
+    pub text: Option<String>,
+    pub image_path: Option<String>,
+    pub files_json: Option<String>,
+    pub favorite: bool,
+    pub ord: f64,
+    pub created_at: i64,
+    /// 图片分类（证件照 / 身份证 / 银行卡 / 驾照 / 其他），空 = 未选择
+    pub image_type: Option<String>,
+    /// 所属分组（0 = 未分组）
+    pub group_id: i64,
+}
+
+fn stash_copy_file(src: &str) -> Result<String, String> {
+    let dir = crate::paths::stash_dir();
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let name = std::path::Path::new(src)
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| format!("stash-{}", chrono::Utc::now().timestamp_millis()));
+    let dst = dir.join(format!("{}-{}", chrono::Utc::now().timestamp_millis(), name));
+    std::fs::copy(src, &dst).map_err(|e| e.to_string())?;
+    Ok(dst.to_string_lossy().into_owned())
+}
+
+/// 备份导入写盘时清洗文件名：只保留安全字符，避免路径穿越。
+fn sanitize_file_name(name: &str) -> String {
+    let cleaned: String = name
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '_' || ('\u{4e00}'..='\u{9fff}').contains(&c) { c } else { '_' })
+        .collect();
+    let trimmed = cleaned.trim_matches('.').to_string();
+    if trimmed.is_empty() { "item".to_string() } else { trimmed.chars().take(80).collect() }
+}
+
+fn is_image_ext(p: &str) -> bool {
+    let ext = std::path::Path::new(p)
+        .extension()
+        .map(|e| e.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default();
+    matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp")
+}
+
+fn stash_cleanup_paths(image_path: &Option<String>, files_json: &Option<String>) {
+    let dir = crate::paths::stash_dir();
+    let root = dir.to_string_lossy().into_owned();
+    if let Some(p) = image_path {
+        if p.starts_with(&root) {
+            let _ = std::fs::remove_file(p);
+        }
+    }
+    if let Some(json) = files_json {
+        if let Ok(items) = serde_json::from_str::<Vec<String>>(json) {
+            for p in items {
+                if p.starts_with(&root) {
+                    let _ = std::fs::remove_file(p);
+                }
+            }
+        }
+    }
+}
+
+#[tauri::command]
+pub fn stash_list(state: State<AppState>) -> Result<Vec<StashItem>, String> {
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+    let rows = db.stash_list().map_err(|e| e.to_string())?;
+    Ok(rows
+        .into_iter()
+        .map(|(id, kind, text, image_path, files_json, favorite, ord, created_at, image_type, group_id)| StashItem {
+            id,
+            kind,
+            text,
+            image_path,
+            files_json,
+            favorite: favorite != 0,
+            ord,
+            created_at,
+            image_type,
+            group_id,
+        })
+        .collect())
+}
+
+#[tauri::command]
+pub fn stash_add_text(state: State<AppState>, text: String) -> Result<i64, String> {
+    if text.trim().is_empty() {
+        return Err("内容为空".into());
+    }
+    let kind = crate::clipboard::classify_kind(&text, None, "");
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+    db.stash_add(&kind, Some(&text), None, None)
+        .map_err(|e| e.to_string())
+}
+
+/// 从剪贴板条目收进资料夹（复制副本，删剪贴板条目不影响到资料夹）
+#[tauri::command]
+pub fn stash_add_entry(state: State<AppState>, id: i64) -> Result<i64, String> {
+    let row = {
+        let db = state.db.lock().map_err(|e| e.to_string())?;
+        db.entry(id)
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| "条目不存在".to_string())?
+    };
+    let (kind, text, image_path, files_json) = row;
+    let img = match image_path.as_deref() {
+        Some(p) if !p.is_empty() => Some(stash_copy_file(p)?),
+        _ => None,
+    };
+    let files = match files_json.as_deref() {
+        Some(j) => {
+            let items: Vec<String> = serde_json::from_str(j).unwrap_or_default();
+            let mut copied = Vec::new();
+            for p in items {
+                if std::path::Path::new(&p).is_file() {
+                    copied.push(stash_copy_file(&p)?);
+                }
+            }
+            Some(serde_json::to_string(&copied).unwrap_or_else(|_| "[]".into()))
+        }
+        None => None,
+    };
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+    db.stash_add(&kind, text.as_deref(), img.as_deref(), files.as_deref())
+        .map_err(|e| e.to_string())
+}
+
+/// 从外部路径导入（图片→图片资料，其他→文件资料）
+/// `image_type`：导入时用户选的图片分类（仅作用于图片），空字符串 = 其他/未分类
+#[tauri::command]
+pub fn stash_add_paths(
+    state: State<AppState>,
+    paths: Vec<String>,
+    image_type: Option<String>,
+) -> Result<i64, String> {
+    if paths.is_empty() {
+        return Err("没有选择文件".into());
+    }
+    let mut last = 0i64;
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+    for p in paths {
+        if !std::path::Path::new(&p).is_file() {
+            continue;
+        }
+        let copied = stash_copy_file(&p)?;
+        if is_image_ext(&p) {
+            last = db
+                .stash_add("image", None, Some(&copied), None)
+                .map_err(|e| e.to_string())?;
+            if let Some(t) = image_type.as_deref() {
+                if !t.is_empty() && t != "other" {
+                    let _ = db.stash_set_image_type(last, t);
+                }
+            }
+        } else {
+            let json = serde_json::to_string(&vec![copied]).unwrap_or_else(|_| "[]".into());
+            last = db
+                .stash_add("file", None, None, Some(&json))
+                .map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(last)
+}
+
+/// 资料夹条目内容（双击进编辑器时加载，与剪贴板 EntryContent 同构）
+#[tauri::command]
+pub fn stash_get_content(state: State<AppState>, id: i64) -> Result<EntryContent, String> {
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+    let (kind, text, image_path, _files, _image_type) = db
+        .stash_detail(id)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "资料不存在".to_string())?;
+    Ok(EntryContent {
+        kind,
+        text: text.unwrap_or_default(),
+        html: None,
+        image_path,
+    })
+}
+
+/// 修改图片分类（导入后可重新选择）
+#[tauri::command]
+pub fn stash_set_image_type(state: State<AppState>, id: i64, image_type: String) -> Result<(), String> {
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+    db.stash_set_image_type(id, &image_type)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn stash_update_text(state: State<AppState>, id: i64, text: String) -> Result<(), String> {
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+    db.stash_update_text(id, &text).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn stash_delete(state: State<AppState>, id: i64) -> Result<(), String> {
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+    if let Some((_, _, image_path, files_json)) = db.stash_row(id).map_err(|e| e.to_string())? {
+        stash_cleanup_paths(&image_path, &files_json);
+    }
+    db.stash_delete(id).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn stash_reorder(state: State<AppState>, id: i64, ord: f64) -> Result<(), String> {
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+    db.stash_reorder(id, ord).map_err(|e| e.to_string())
+}
+
+/// 批量收进多条文本（新建面板拆分结果 / 一次粘贴多行）：单事务插入
+#[tauri::command]
+pub fn stash_add_many(state: State<AppState>, texts: Vec<String>) -> Result<Vec<i64>, String> {
+    let mut rows: Vec<(String, String)> = Vec::new();
+    for t in texts {
+        let text = t.trim().to_string();
+        if text.is_empty() {
+            continue;
+        }
+        let kind = crate::clipboard::classify_kind(&text, None, "");
+        rows.push((kind, text));
+    }
+    if rows.is_empty() {
+        return Ok(Vec::new());
+    }
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+    db.stash_bulk_add(&rows).map_err(|e| e.to_string())
+}
+
+/// 资料夹分组：列表（id / 名称 / 排序，按对象返回给前端）
+#[tauri::command]
+pub fn stash_groups(state: State<AppState>) -> Result<Vec<serde_json::Value>, String> {
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+    let rows = db.stash_groups().map_err(|e| e.to_string())?;
+    Ok(rows
+        .into_iter()
+        .map(|(id, name, ord)| serde_json::json!({ "id": id, "name": name, "ord": ord }))
+        .collect())
+}
+
+/// 新建分组（返回新分组 id）
+#[tauri::command]
+pub fn stash_group_create(state: State<AppState>, name: String) -> Result<i64, String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err("分组名不能为空".into());
+    }
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+    db.stash_group_add(name).map_err(|e| e.to_string())
+}
+
+/// 重命名分组
+#[tauri::command]
+pub fn stash_group_rename(state: State<AppState>, id: i64, name: String) -> Result<(), String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err("分组名不能为空".into());
+    }
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+    db.stash_group_rename(id, name).map_err(|e| e.to_string())
+}
+
+/// 删除分组：组内条目回落到「未分组」，不删条目
+#[tauri::command]
+pub fn stash_group_delete(state: State<AppState>, id: i64) -> Result<(), String> {
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+    db.stash_group_delete(id).map_err(|e| e.to_string())
+}
+
+/// 把条目移入分组（gid = 0 表示移出分组）
+#[tauri::command]
+pub fn stash_group_assign(state: State<AppState>, ids: Vec<i64>, group_id: i64) -> Result<(), String> {
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+    db.stash_group_assign(&ids, group_id).map_err(|e| e.to_string())
+}
+
+/// 切换星标（资料夹源内的「星标」筛选依赖这一列）
+#[tauri::command]
+pub fn stash_toggle_favorite(state: State<AppState>, id: i64, favorite: Option<bool>) -> Result<bool, String> {
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+    let cur = db
+        .stash_list()
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .find(|r| r.0 == id)
+        .map(|r| r.5 != 0)
+        .ok_or_else(|| "资料条目不存在".to_string())?;
+    let next = favorite.unwrap_or(!cur);
+    db.stash_set_favorite(id, next).map_err(|e| e.to_string())?;
+    Ok(next)
+}
+
+/// 批量删除（先清理 stash 目录下的副本文件，再单事务删行）
+#[tauri::command]
+pub fn stash_delete_many(state: State<AppState>, ids: Vec<i64>) -> Result<i64, String> {
+    if ids.is_empty() {
+        return Ok(0);
+    }
+    {
+        let db = state.db.lock().map_err(|e| e.to_string())?;
+        for id in &ids {
+            if let Some((_, _, image_path, files_json)) = db.stash_row(*id).map_err(|e| e.to_string())? {
+                stash_cleanup_paths(&image_path, &files_json);
+            }
+        }
+        db.stash_delete_many(&ids).map_err(|e| e.to_string())?;
+    }
+    Ok(ids.len() as i64)
+}
+
+/// 资料夹的日期聚合：日期选择面板在资料夹源下显示资料夹自己的分布
+#[tauri::command]
+pub fn stash_history_days(state: State<AppState>) -> Result<Vec<(String, i64)>, String> {
+    use chrono::TimeZone;
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+    let rows = db.stash_list().map_err(|e| e.to_string())?;
+    let mut map: std::collections::BTreeMap<String, i64> = std::collections::BTreeMap::new();
+    for r in rows {
+        let ts = r.7;
+        let d = chrono::Local
+            .timestamp_millis_opt(ts)
+            .single()
+            .map(|x| x.format("%Y-%m-%d").to_string())
+            .unwrap_or_default();
+        if d.is_empty() {
+            continue;
+        }
+        *map.entry(d).or_insert(0) += 1;
+    }
+    Ok(map.into_iter().collect())
+}
+
+/// 应用内自定义快捷键：Win+W 默认，可改任意组合并支持关闭
+#[tauri::command]
+pub fn get_stash_hotkey() -> Result<(String, bool), String> {
+    // 读运行中的注册状态，设置文件与热键模块不一致时以实际生效者为准
+    Ok((crate::hotkey::stash_shortcut(), crate::hotkey::stash_enabled()))
+}
+
+#[tauri::command]
+pub fn set_stash_hotkey(state: State<AppState>, binding: String, enabled: bool) -> Result<(), String> {
+    let mut s = crate::settings::load();
+    s.stash_shortcut = binding.clone();
+    s.stash_shortcut_enabled = enabled;
+    crate::settings::save(&s).map_err(|e| e.to_string())?;
+    crate::hotkey::set_stash_shortcut(&binding, enabled)?;
+    let _ = &state;
+    Ok(())
+}
+
+/// 信息卡片快捷键：窄版默认 Alt+W、宽版默认 Alt+E，可改任意组合并分别关闭
+#[tauri::command]
+pub fn get_card_hotkey(kind: u8) -> Result<(String, bool), String> {
+    let k = kind as usize;
+    Ok((crate::hotkey::card_shortcut(k), crate::hotkey::card_enabled(k)))
+}
+
+#[tauri::command]
+pub fn set_card_hotkey(
+    state: State<AppState>,
+    kind: u8,
+    binding: String,
+    enabled: bool,
+) -> Result<(), String> {
+    let mut s = crate::settings::load();
+    if kind == crate::hotkey::CARD_WIDE as u8 {
+        s.card_wide_shortcut = binding.clone();
+        s.card_wide_shortcut_enabled = enabled;
+    } else {
+        s.card_shortcut = binding.clone();
+        s.card_shortcut_enabled = enabled;
+    }
+    crate::settings::save(&s).map_err(|e| e.to_string())?;
+    crate::hotkey::set_card_shortcut(kind as usize, &binding, enabled)?;
+    let _ = &state;
+    Ok(())
+}
+
+/// 批量复制：只写系统剪贴板，不向目标窗口粘贴（批量操作不该误贴到别的窗口）
+#[tauri::command]
+pub fn stash_copy_many(state: State<AppState>, ids: Vec<i64>) -> Result<i64, String> {
+    let rows = {
+        let db = state.db.lock().map_err(|e| e.to_string())?;
+        let mut out = Vec::new();
+        for id in &ids {
+            if let Some(r) = db.stash_row(*id).map_err(|e| e.to_string())? {
+                out.push(r);
+            }
+        }
+        out
+    };
+    if rows.is_empty() {
+        return Ok(0);
+    }
+    // 单条：保持原类型（图片/文件拖放/文本）；多条：文本用换行拼接
+    if rows.len() == 1 {
+        let (kind, text, image_path, files_json) = &rows[0];
+        if kind == "image" {
+            if let Some(p) = image_path {
+                crate::clipboard::write_image_to_clipboard(p);
+            }
+        } else if kind == "file" {
+            if let Some(j) = files_json {
+                let files: Vec<String> = serde_json::from_str(j).unwrap_or_default();
+                let refs: Vec<&str> = files.iter().map(|s| s.as_str()).collect();
+                crate::clipboard::write_file_drop_to_clipboard(&refs);
+            }
+        } else {
+            crate::clipboard::write_text_to_clipboard(text.as_deref().unwrap_or(""));
+        }
+        return Ok(1);
+    }
+    let mut parts = Vec::new();
+    for (kind, text, image_path, files_json) in &rows {
+        if let Some(t) = text {
+            if !t.trim().is_empty() {
+                parts.push(t.clone());
+                continue;
+            }
+        }
+        if kind == "image" {
+            if let Some(p) = image_path {
+                parts.push(p.clone());
+            }
+        }
+        if let Some(j) = files_json {
+            let files: Vec<String> = serde_json::from_str(j).unwrap_or_default();
+            parts.extend(files);
+        }
+    }
+    crate::clipboard::write_text_to_clipboard(&parts.join("\n"));
+    Ok(rows.len() as i64)
+}
+
+/// 点击资料条目：写系统剪贴板并向目标窗口粘贴（与剪贴板条目同一套手感）
+#[tauri::command]
+pub fn stash_paste(state: State<AppState>, id: i64, mode: Option<String>) -> Result<bool, String> {
+    let row = {
+        let db = state.db.lock().map_err(|e| e.to_string())?;
+        db.stash_row(id)
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| "资料条目不存在".to_string())?
+    };
+    let (kind, text, image_path, files_json) = row;
+    let mode = mode.as_deref().unwrap_or("paste");
+    if kind == "image" {
+        if let Some(path) = image_path {
+            match mode {
+                "path" => crate::clipboard::write_text_to_clipboard(&path),
+                "filename" => {
+                    let name = std::path::Path::new(&path)
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| path.clone());
+                    crate::clipboard::write_text_to_clipboard(&name)
+                }
+                _ => crate::clipboard::write_image_to_clipboard(&path),
+            };
+        }
+    } else if kind == "file" && mode == "file" {
+        if let Some(json) = files_json {
+            let files: Vec<String> = serde_json::from_str(&json).unwrap_or_default();
+            let refs: Vec<&str> = files.iter().map(|s| s.as_str()).collect();
+            crate::clipboard::write_file_drop_to_clipboard(&refs);
+        }
+    } else {
+        crate::clipboard::write_text_to_clipboard(text.as_deref().unwrap_or(""));
+    }
+    let target = state.target_hwnd.load(std::sync::atomic::Ordering::SeqCst);
+    if target != 0 {
+        return Ok(crate::paste::paste_into(target));
+    }
+    Ok(false)
 }

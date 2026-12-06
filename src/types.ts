@@ -68,6 +68,8 @@ export type PasteMode = "paste" | "path" | "filename" | "file";
 
 export interface Settings {
   mask_sensitive: boolean;
+  /** 资料区（资料夹）默认打码 */
+  stash_mask_sensitive: boolean;
   autohide: boolean;
   winv_takeover: boolean;
   ocr_lang: string;
@@ -83,6 +85,14 @@ export interface Settings {
   infocard_narrow_h?: number | null;
   infocard_wide_w?: number | null;
   infocard_wide_h?: number | null;
+  /** 资料夹热键（默认 Win+W）与启用开关 */
+  stash_shortcut: string;
+  stash_shortcut_enabled: boolean;
+  /** 信息卡片热键（窄版默认 Alt+W / 宽版默认 Alt+E）与启用开关 */
+  card_shortcut: string;
+  card_shortcut_enabled: boolean;
+  card_wide_shortcut: string;
+  card_wide_shortcut_enabled: boolean;
 }
 
 export interface ShotInit {
@@ -142,6 +152,10 @@ export interface ImportResult {
   cards_updated?: number;
   failed?: number;
   failures?: ImportFailure[];
+  /** v5：资料夹 */
+  stash_added?: number;
+  stash_skipped?: number;
+  stash_failed?: number;
 }
 
 export interface BackupOptions {
@@ -149,6 +163,10 @@ export interface BackupOptions {
   cards: boolean;
   watermarks: boolean;
   background: boolean;
+  /** v5：资料夹（条目 + 顺序/星标/排版） */
+  stash?: boolean;
+  /** 资料夹排版偏好随备份带走（后端只透传，恢复由前端应用） */
+  stash_layout?: "list" | "grid";
 }
 
 /** 背景图库单张（V3） */
@@ -186,6 +204,7 @@ export interface BackupStats {
   cards: CategoryStat;
   watermarks: CategoryStat;
   background: CategoryStat;
+  stash: CategoryStat;
 }
 
 /** 导出进度事件负载 */
@@ -353,3 +372,40 @@ export interface OcrDoc {
   lang: string;
   lines: OcrLine[];
 }
+
+/** VLM 识别模式 */
+export type OcrMode = "text" | "table" | "markdown" | "faithful";
+
+/** 可还原的源图引用：本地 path / 原始 dataUrl / 落盘原图路径 */
+export interface OcrSourceRef {
+  /** path：本地文件路径；dataUrl：原始 data URL；cachePath：落盘缓存原图路径 */
+  kind: "path" | "dataUrl" | "cachePath";
+  value: string;
+}
+
+/** det/rec 归一化框坐标（物理像素归一化，0–1） */
+export interface OcrBox {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/**
+ * OCR 投递包装载荷：新格式为 `{ doc, sourceRef, cacheKey, mode, box }`，
+ * 旧格式为直接 `OcrDoc`（兼容由前端解析层处理）。
+ */
+export interface OcrPayload {
+  doc: OcrDoc;
+  sourceRef?: OcrSourceRef | null;
+  cacheKey?: string;
+  mode?: OcrMode;
+  box?: OcrBox | null;
+  /** 空占位标记：识别中，仅用于占住来源 / 显示进度，不是正式结果 */
+  pending?: boolean;
+  /** 本次识别请求 ID：编辑器据此过滤进度事件（外部投递与本地刷新共用） */
+  requestId?: string;
+}
+
+/** 投递载荷联合类型：旧 OcrDoc / 新包装结构 */
+export type OcrDelivery = OcrDoc | OcrPayload;

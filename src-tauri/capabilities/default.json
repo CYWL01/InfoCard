@@ -19,6 +19,7 @@
     "core:window:allow-close",
     "core:window:allow-is-visible",
     "core:event:default",
-    "core:app:allow-set-app-theme"
+    "core:app:allow-set-app-theme",
+    "dialog:allow-open"
   ]
 }

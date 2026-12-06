@@ -2,6 +2,14 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::Value;
 use std::path::Path;
 
+/// 内容摘要（备份去重、图片/文件字节比对用）
+pub fn sha256_hex(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    let mut h = Sha256::new();
+    h.update(bytes);
+    hex::encode(h.finalize())
+}
+
 pub struct Db {
     conn: Connection,
     /// kind_counts 缓存：(SQLite total_changes 版本号, 结果)。任何写操作都会让
@@ -51,8 +59,60 @@ impl Db {
             CREATE TABLE IF NOT EXISTS kv (
                 key TEXT PRIMARY KEY,
                 value TEXT
+            );
+            CREATE TABLE IF NOT EXISTS stash (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                kind TEXT NOT NULL,
+                text TEXT,
+                image_path TEXT,
+                files_json TEXT,
+                ord REAL NOT NULL DEFAULT 0,
+                favorite INTEGER NOT NULL DEFAULT 0,
+                created_at INTEGER NOT NULL,
+                image_type TEXT
+            );
+            CREATE INDEX IF NOT EXISTS idx_stash_ord ON stash(ord);",
+        )?;
+        // 资料夹图片分类列（证件照/身份证/银行卡/驾照等，用于按类型打码）：旧库 ALTER 补。
+        {
+            let has_it: bool = conn
+                .prepare("SELECT name FROM pragma_table_info('stash') WHERE name='image_type'")
+                .and_then(|mut stmt| stmt.query_row([], |r| r.get::<_, String>(0)))
+                .ok()
+                .is_some();
+            if !has_it {
+                let _ = conn.execute_batch("ALTER TABLE stash ADD COLUMN image_type TEXT");
+            }
+        }
+        // 资料夹分组：分组表（用户自建）+ 条目的 group_id（0 = 未分组）
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS stash_group (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                ord REAL NOT NULL DEFAULT 0
             );",
         )?;
+        {
+            let has_gid: bool = conn
+                .prepare("SELECT name FROM pragma_table_info('stash') WHERE name='group_id'")
+                .and_then(|mut stmt| stmt.query_row([], |r| r.get::<_, String>(0)))
+                .ok()
+                .is_some();
+            if !has_gid {
+                let _ = conn.execute_batch("ALTER TABLE stash ADD COLUMN group_id INTEGER NOT NULL DEFAULT 0");
+            }
+        }
+        // 资料夹星标列：新库建表即含，旧库用 ALTER 补。
+        {
+            let has_fav: bool = conn
+                .prepare("SELECT name FROM pragma_table_info('stash') WHERE name='favorite'")
+                .and_then(|mut stmt| stmt.query_row([], |r| r.get::<_, String>(0)))
+                .ok()
+                .is_some();
+            if !has_fav {
+                let _ = conn.execute_batch("ALTER TABLE stash ADD COLUMN favorite INTEGER NOT NULL DEFAULT 0");
+            }
+        }
         // schema migration: add tags column if missing
         {
             let has_tags: bool = conn
@@ -231,6 +291,263 @@ impl Db {
         self.conn
             .execute("DELETE FROM entries WHERE deleted=1", [])?;
         Ok(())
+    }
+
+    // ---------- 资料夹（stash，独立于剪贴板历史） ----------
+    pub fn stash_list(
+        &self,
+    ) -> Result<Vec<(i64, String, Option<String>, Option<String>, Option<String>, i64, f64, i64, Option<String>, i64)>, rusqlite::Error> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, kind, text, image_path, files_json, favorite, ord, created_at, image_type, group_id FROM stash ORDER BY ord ASC, created_at ASC, id ASC",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, Option<String>>(2)?,
+                r.get::<_, Option<String>>(3)?,
+                r.get::<_, Option<String>>(4)?,
+                r.get::<_, i64>(5)?,
+                r.get::<_, f64>(6)?,
+                r.get::<_, i64>(7)?,
+                r.get::<_, Option<String>>(8)?,
+                r.get::<_, i64>(9)?,
+            ))
+        })?;
+        rows.collect()
+    }
+
+    // ---------- 资料夹分组（用户自建，0 = 未分组） ----------
+    pub fn stash_groups(&self) -> Result<Vec<(i64, String, f64)>, rusqlite::Error> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT id, name, ord FROM stash_group ORDER BY ord ASC, id ASC")?;
+        let rows = stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, f64>(2)?)))?;
+        rows.collect()
+    }
+
+    pub fn stash_group_add(&self, name: &str) -> Result<i64, rusqlite::Error> {
+        let ord: f64 = self
+            .conn
+            .query_row("SELECT COALESCE(MAX(ord), 0) FROM stash_group", [], |r| r.get::<_, f64>(0))
+            .unwrap_or(0.0);
+        self.conn.execute(
+            "INSERT INTO stash_group (name, ord) VALUES (?1, ?2)",
+            params![name, ord + 1.0],
+        )?;
+        Ok(self.conn.last_insert_rowid())
+    }
+
+    pub fn stash_group_rename(&self, id: i64, name: &str) -> Result<(), rusqlite::Error> {
+        self.conn
+            .execute("UPDATE stash_group SET name=?2 WHERE id=?1", params![id, name])?;
+        Ok(())
+    }
+
+    pub fn stash_group_delete(&self, id: i64) -> Result<(), rusqlite::Error> {
+        self.conn
+            .execute("UPDATE stash SET group_id=0 WHERE group_id=?1", params![id])?;
+        self.conn
+            .execute("DELETE FROM stash_group WHERE id=?1", params![id])?;
+        Ok(())
+    }
+
+    pub fn stash_group_assign(&self, ids: &[i64], gid: i64) -> Result<(), rusqlite::Error> {
+        for id in ids {
+            self.conn
+                .execute("UPDATE stash SET group_id=?2 WHERE id=?1", params![id, gid])?;
+        }
+        Ok(())
+    }
+
+    pub fn stash_add(
+        &self,
+        kind: &str,
+        text: Option<&str>,
+        image_path: Option<&str>,
+        files_json: Option<&str>,
+    ) -> Result<i64, rusqlite::Error> {
+        let now = chrono::Utc::now().timestamp_millis();
+        let ord: f64 = self
+            .conn
+            .query_row("SELECT COALESCE(MAX(ord), 0) FROM stash", [], |r| r.get::<_, f64>(0))
+            .unwrap_or(0.0)
+            + 1.0;
+        self.conn.execute(
+            "INSERT INTO stash (kind, text, image_path, files_json, ord, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![kind, text, image_path, files_json, ord, now],
+        )?;
+        Ok(self.conn.last_insert_rowid())
+    }
+
+    pub fn stash_row(
+        &self,
+        id: i64,
+    ) -> Result<Option<(String, Option<String>, Option<String>, Option<String>)>, rusqlite::Error> {
+        self.conn
+            .query_row(
+                "SELECT kind, text, image_path, files_json FROM stash WHERE id=?1",
+                params![id],
+                |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, Option<String>>(1)?,
+                        r.get::<_, Option<String>>(2)?,
+                        r.get::<_, Option<String>>(3)?,
+                    ))
+                },
+            )
+            .optional()
+    }
+
+    pub fn stash_update_text(&self, id: i64, text: &str) -> Result<(), rusqlite::Error> {
+        self.conn
+            .execute("UPDATE stash SET text=?2 WHERE id=?1", params![id, text])?;
+        Ok(())
+    }
+
+    /// 设置图片分类（证件照 / 身份证 / 银行卡 / 驾照 / 其他），用于按类型打码
+    pub fn stash_set_image_type(&self, id: i64, image_type: &str) -> Result<(), rusqlite::Error> {
+        self.conn.execute(
+            "UPDATE stash SET image_type=?2 WHERE id=?1",
+            params![id, image_type],
+        )?;
+        Ok(())
+    }
+
+    /// 资料夹条目详情（编辑器复用）：kind / text / image_path / files_json / image_type
+    pub fn stash_detail(
+        &self,
+        id: i64,
+    ) -> Result<Option<(String, Option<String>, Option<String>, Option<String>, Option<String>)>, rusqlite::Error> {
+        self.conn
+            .query_row(
+                "SELECT kind, text, image_path, files_json, image_type FROM stash WHERE id=?1",
+                params![id],
+                |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, Option<String>>(1)?,
+                        r.get::<_, Option<String>>(2)?,
+                        r.get::<_, Option<String>>(3)?,
+                        r.get::<_, Option<String>>(4)?,
+                    ))
+                },
+            )
+            .optional()
+    }
+
+    pub fn stash_delete(&self, id: i64) -> Result<(), rusqlite::Error> {
+        self.conn
+            .execute("DELETE FROM stash WHERE id=?1", params![id])?;
+        Ok(())
+    }
+
+    pub fn stash_reorder(&self, id: i64, ord: f64) -> Result<(), rusqlite::Error> {
+        self.conn
+            .execute("UPDATE stash SET ord=?2 WHERE id=?1", params![id, ord])?;
+        Ok(())
+    }
+
+    pub fn stash_set_favorite(&self, id: i64, fav: bool) -> Result<(), rusqlite::Error> {
+        self.conn.execute(
+            "UPDATE stash SET favorite=?2 WHERE id=?1",
+            params![id, if fav { 1 } else { 0 }],
+        )?;
+        Ok(())
+    }
+
+    /// 批量插入（单事务）：ord 从当前最大值之后连续分配，用于拆分出的多条文本。
+    pub fn stash_bulk_add(&self, rows: &[(String, String)]) -> Result<Vec<i64>, rusqlite::Error> {
+        let mut out = Vec::with_capacity(rows.len());
+        let now = chrono::Utc::now().timestamp_millis();
+        let mut ord: f64 = self
+            .conn
+            .query_row("SELECT COALESCE(MAX(ord), 0) FROM stash", [], |r| r.get::<_, f64>(0))
+            .unwrap_or(0.0);
+        let tx = self.conn.unchecked_transaction()?;
+        for (kind, text) in rows {
+            ord += 1.0;
+            tx.execute(
+                "INSERT INTO stash (kind, text, image_path, files_json, ord, favorite, created_at)
+                 VALUES (?1, ?2, NULL, NULL, ?3, 0, ?4)",
+                params![kind, text, ord, now],
+            )?;
+            out.push(tx.last_insert_rowid());
+        }
+        tx.commit()?;
+        Ok(out)
+    }
+
+    /// 备份导入用：显式 ord / favorite / created_at，条目按备份顺序接在现有数据之后。
+    pub fn stash_add_at(
+        &self,
+        kind: &str,
+        text: Option<&str>,
+        image_path: Option<&str>,
+        files_json: Option<&str>,
+        ord: f64,
+        favorite: bool,
+        created_at: i64,
+    ) -> Result<i64, rusqlite::Error> {
+        self.conn.execute(
+            "INSERT INTO stash (kind, text, image_path, files_json, ord, favorite, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![kind, text, image_path, files_json, ord, if favorite { 1 } else { 0 }, created_at],
+        )?;
+        Ok(self.conn.last_insert_rowid())
+    }
+
+    /// 内容去重：同 kind + 同文本（图片/文件用哈希比较，调用方传入已算好的 digest）
+    pub fn stash_find_dup(&self, kind: &str, text: Option<&str>, digest: &str) -> Result<Option<i64>, rusqlite::Error> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, text, image_path, files_json FROM stash WHERE kind=?1",
+        )?;
+        let rows = stmt.query_map(params![kind], |r| {
+            Ok((r.get::<_, i64>(0)?, r.get::<_, Option<String>>(1)?,
+                r.get::<_, Option<String>>(2)?, r.get::<_, Option<String>>(3)?))
+        })?;
+        for row in rows {
+            let (id, t, img, files) = row?;
+            if t.as_deref() == text {
+                if digest.is_empty() {
+                    return Ok(Some(id));
+                }
+                let mut h = String::new();
+                if let Some(p) = img {
+                    if let Ok(b) = std::fs::read(&p) { h.push_str(&sha256_hex(&b)); }
+                }
+                if let Some(j) = files {
+                    for p in serde_json::from_str::<Vec<String>>(&j).unwrap_or_default() {
+                        if let Ok(b) = std::fs::read(&p) { h.push_str(&sha256_hex(&b)); }
+                    }
+                }
+                if !h.is_empty() && h == digest {
+                    return Ok(Some(id));
+                }
+            }
+        }
+        Ok(None)
+    }
+
+    pub fn stash_delete_many(&self, ids: &[i64]) -> Result<(), rusqlite::Error> {
+        let tx = self.conn.unchecked_transaction()?;
+        for id in ids {
+            tx.execute("DELETE FROM stash WHERE id=?1", params![id])?;
+        }
+        tx.commit()
+    }
+
+    pub fn stash_touch_all(&self) -> Result<Vec<(i64, String, Option<String>, Option<String>)>, rusqlite::Error> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, kind, image_path, files_json FROM stash ORDER BY ord ASC, id ASC",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, Option<String>>(2)?,
+                r.get::<_, Option<String>>(3)?))
+        })?;
+        rows.collect()
     }
 
     /// 清空全部条目（审计 B2）。

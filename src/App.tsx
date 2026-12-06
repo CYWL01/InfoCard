@@ -11,6 +11,7 @@ import { useEditorPrefsStore } from "./store/editorPrefs";
 import { applyBackgroundVars, useBackgroundStore, type BgSettings } from "./store/background";
 import { applyCustomVars, clearCustomVars, useCustomStore } from "./store/custom";
 import { useWindowState } from "./store/window";
+import { useClipboardStore } from "./store/clipboard";
 import { api } from "./lib/api";
 import { loadWindowSize, saveWindowSize, loadSizeState, saveSizeState } from "./lib/windowSize";
 import {
@@ -20,6 +21,8 @@ import {
   DEFAULT_SIZE,
   migrateLegacyLocalStorage,
   saveCurrentState,
+  sizeToPatch,
+  validateSize,
 } from "./lib/window-size-config";
 import { applyContrastGuard } from "./lib/contrast";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -31,6 +34,8 @@ import ToastWindow from "./pages/ToastWindow";
 const EntryEditorPage = lazy(() => import("./pages/editor/EntryEditorPage"));
 // 独立设置窗口（懒加载，仅 settings 窗使用）
 const SettingsPage = lazy(() => import("./pages/settings/SettingsPage"));
+// 资料夹「新建」独立窗口（懒加载，仅 stash-new 窗使用）
+const StashComposerPage = lazy(() => import("./pages/stash/StashComposerPage"));
 // 贴图浮窗（label = pin-<n>，每个贴图一个独立透明窗口）
 import PinPage from "./pages/pin/PinPage";
 // 贴图右键菜单：独立置顶透明窗，永远盖在贴图之上
@@ -96,11 +101,12 @@ export default function App() {
   const isOcr = false; // OCR 结果已并入统一编辑器窗口，无独立 ocr 窗口
   const isToast = windowLabel === "toast";
   const isEditor = windowLabel === "entry-editor";
+  const isStashNew = windowLabel === "stash-new";
   /** 独立置顶的贴图右键菜单窗（不能落进 isPin，否则会被当作贴图管理） */
   const isPinMenu = windowLabel === "pin-menu";
   /** 静态贴图窗口 pin（首个贴图复用）+ 运行时多实例 pin-<n> */
   const isPin = !isPinMenu && (windowLabel === "pin" || windowLabel.startsWith("pin-"));
-  const isMainWindow = !isShot && !isSettings && !isOcr && !isToast && !isPin && !isPinMenu && !isEditor;
+  const isMainWindow = !isShot && !isSettings && !isOcr && !isToast && !isPin && !isPinMenu && !isEditor && !isStashNew;
 
   // 层级规则：点哪个窗口，哪个窗口就到最上（不再由主窗常驻置顶决定）
   useEffect(() => {
@@ -153,7 +159,7 @@ export default function App() {
           ? "pin"
           : isPin
             ? "pin"
-            : isSettings
+            : isSettings || isStashNew
               ? "settings"
               : "main";
     document.documentElement.setAttribute("data-window", windowKind);
@@ -285,6 +291,65 @@ export default function App() {
     };
   }, []);
 
+  // Win+W 唤起：后端只负责显示窗口并广播 stash-open，
+  // 这里统一切到剪贴板页 + 资料夹源，避免停在信息卡片页时只弹窗不切源。
+  useEffect(() => {
+    if (!isMainWindow) return;
+    let unlisten: (() => void) | null = null;
+    let disposed = false;
+    void listen("stash-open", () => {
+      useWindowState.getState().setPage("clipboard");
+      useClipboardStore.getState().switchSource("stash");
+    }).then((fn) => {
+      if (disposed) fn();
+      else unlisten = fn;
+    });
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, [isMainWindow]);
+
+  // Win+V 唤起：语义固定为「剪切板」。后端只负责显示窗口 + 广播 clip-open，
+  // 这里统一切回剪贴板页与剪切板源（清筛选/搜索词），并通知列表滚回顶部。
+  useEffect(() => {
+    if (!isMainWindow) return;
+    let unlisten: (() => void) | null = null;
+    let disposed = false;
+    void listen("clip-open", () => {
+      useWindowState.getState().setPage("clipboard");
+      useClipboardStore.getState().switchSource("clip");
+      window.dispatchEvent(new Event("ic-clip-reset-scroll"));
+    }).then((fn) => {
+      if (disposed) fn();
+      else unlisten = fn;
+    });
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, [isMainWindow]);
+
+  // 信息卡片热键：Alt+W 进窄列、Alt+E 进宽版。后端只显示窗口 + 广播 card-open(布局)，
+  // 这里先定布局再切页，尺寸效果按 infoLayout 恢复对应宽度。
+  useEffect(() => {
+    if (!isMainWindow) return;
+    let unlisten: (() => void) | null = null;
+    let disposed = false;
+    void listen<string>("card-open", (e) => {
+      const layout = e.payload === "wide" ? "wide" : "narrow";
+      useWindowState.getState().setInfoLayout(layout);
+      useWindowState.getState().setPage("infocard");
+    }).then((fn) => {
+      if (disposed) fn();
+      else unlisten = fn;
+    });
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, [isMainWindow]);
+
   useEffect(() => {
     document.documentElement.lang = "zh-CN";
   }, []);
@@ -398,20 +463,22 @@ export default function App() {
         /* 设置读取失败时退回微调/默认 */
       }
       if (page === "infocard") {
-        // 信息卡片：每次进入强制窄列布局（约定不变），尺寸读 infocard_narrow
-        if (useWindowState.getState().infoLayout !== "narrow") {
-          useWindowState.getState().setInfoLayout("narrow");
-        }
-        const explicit = explicitSizeFromSettings(cfg, "infocard_narrow");
-        const tuned = loadSizeState("infocard_narrow");
-        const size: WinSize = explicit ?? tuned ?? DEFAULT_SIZE.infocard_narrow;
-        void api.setNarrow(size.w, size.h);
+        // 信息卡片：布局由 infoLayout 决定（Alt+W 进窄列 / Alt+E 进宽版 / 从剪贴板按钮进入默认窄列）
+        const layout = useWindowState.getState().infoLayout;
+        const state: SizeState = layout === "wide" ? "infocard_wide" : "infocard_narrow";
+        const explicit = explicitSizeFromSettings(cfg, state);
+        const tuned = loadSizeState(state);
+        // 拖动过的尺寸优先：用户手动调过窗口就按他调的来，预设只在没拖过时兜底
+        const size: WinSize = tuned ?? explicit ?? DEFAULT_SIZE[state];
+        if (layout === "wide") void api.setWide(size.w, size.h);
+        else void api.setNarrow(size.w, size.h);
       } else {
         const explicit = explicitSizeFromSettings(cfg, "clipboard");
         const saved = loadWindowSize("clipboard");
         // 旧默认窄列（400×660 / 400×560）视为"没有自定义"
         const stale = saved && saved.w === 400 && (saved.h === 660 || saved.h === 560);
-        const size: WinSize = explicit ?? (saved && !stale ? saved : DEFAULT_SIZE.clipboard);
+        const tuned = saved && !stale ? saved : null;
+        const size: WinSize = tuned ?? explicit ?? DEFAULT_SIZE.clipboard;
         void api.setMainSize(size.w, size.h);
       }
     };
@@ -422,31 +489,49 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [page, isMainWindow]);
 
-  // 原生 resize 去抖写入 localStorage（会话内微调）；隐藏/再次唤出不会重置。
-  // V4：按 state 细分——剪贴板 / 信息卡片窄列 / 信息卡片宽版各自记忆。
+  // 原生 resize：按 state 细分记忆（剪贴板 / 信息卡片窄列 / 宽版）。
+  // - 拖拽记忆（localStorage）即时写；
+  // - 实时广播给设置窗刷新数字（短节流防高频抖动）；
+  // - 落盘 settings.json 用短节流，避免拖动过程中反复写文件。
+  // 隐藏/再次唤出不会重置。
   useEffect(() => {
     if (!isMainWindow) return;
-    let timer: number | undefined;
     let un: (() => void) | undefined;
+    let emitTimer: number | undefined;
+    let saveTimer: number | undefined;
+    const currentState = (): SizeState =>
+      pageRef.current === "clipboard"
+        ? "clipboard"
+        : useWindowState.getState().infoLayout === "wide"
+          ? "infocard_wide"
+          : "infocard_narrow";
     void getCurrentWindow()
       .onResized(({ payload }) => {
         if (!sizeReadyRef.current) return;
-        window.clearTimeout(timer);
-        timer = window.setTimeout(() => {
-          const w = payload.width / (window.devicePixelRatio || 1);
-          const h = payload.height / (window.devicePixelRatio || 1);
-          const state: SizeState =
-            pageRef.current === "clipboard"
-              ? "clipboard"
-              : useWindowState.getState().infoLayout === "wide"
-                ? "infocard_wide"
-                : "infocard_narrow";
-          saveSizeState(state, w, h);
-        }, 220);
+        const w = payload.width / (window.devicePixelRatio || 1);
+        const h = payload.height / (window.devicePixelRatio || 1);
+        const size = validateSize(w, h);
+        if (!size) return;
+        const state = currentState();
+        // 拖拽记忆即时写
+        saveSizeState(state, size.w, size.h);
+        // 实时广播给设置窗（短节流）
+        window.clearTimeout(emitTimer);
+        emitTimer = window.setTimeout(() => {
+          void api.reportWinSize(state, size.w, size.h).catch(() => {});
+        }, 60);
+        // 拖动即视为已保存：短节流后写回配置，设置页数字 = 当前实际尺寸
+        window.clearTimeout(saveTimer);
+        saveTimer = window.setTimeout(() => {
+          void api
+            .setSettings(sizeToPatch(state, size) as Parameters<typeof api.setSettings>[0])
+            .catch(() => {});
+        }, 300);
       })
       .then((f) => (un = f));
     return () => {
-      window.clearTimeout(timer);
+      window.clearTimeout(emitTimer);
+      window.clearTimeout(saveTimer);
       un?.();
     };
   }, [isMainWindow]);
@@ -491,6 +576,16 @@ export default function App() {
     );
   }
 
+  if (isStashNew) {
+    return (
+      <PageErrorBoundary label="stash-new">
+        <Suspense fallback={null}>
+          <StashComposerPage />
+        </Suspense>
+      </PageErrorBoundary>
+    );
+  }
+
   if (isEditor) {
     return (
       <PageErrorBoundary label="entry-editor">
@@ -506,7 +601,13 @@ export default function App() {
       {/* 审计 E8：页面级错误边界，单页渲染异常不整窗白屏；切换页面时 key 变化自动重置 */}
       {page === "clipboard" ? (
         <PageErrorBoundary key="clipboard" label="clipboard">
-          <ClipboardPage onCards={() => setPage("infocard")} />
+          <ClipboardPage
+            onCards={() => {
+              // 从剪贴板进入信息卡片：沿用约定，默认窄列
+              useWindowState.getState().setInfoLayout("narrow");
+              setPage("infocard");
+            }}
+          />
         </PageErrorBoundary>
       ) : (
         <PageErrorBoundary key="infocard" label="infocard">

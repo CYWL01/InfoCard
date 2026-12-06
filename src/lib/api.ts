@@ -18,7 +18,25 @@ import type {
   PinInfo,
   PinRect,
   WatermarkAsset,
+  OcrDelivery,
 } from "../types";
+
+export type StashItem = {
+  id: number;
+  kind: string;
+  text: string | null;
+  image_path: string | null;
+  files_json: string | null;
+  favorite: boolean;
+  ord: number;
+  created_at: number;
+  /** 图片分类：cert / id / bank / license / other（空 = 未分类） */
+  image_type: string | null;
+  /** 所属分组（0 = 未分组） */
+  group_id: number;
+};
+
+export type StashGroup = { id: number; name: string; ord: number };
 
 export const api = {
   getEntries: (p: {
@@ -98,6 +116,47 @@ export const api = {
   pasteEntry: (id: number, mode: PasteMode = "paste") =>
     invoke<boolean>("paste_entry", { id, mode }),
 
+  // ---------- 资料夹（stash） ----------
+  stashList: () => invoke<StashItem[]>("stash_list"),
+  stashAddText: (text: string) => invoke<number>("stash_add_text", { text }),
+  stashAddEntry: (id: number) => invoke<number>("stash_add_entry", { id }),
+  stashAddPaths: (paths: string[], imageType?: string | null) =>
+    invoke<number>("stash_add_paths", { paths, imageType: imageType || null }),
+  stashGetContent: (id: number) =>
+    invoke<{ kind: string; text: string; html: string | null; image_path: string | null }>(
+      "stash_get_content",
+      { id },
+    ),
+  stashSetImageType: (id: number, imageType: string) =>
+    invoke<void>("stash_set_image_type", { id, imageType }),
+  openStashEditor: (id: number) => invoke<void>("open_stash_editor", { id }),
+  openStashNew: () => invoke<void>("open_stash_new"),
+  closeStashNew: () => invoke<void>("close_stash_new"),
+  stashUpdateText: (id: number, text: string) => invoke<void>("stash_update_text", { id, text }),
+  stashDelete: (id: number) => invoke<void>("stash_delete", { id }),
+  stashReorder: (id: number, ord: number) => invoke<void>("stash_reorder", { id, ord }),
+  stashAddMany: (texts: string[]) => invoke<number[]>("stash_add_many", { texts }),
+  stashToggleFavorite: (id: number, favorite?: boolean) =>
+    invoke<boolean>("stash_toggle_favorite", { id, favorite: favorite ?? null }),
+  stashDeleteMany: (ids: number[]) => invoke<number>("stash_delete_many", { ids }),
+  stashCopyMany: (ids: number[]) => invoke<number>("stash_copy_many", { ids }),
+  stashHistoryDays: () => invoke<[string, number][]>("stash_history_days"),
+  // 分组（用户自建，group_id = 0 表示未分组）
+  stashGroups: () => invoke<StashGroup[]>("stash_groups"),
+  stashGroupCreate: (name: string) => invoke<number>("stash_group_create", { name }),
+  stashGroupRename: (id: number, name: string) => invoke<void>("stash_group_rename", { id, name }),
+  stashGroupDelete: (id: number) => invoke<void>("stash_group_delete", { id }),
+  stashGroupAssign: (ids: number[], groupId: number) =>
+    invoke<void>("stash_group_assign", { ids, groupId }),
+  getStashHotkey: () => invoke<[string, boolean]>("get_stash_hotkey"),
+  setStashHotkey: (binding: string, enabled: boolean) =>
+    invoke<void>("set_stash_hotkey", { binding, enabled }),
+  getCardHotkey: (kind: 0 | 1) => invoke<[string, boolean]>("get_card_hotkey", { kind }),
+  setCardHotkey: (kind: 0 | 1, binding: string, enabled: boolean) =>
+    invoke<void>("set_card_hotkey", { kind, binding, enabled }),
+  stashPaste: (id: number, mode: PasteMode = "paste") =>
+    invoke<boolean>("stash_paste", { id, mode }),
+
   copyEntry: (id: number) => invoke<boolean>("copy_entry", { id }),
 
   pasteText: (text: string) => invoke<boolean>("paste_text", { text }),
@@ -124,6 +183,7 @@ export const api = {
   getSettings: () => invoke<Settings>("get_settings"),
   setSettings: (p: {
     mask_sensitive?: boolean;
+    stash_mask_sensitive?: boolean;
     autohide?: boolean;
     winv_takeover?: boolean;
     ocr_lang?: string;
@@ -138,6 +198,7 @@ export const api = {
   }) =>
     invoke<void>("set_settings", {
       maskSensitive: p.mask_sensitive ?? null,
+      stashMaskSensitive: p.stash_mask_sensitive ?? null,
       autohide: p.autohide ?? null,
       winvTakeover: p.winv_takeover ?? null,
       ocrLang: p.ocr_lang ?? null,
@@ -161,11 +222,22 @@ export const api = {
   setMainSize: (w: number, h: number) => invoke<void>("set_main_size", { width: w, height: h }),
   setNarrow: (w = 400, h = 808) => invoke<void>("set_narrow", { width: w, height: h }),
   setWide: (w = 1180, h = 800) => invoke<void>("set_wide", { width: w, height: h }),
-  hideWindow: () => invoke<void>("hide_main_window"),
+  /** 主窗口拖动后实时把当前尺寸广播给设置窗（state: clipboard / infocard_narrow / infocard_wide） */
+  reportWinSize: (state: string, w: number, h: number) =>
+    invoke<void>("report_win_size", { state, width: w, height: h }),
+  /** force=true：粘贴完成后的强制收起（跳过置顶/刚改尺寸等豁免），保证“粘完即消失” */
+  hideWindow: (force = false) => invoke<void>("hide_main_window", { force }),
   getEntry: (id: number) => invoke<import("../types").ClipboardEntry | null>("get_entry", { id }),
   openSettings: () => invoke<void>("open_settings"),
   getShortcuts: () => invoke<[string, string]>("get_shortcuts"),
   setShortcuts: (shot: string, show: string) => invoke<void>("set_shortcuts", { shot, show }),
+  /** 五个热键的开关状态 */
+  getHotkeyStates: () =>
+    invoke<{ shot: boolean; show: boolean; stash: boolean; card: boolean; card_wide: boolean }>(
+      "get_hotkey_states"
+    ),
+  setHotkeyEnabled: (kind: "shot" | "show" | "stash" | "card" | "cardwide", enabled: boolean) =>
+    invoke<void>("set_hotkey_enabled", { kind, enabled }),
   setHotkeysSuspended: (v: boolean) => invoke<void>("set_hotkeys_suspended", { v }),
   hideSettings: () => invoke<void>("hide_settings"),
   toggleTopmost: () => invoke<boolean>("toggle_topmost"),
@@ -173,27 +245,39 @@ export const api = {
   rebuildIndex: () => invoke<void>("rebuild_search_index"),
   reclassifyAll: () => invoke<number>("reclassify_all"),
   openUrl: (url: string) => invoke<void>("open_url", { url }),
-  /** 打开随应用分发的 InfoCard 官网单页（系统默认浏览器） */
-  openHomepage: () => invoke<void>("open_homepage"),
+  openManual: () => invoke<void>("open_manual"),
   getImageEdgeColor: (path: string) => invoke<string>("get_image_edge_color", { path }),
   getAllTags: () => invoke<[string, number][]>("get_all_tags"),
   ocrImagePath: (path: string, lang?: string) => invoke<string>("ocr_image_path", { path, lang }),
-  /** R7：结构化识别图片文件（不写剪贴板） */
-  ocrImageDoc: (path: string, lang?: string) =>
-    invoke<import("../types").OcrDoc>("ocr_image_doc", { path, lang }),
+  /** R7：结构化识别图片文件（不写剪贴板）；requestId 用于前端按请求过滤进度 */
+  ocrImageDoc: (path: string, lang?: string, requestId?: string) =>
+    invoke<import("../types").OcrDoc>("ocr_image_doc", { path, lang, request_id: requestId ?? null }),
   /** R7：结构化识别 data URL（截图框选 / 贴图标注 OCR） */
-  ocrDataUrlDoc: (data: string, lang?: string) =>
-    invoke<import("../types").OcrDoc>("ocr_data_url_doc", { data, lang }),
-  /** R7：打开/唤醒 OCR 结果窗口并投递结果 */
-  ocrOpenResult: (doc: import("../types").OcrDoc) =>
-    invoke<void>("ocr_open_result", { doc: JSON.stringify(doc) }),
+  ocrDataUrlDoc: (data: string, lang?: string, requestId?: string) =>
+    invoke<import("../types").OcrDoc>("ocr_data_url_doc", { data, lang, request_id: requestId ?? null }),
+  /** R7：打开/唤醒 OCR 结果窗口并投递结果（新旧载荷联合类型） */
+  ocrOpenResult: (payload: OcrDelivery) =>
+    invoke<void>("ocr_open_result", { doc: JSON.stringify(payload) }),
   /** R7：结果窗口拉取投递内容（读取即清空） */
   ocrTakeResult: () => invoke<string | null>("ocr_take_result"),
   ocrLangs: () => invoke<string[]>("ocr_langs"),
   ocrCancel: () => invoke<void>("ocr_cancel").catch(() => {}),
-  /** VLM 大模型 OCR（Xiaomi-OCR-0，本地离线）：source 为文件路径或 data URL */
-  ocrVlmRecognize: (source: string, mode?: "text" | "table" | "markdown" | "faithful") =>
-    invoke<import("../types").OcrDoc>("ocr_vlm_recognize", { source, mode }),
+  /** VLM 大模型 OCR（Xiaomi-OCR-0，本地离线）：source 为文件路径或 data URL；requestId 用于过滤进度 */
+  ocrVlmRecognize: (
+    source: string,
+    mode?: "text" | "table" | "markdown" | "faithful",
+    requestId?: string,
+  ) =>
+    invoke<import("../types").OcrDoc>("ocr_vlm_recognize", { source, mode, request_id: requestId ?? null }),
+
+  /** ---- OCR 落盘缓存（任务三）---- */
+  ocrCacheGet: (key: string) => invoke<string | null>("ocr_cache_get", { key }),
+  ocrCachePut: (key: string, payload: string, route: "vlm" | "det-rec") =>
+    invoke<void>("ocr_cache_put", { key, payload, route }),
+  ocrCacheClear: () => invoke<void>("ocr_cache_clear"),
+  ocrCacheStats: () => invoke<{ entries: number; sourceBytes: number }>("ocr_cache_stats"),
+  /** 截图原图落盘到缓存目录，返回可持久化路径（供刷新源图使用） */
+  saveOcrSourceImage: (dataUrl: string) => invoke<string>("save_ocr_source_image", { data_url: dataUrl }),
   /** 仅取文字行坐标（det 定位，不认字），供贴图可选文本层使用 */
   ocrDetBoxes: (data: string) =>
     invoke<import("../types").OcrLine[]>("ocr_det_boxes", { data }),

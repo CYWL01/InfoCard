@@ -37,8 +37,26 @@ static SUSPENDED: AtomicBool = AtomicBool::new(false);
 /// 动态快捷键：mods 位 1=Alt 2=Ctrl 4=Shift 8=Win
 static SHOT_VK: AtomicU32 = AtomicU32::new(b'Q' as u32);
 static SHOT_MODS: AtomicU32 = AtomicU32::new(1);
+static SHOT_ENABLED: AtomicBool = AtomicBool::new(true);
+static SHOT_TRIGGERED: AtomicBool = AtomicBool::new(false);
 static SHOW_VK: AtomicU32 = AtomicU32::new(b'V' as u32);
 static SHOW_MODS: AtomicU32 = AtomicU32::new(8);
+/// 打开资料夹（默认 Win+W）。Win+W 在 Win11 被系统「小组件」占用，
+/// 与 Win+V 一样需要吞键 + 补发修饰键释放，否则会弹出系统面板。
+static STASH_ENABLED: AtomicBool = AtomicBool::new(true);
+static STASH_VK: AtomicU32 = AtomicU32::new(b'W' as u32);
+static STASH_MODS: AtomicU32 = AtomicU32::new(8);
+static STASH_TRIGGERED: AtomicBool = AtomicBool::new(false);
+static STASH_WIN_FIRED: AtomicBool = AtomicBool::new(false);
+/// 打开信息卡片：索引 0 = 窄版（默认 Alt+W），1 = 宽版（默认 Alt+E）。
+/// 两个热键各自独立，可分别改键/关闭。
+pub const CARD_NARROW: usize = 0;
+pub const CARD_WIDE: usize = 1;
+static CARD_ENABLED: [AtomicBool; 2] = [AtomicBool::new(true), AtomicBool::new(true)];
+static CARD_VK: [AtomicU32; 2] = [AtomicU32::new(b'W' as u32), AtomicU32::new(b'E' as u32)];
+static CARD_MODS: [AtomicU32; 2] = [AtomicU32::new(1), AtomicU32::new(1)];
+static CARD_TRIGGERED: [AtomicBool; 2] = [AtomicBool::new(false), AtomicBool::new(false)];
+static CARD_WIN_FIRED: [AtomicBool; 2] = [AtomicBool::new(false), AtomicBool::new(false)];
 
 /// 取出并清除一次全局 Esc（供覆盖层轮询兜底）
 pub fn take_escape() -> bool {
@@ -168,8 +186,52 @@ pub fn set_shortcuts(shot: &str, show: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// 截图热键开关（关闭后不匹配、不吞键，Alt+Q 交还系统/其他程序）
+pub fn set_shot_enabled(v: bool) {
+    SHOT_ENABLED.store(v, Ordering::SeqCst);
+    SHOT_TRIGGERED.store(false, Ordering::SeqCst);
+}
+
 pub fn shot_shortcut() -> String { shortcut_string(SHOT_MODS.load(Ordering::SeqCst), SHOT_VK.load(Ordering::SeqCst)) }
 pub fn show_shortcut() -> String { shortcut_string(SHOW_MODS.load(Ordering::SeqCst), SHOW_VK.load(Ordering::SeqCst)) }
+
+/// 资料夹热键：独立于截图/唤出，可单独关闭。
+pub fn set_stash_shortcut(s: &str, enabled: bool) -> Result<(), String> {
+    let (m, v) = parse_shortcut(s).ok_or_else(|| format!("无效资料夹快捷键: {s}"))?;
+    STASH_MODS.store(m, Ordering::SeqCst);
+    STASH_VK.store(v, Ordering::SeqCst);
+    STASH_ENABLED.store(enabled, Ordering::SeqCst);
+    STASH_TRIGGERED.store(false, Ordering::SeqCst);
+    STASH_WIN_FIRED.store(false, Ordering::SeqCst);
+    Ok(())
+}
+
+pub fn stash_shortcut() -> String {
+    shortcut_string(STASH_MODS.load(Ordering::SeqCst), STASH_VK.load(Ordering::SeqCst))
+}
+
+pub fn stash_enabled() -> bool {
+    STASH_ENABLED.load(Ordering::SeqCst)
+}
+
+/// 信息卡片热键（窄版默认 Alt+W / 宽版默认 Alt+E）：独立于截图/唤出，可分别关闭。
+pub fn set_card_shortcut(kind: usize, s: &str, enabled: bool) -> Result<(), String> {
+    let (m, v) = parse_shortcut(s).ok_or_else(|| format!("无效信息卡片快捷键: {s}"))?;
+    CARD_MODS[kind].store(m, Ordering::SeqCst);
+    CARD_VK[kind].store(v, Ordering::SeqCst);
+    CARD_ENABLED[kind].store(enabled, Ordering::SeqCst);
+    CARD_TRIGGERED[kind].store(false, Ordering::SeqCst);
+    CARD_WIN_FIRED[kind].store(false, Ordering::SeqCst);
+    Ok(())
+}
+
+pub fn card_shortcut(kind: usize) -> String {
+    shortcut_string(CARD_MODS[kind].load(Ordering::SeqCst), CARD_VK[kind].load(Ordering::SeqCst))
+}
+
+pub fn card_enabled(kind: usize) -> bool {
+    CARD_ENABLED[kind].load(Ordering::SeqCst)
+}
 
 fn mods_match(required: u32) -> bool {
     let alt = unsafe { GetKeyState(VK_MENU.0 as i32) & 0x8000u16 as i16 != 0 };
@@ -254,11 +316,10 @@ unsafe extern "system" fn hook_proc(n_code: i32, w_param: WPARAM, l_param: LPARA
                     ENTER_PRESSED.store(true, Ordering::SeqCst);
                 }
 
-                // 动态快捷键：截图 / 唤出剪贴板
+                // 动态快捷键：截图 / 唤出剪贴板（两者各有独立开关，关闭时完全不匹配、不吞键）
                 let show_vk = SHOW_VK.load(Ordering::SeqCst);
                 let show_mods = SHOW_MODS.load(Ordering::SeqCst);
-                let is_win_v = show_mods == 8 && show_vk == b'V' as u32;
-                if !(is_win_v && !WINV_TAKEOVER.load(Ordering::Relaxed))
+                if WINV_TAKEOVER.load(Ordering::Relaxed)
                     && mods_match(show_mods) && vk == show_vk
                 {
                     if !TRIGGERED.swap(true, Ordering::SeqCst) {
@@ -267,15 +328,75 @@ unsafe extern "system" fn hook_proc(n_code: i32, w_param: WPARAM, l_param: LPARA
                     }
                     return LRESULT(1);
                 }
-                if mods_match(SHOT_MODS.load(Ordering::SeqCst)) && vk == SHOT_VK.load(Ordering::SeqCst) {
+                if SHOT_ENABLED.load(Ordering::Relaxed)
+                    && mods_match(SHOT_MODS.load(Ordering::SeqCst)) && vk == SHOT_VK.load(Ordering::SeqCst)
+                {
                     ALT_Q.store(true, Ordering::SeqCst);
                     return LRESULT(1);
+                }
+
+                // 资料夹热键：匹配即吞键（Win 组合要顺带压掉系统面板）
+                {
+                    let svk = STASH_VK.load(Ordering::SeqCst);
+                    let smods = STASH_MODS.load(Ordering::SeqCst);
+                    if STASH_ENABLED.load(Ordering::Relaxed) && mods_match(smods) && vk == svk {
+                        if !STASH_TRIGGERED.swap(true, Ordering::SeqCst) {
+                            crate::log::log("[hotkey] stash shortcut triggered");
+                        }
+                        if smods & 8 != 0 {
+                            STASH_WIN_FIRED.store(true, Ordering::SeqCst);
+                        }
+                        return LRESULT(1);
+                    }
+                }
+
+                // 信息卡片热键（窄版 Alt+W / 宽版 Alt+E）：匹配即吞键
+                for kind in 0..2 {
+                    let cvk = CARD_VK[kind].load(Ordering::SeqCst);
+                    let cmods = CARD_MODS[kind].load(Ordering::SeqCst);
+                    if CARD_ENABLED[kind].load(Ordering::Relaxed) && mods_match(cmods) && vk == cvk {
+                        if !CARD_TRIGGERED[kind].swap(true, Ordering::SeqCst) {
+                            crate::log::log(&format!("[hotkey] card shortcut triggered kind={kind}"));
+                        }
+                        if cmods & 8 != 0 {
+                            CARD_WIN_FIRED[kind].store(true, Ordering::SeqCst);
+                        }
+                        return LRESULT(1);
+                    }
                 }
 
                 // 反向顺序：先按 V 再按 Win。吞掉 Win down 并触发，避免开始菜单
                 if vk == VK_LWIN.0 as u32 || vk == VK_RWIN.0 as u32 {
                     WIN_DOWN_AT = Some(std::time::Instant::now());
-                    if WINV_TAKEOVER.load(Ordering::Relaxed) && phys_down(VK_V) {
+                    // 资料夹热键的反向顺序（用户热键恰为基础键 + Win 时同理处理）
+                    let svk = STASH_VK.load(Ordering::SeqCst);
+                    if STASH_ENABLED.load(Ordering::Relaxed)
+                        && STASH_MODS.load(Ordering::SeqCst) == 8
+                        && svk < 0x80
+                        && phys_down(VIRTUAL_KEY(svk as u16))
+                    {
+                        if !STASH_WIN_FIRED.swap(true, Ordering::SeqCst) {
+                            STASH_TRIGGERED.store(true, Ordering::SeqCst);
+                            crate::log::log("[hotkey] stash shortcut triggered (key-first)");
+                        }
+                        return LRESULT(1);
+                    }
+                    // 信息卡片热键的反向顺序（若用户把它改成 Win + 基础键）
+                    for kind in 0..2 {
+                        let cvk = CARD_VK[kind].load(Ordering::SeqCst);
+                        if CARD_ENABLED[kind].load(Ordering::Relaxed)
+                            && CARD_MODS[kind].load(Ordering::SeqCst) == 8
+                            && cvk < 0x80
+                            && phys_down(VIRTUAL_KEY(cvk as u16))
+                        {
+                            if !CARD_WIN_FIRED[kind].swap(true, Ordering::SeqCst) {
+                                CARD_TRIGGERED[kind].store(true, Ordering::SeqCst);
+                                crate::log::log(&format!("[hotkey] card shortcut triggered kind={kind} (key-first)"));
+                            }
+                            return LRESULT(1);
+                        }
+                    }
+                    if WINV_TAKEOVER.load(Ordering::Relaxed) && show_mods == 8 && phys_down(VIRTUAL_KEY(show_vk as u16)) {
                         if !WIN_V_FIRED.swap(true, Ordering::SeqCst) {
                             TRIGGERED.store(true, Ordering::SeqCst);
                             crate::log::log("[hotkey] Win+V triggered (V-first)");
@@ -290,11 +411,18 @@ unsafe extern "system" fn hook_proc(n_code: i32, w_param: WPARAM, l_param: LPARA
                 // Win 抬起：本轮 Win+V 已触发时吞掉，避免 Windows 把“只按了 Win”解释成开始菜单
                 if vk == VK_LWIN.0 as u32 || vk == VK_RWIN.0 as u32 {
                     WIN_DOWN_AT = None;
-                    if WIN_V_FIRED.load(Ordering::SeqCst) {
+                    if WIN_V_FIRED.load(Ordering::SeqCst)
+                        || STASH_WIN_FIRED.load(Ordering::SeqCst)
+                        || CARD_WIN_FIRED[0].load(Ordering::SeqCst)
+                        || CARD_WIN_FIRED[1].load(Ordering::SeqCst)
+                    {
                         WIN_V_FIRED.store(false, Ordering::SeqCst);
+                        STASH_WIN_FIRED.store(false, Ordering::SeqCst);
+                        CARD_WIN_FIRED[0].store(false, Ordering::SeqCst);
+                        CARD_WIN_FIRED[1].store(false, Ordering::SeqCst);
                         // 吞掉物理 Win up 防开始菜单，再补发控制键+Win up 释放修饰状态
                         release_win_modifier_after_swallow();
-                        crate::log::log("[hotkey] Win+V win-up swallowed + released");
+                        crate::log::log("[hotkey] win shortcut win-up swallowed + released");
                         return LRESULT(1);
                     }
                 }
@@ -302,6 +430,18 @@ unsafe extern "system" fn hook_proc(n_code: i32, w_param: WPARAM, l_param: LPARA
                 // 由 Win up 分支补发释放，避免 Win 修饰键卡住或开始菜单弹出。
                 if vk == b'V' as u32 && WIN_V_FIRED.load(Ordering::SeqCst) {
                     return LRESULT(1);
+                }
+                // 资料夹热键的键抬起同理（Win+W 时 W 的 up 也必须吞掉）
+                if vk == STASH_VK.load(Ordering::SeqCst) && STASH_WIN_FIRED.load(Ordering::SeqCst) {
+                    return LRESULT(1);
+                }
+                // 信息卡片热键的键抬起同理
+                for kind in 0..2 {
+                    if vk == CARD_VK[kind].load(Ordering::SeqCst)
+                        && CARD_WIN_FIRED[kind].load(Ordering::SeqCst)
+                    {
+                        return LRESULT(1);
+                    }
                 }
             }
         }
@@ -360,6 +500,9 @@ pub fn start_polling(
     running: Arc<AtomicBool>,
     on_winv: impl Fn() + Send + Sync + 'static,
     on_altq: impl Fn() + Send + Sync + 'static,
+    on_stash: impl Fn() + Send + Sync + 'static,
+    on_card_narrow: impl Fn() + Send + Sync + 'static,
+    on_card_wide: impl Fn() + Send + Sync + 'static,
 ) {
     // 诊断：启动 8 秒后打印一次 hook 状态（按键计数），避免刷屏
     {
@@ -383,12 +526,33 @@ pub fn start_polling(
             if TRIGGERED.swap(false, Ordering::SeqCst) {
                 on_winv();
             }
+            if STASH_TRIGGERED.swap(false, Ordering::SeqCst) {
+                on_stash();
+            }
+            if CARD_TRIGGERED[CARD_NARROW].swap(false, Ordering::SeqCst) {
+                on_card_narrow();
+            }
+            if CARD_TRIGGERED[CARD_WIDE].swap(false, Ordering::SeqCst) {
+                on_card_wide();
+            }
             if ALT_Q.swap(false, Ordering::SeqCst) {
                 on_altq();
             }
-            // 兜底：万一 Win up 丢失，两个键都物理松开后清掉组合锁，避免后续 V 被永久吞掉
+            // 兜底：万一 Win up 丢失，两个键都物理松开后清掉组合锁，避免后续按键被永久吞掉
             if WIN_V_FIRED.load(Ordering::SeqCst) && !win_phys_down() && !phys_down(VK_V) {
                 WIN_V_FIRED.store(false, Ordering::SeqCst);
+            }
+            if STASH_WIN_FIRED.load(Ordering::SeqCst) && !win_phys_down()
+                && !phys_down(VIRTUAL_KEY(STASH_VK.load(Ordering::SeqCst) as u16))
+            {
+                STASH_WIN_FIRED.store(false, Ordering::SeqCst);
+            }
+            for kind in 0..2 {
+                if CARD_WIN_FIRED[kind].load(Ordering::SeqCst) && !win_phys_down()
+                    && !phys_down(VIRTUAL_KEY(CARD_VK[kind].load(Ordering::SeqCst) as u16))
+                {
+                    CARD_WIN_FIRED[kind].store(false, Ordering::SeqCst);
+                }
             }
             // 轮询间隔直接影响 Win+V 唤出/响应的跟手程度：20ms → 8ms，
             // 循环体仅几次原子读，开销可忽略，但能减少最多 12ms 的唤出延迟。

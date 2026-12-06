@@ -149,6 +149,8 @@ pub fn wallpapers_dir() -> PathBuf { data_root().join("wallpapers") }
 pub fn brand_dir() -> PathBuf { data_root().join("brand-icons") }
 pub fn cache_dir() -> PathBuf { data_root().join("cache") }
 pub fn pin_dir() -> PathBuf { data_root().join("pin") }
+/// 资料夹（stash）文件副本目录
+pub fn stash_dir() -> PathBuf { data_root().join("stash") }
 
 impl Paths {
     /// 日志目录：release = data\logs；debug = AppData\logs

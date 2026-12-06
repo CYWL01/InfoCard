@@ -26,6 +26,11 @@ export function resolveInitialSurface(): Surface {
   }
 }
 
+/**
+ * 实色模式的强调色统一来自 palette（默认 palette 即 macOS 系统蓝 liquid），
+ * 用户切换主题色时实色/玻璃同步变化，不再有单独的「固定蓝」锁。
+ */
+
 interface SurfaceState {
   surface: Surface;
   setSurface: (s: Surface) => void;

@@ -22,15 +22,15 @@ export interface PaletteMeta {
   swatch: [string, string, string, string];
 }
 
-/** 7 套内置主题色：mint 为新安装默认（薄荷青），高饱和版，文字对比度仍按 WCAG AA 校验 */
+/** 7 套内置主题色：liquid（macOS 系统蓝）为默认，高饱和版，文字对比度仍按 WCAG AA 校验 */
 export const PALETTES: PaletteMeta[] = [
   {
     id: "liquid",
-    nameZh: "极光蓝",
-    nameEn: "Aurora Blue",
-    descZh: "高饱和亮蓝 + 冰雾青，醒目专业的默认质感",
-    descEn: "Vivid bright blue and icy cyan, striking and professional",
-    swatch: ["#CFE6FF", "#F1F7FF", "#1B5FE8", "#7FD4EE"],
+    nameZh: "系统蓝",
+    nameEn: "macOS Blue",
+    descZh: "macOS 原生系统蓝 + 冰雾青，干净利落的默认质感",
+    descEn: "Native macOS blue with icy cyan, crisp and familiar",
+    swatch: ["#CFE6FF", "#F1F7FF", "#007AFF", "#64D2FF"],
   },
   {
     id: "mint",
@@ -103,9 +103,9 @@ export const PALETTE_ANNOTATION: Record<
   { accent: string; accentRgb: string; secondary: string; presets: string[] }
 > = {
   liquid: {
-    accent: "#5B8DEF",
-    accentRgb: "91, 141, 239",
-    secondary: "#A8D8E8",
+    accent: "#007AFF",
+    accentRgb: "0, 122, 255",
+    secondary: "#64D2FF",
     presets: ["#5B8DEF", "#A8D8E8", "#86BBFF", "#FF3B30", "#FFCC00", "#FFFFFF", "#142B53"],
   },
   mint: {
@@ -243,12 +243,23 @@ export function resolveInitialTheme(): Theme {
 /** 合法 palette id 白名单（含自定义） */
 const PALETTE_IDS: Palette[] = PALETTES.map((p) => p.id);
 
-/** 解析初始配色；旧版本没有 ic_palette，默认薄荷青 mint */
+/**
+ * 解析初始配色。
+ * 2026-12 起默认改为 macOS 系统蓝（liquid 重配色）：旧版本默认 mint 一次性迁移到 liquid，
+ * 迁移后用户仍可随时切回薄荷青或其它主题色。
+ */
 export function resolveInitialPalette(): Palette {
   const saved = safeGet("ic_palette");
+  if (!safeGet("ic_palette_mac_default")) {
+    safeSet("ic_palette_mac_default", "1");
+    if (!saved || saved === "mint") {
+      safeSet("ic_palette", "liquid");
+      return "liquid";
+    }
+  }
   if (saved && (PALETTE_IDS as string[]).includes(saved)) return saved as Palette;
-  safeSet("ic_palette", "mint");
-  return "mint";
+  safeSet("ic_palette", "liquid");
+  return "liquid";
 }
 
 interface ThemeState {

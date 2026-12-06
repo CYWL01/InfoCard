@@ -3,7 +3,7 @@ import { motion } from "framer-motion";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { listen } from "@tauri-apps/api/event";
 import { api, toLocalUrl, type StashItem } from "../lib/api";
-import { maskSensitive, isSensitiveImageType, STASH_IMAGE_TYPES } from "../lib/format";
+import { maskSensitive } from "../lib/format";
 import { useClipboardStore } from "../store/clipboard";
 import { useToastStore } from "../store/toast";
 import {
@@ -67,8 +67,6 @@ export default function StashView({ scrollRef }: { scrollRef?: { current: HTMLDi
   const [moveOpen, setMoveOpen] = useState(false);
   // 分组：重命名弹窗（新建/管理入口在筛选栏与选择模式里）
   const [dlg, setDlg] = useState<{ mode: "rename"; id: number; value: string } | null>(null);
-  // 导入：选完文件后询问图片类型
-  const [importAsk, setImportAsk] = useState<{ paths: string[] } | null>(null);
   // 分组工具（从筛选栏搬进面板工具栏）：新建 / 批量删除
   const [gpop, setGpop] = useState<{ kind: "create" | "delete"; x: number; y: number } | null>(null);
   const [gname, setGname] = useState("");
@@ -305,18 +303,15 @@ export default function StashView({ scrollRef }: { scrollRef?: { current: HTMLDi
     if (!picked) return;
     const paths = Array.isArray(picked) ? picked : [picked];
     if (!paths.length) return;
-    if (paths.some(isImagePath)) {
-      setImportAsk({ paths });
-      return;
-    }
+    // 导入即入库：不询问图片分类，资料夹里没有分类维度，只有用户自己建的分组
     await doImport(paths, null);
   };
 
-  // 剪贴板页拖入图片时，把路径转给本页的「图片类型」弹层（拖拽也要按类型打码）
+  // 剪贴板页拖入图片时直接导入（同样不做分类）
   useEffect(() => {
     const onDropPaths = (e: Event) => {
       const paths = (e as CustomEvent<{ paths: string[] }>).detail?.paths ?? [];
-      if (paths.length) setImportAsk({ paths });
+      if (paths.length) void doImport(paths, null);
     };
     window.addEventListener("ic-stash-import", onDropPaths as EventListener);
     return () => window.removeEventListener("ic-stash-import", onDropPaths as EventListener);
@@ -472,8 +467,8 @@ export default function StashView({ scrollRef }: { scrollRef?: { current: HTMLDi
     const isSel = selected.has(it.id);
     const rawText = it.text ?? "";
     const maskedText = maskOn ? maskSensitive(rawText) : rawText;
-    const imgSensitive = maskOn && isSensitiveImageType(it.image_type);
-    const imgHidden = imgSensitive;
+    // 资料夹只对文本打码；图片一律原样显示（2026-12 起不再按类型遮盖）
+    const imgHidden = false;
     const removing = removingIds.has(it.id);
     return (
       <motion.div
@@ -766,43 +761,6 @@ export default function StashView({ scrollRef }: { scrollRef?: { current: HTMLDi
           <div className="stash-cards">{filtered.map((it) => renderCard(it))}</div>
         )}
       </div>
-
-      {importAsk && (
-        <div className="stash-modal-mask" onClick={() => setImportAsk(null)}>
-          <div className="stash-modal stash-import-ask" onClick={(e) => e.stopPropagation()}>
-            <div className="stash-modal-head">
-              <span>
-                <ImagePlus size={12} />
-                这批图片属于哪类？
-              </span>
-              <button className="stash-op" onClick={() => setImportAsk(null)}>
-                <X size={12} />
-              </button>
-            </div>
-            <div className="stash-import-types">
-              {STASH_IMAGE_TYPES.map((t) => (
-                <button
-                  key={t.key}
-                  className="stash-tool stash-import-type"
-                  onClick={() => {
-                    const paths = importAsk.paths;
-                    setImportAsk(null);
-                    void doImport(paths, t.key);
-                  }}
-                >
-                  {t.label}
-                  {t.sensitive && <span className="stash-import-type-note">默认打码</span>}
-                </button>
-              ))}
-            </div>
-            <div className="stash-editor-actions">
-              <button className="stash-tool" onClick={() => setImportAsk(null)}>
-                取消
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 }

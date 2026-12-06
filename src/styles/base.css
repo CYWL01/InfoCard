@@ -698,11 +698,42 @@ body {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  padding: 12%;
+  /* 不要用百分比 padding：它按父容器宽度计算，会把内容区高度压成 0，SVG 直接消失 */
+  padding: 0;
+  box-sizing: border-box;
   border-radius: 26%;
   background: var(--brand-b, #007AFF);
   color: var(--brand-fg, #FFFFFF);
   user-select: none;
+  overflow: hidden;
+}
+.brand-mark svg {
+  flex: none;
+  display: block;
+}
+
+/* Logo 底色：html[data-logo] 由「设置 → 外观 → Logo 底色」写入 */
+/* 默认（brand）：固定品牌蓝，不随主题色变化 */
+html[data-logo="brand"] .brand-mark {
+  background: #0A84FF;
+  color: #FFFFFF;
+  --brand-dot: #64D2FF;
+}
+/* 跟随主题色：沿用各配色的 --brand-b / --brand-fg */
+html[data-logo="accent"] .brand-mark {
+  background: var(--brand-b, #007AFF);
+  color: var(--brand-fg, #FFFFFF);
+}
+/* 中性深色：不与强调色抢眼，暗色主题下换成更浅一档保证笔画可读 */
+html[data-logo="dark"] .brand-mark {
+  background: #2E3238;
+  color: #FFFFFF;
+  --brand-dot: #A8B6C4;
+}
+html[data-theme="dark"][data-logo="dark"] .brand-mark {
+  background: #3C424B;
+  color: #F2F5F8;
+  --brand-dot: #9FB0BF;
 }
 
 /* 衬线仅保留给正文标题 h1-h3；窗口标题栏与设置标题用无衬线（布局规范 §11.1） */

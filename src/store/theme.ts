@@ -3,14 +3,27 @@ import { create } from "zustand";
 /**
  * 主题模型：theme(明/暗) × palette(主题色) 两个正交维度。
  * - theme：明亮 light / 暗色 dark，唯一入口 html[data-theme]（见 tokens.css）。
- * - palette：7 套内置精品主题色 + 自定义，入口 html[data-palette]。
+ * - palette：12 套内置精品主题色 + 自定义，入口 html[data-palette]。
  *   所有色系共享同一套中性玻璃/背景配方，只替换强调色族（--gold/--jade/--brand-*）。
  * 旧版 ic_skin 古典皮肤已在 localStorage 迁移逻辑折叠到 theme。
  */
 export type Theme = "light" | "dark";
 
-/** 2026-12 · 7 套精品主题色 + 自定义（每套都支持明/暗） */
-export type Palette = "liquid" | "mint" | "apricot" | "twilight" | "forest" | "graphite" | "cinnabar" | "custom";
+/** 2026-12 · 12 套精品主题色 + 自定义（每套都支持明/暗），与 12 张内置壁纸一一对应 */
+export type Palette =
+  | "liquid"
+  | "amber"
+  | "olive"
+  | "forest"
+  | "mint"
+  | "twilight"
+  | "orchid"
+  | "cinnabar"
+  | "apricot"
+  | "coolgray"
+  | "graphite"
+  | "charcoal"
+  | "custom";
 
 export interface PaletteMeta {
   id: Palette;
@@ -22,7 +35,7 @@ export interface PaletteMeta {
   swatch: [string, string, string, string];
 }
 
-/** 7 套内置主题色：liquid（macOS 系统蓝）为默认，高饱和版，文字对比度仍按 WCAG AA 校验 */
+/** 12 套内置主题色：liquid（macOS 系统蓝）为默认，高饱和版，文字对比度仍按 WCAG AA 校验 */
 export const PALETTES: PaletteMeta[] = [
   {
     id: "liquid",
@@ -81,6 +94,46 @@ export const PALETTES: PaletteMeta[] = [
     swatch: ["#FBE9E6", "#FFF6F3", "#C8352E", "#E8B96B"],
   },
   {
+    id: "amber",
+    nameZh: "琥珀金",
+    nameEn: "Amber Gold",
+    descZh: "低饱和琥珀金 + 麦穗黄，对应麦纸壁纸的暖调",
+    descEn: "Muted amber gold with wheat yellow, matched to Wheat Paper",
+    swatch: ["#F7EDD5", "#FDFAF2", "#96650F", "#D9A93F"],
+  },
+  {
+    id: "olive",
+    nameZh: "橄榄绿",
+    nameEn: "Olive Grove",
+    descZh: "沉稳橄榄绿 + 草叶黄，自然克制",
+    descEn: "Steady olive green with leaf yellow, natural and restrained",
+    swatch: ["#EDF1DA", "#F8FAF1", "#4E6B2A", "#A9C46B"],
+  },
+  {
+    id: "orchid",
+    nameZh: "藕荷紫",
+    nameEn: "Lotus Mauve",
+    descZh: "柔雾藕荷紫 + 淡粉，轻盈通透",
+    descEn: "Soft lotus mauve with pale pink, light and airy",
+    swatch: ["#F4E7F0", "#FBF5FA", "#8E3F78", "#D08FBE"],
+  },
+  {
+    id: "coolgray",
+    nameZh: "冷灰",
+    nameEn: "Cool Grey",
+    descZh: "冷调石板灰 + 冰蓝，极简中性",
+    descEn: "Cool slate grey with icy blue, minimal and neutral",
+    swatch: ["#E9EEF2", "#F6F9FB", "#4A5A66", "#A8BAC6"],
+  },
+  {
+    id: "charcoal",
+    nameZh: "炭黑",
+    nameEn: "Charcoal",
+    descZh: "近黑炭灰 + 冷银，沉稳深邃",
+    descEn: "Near-black charcoal with cool silver, deep and composed",
+    swatch: ["#E6E8EA", "#F4F5F7", "#2E3238", "#C3CAD2"],
+  },
+  {
     id: "custom",
     nameZh: "自定义",
     nameEn: "Custom",
@@ -91,7 +144,20 @@ export const PALETTES: PaletteMeta[] = [
 ];
 
 /** 内置色系（不含自定义），供图标/标注等需要固定色值的地方使用 */
-export const BUILTIN_PALETTES: Palette[] = ["liquid", "mint", "apricot", "twilight", "forest", "graphite", "cinnabar"];
+export const BUILTIN_PALETTES: Palette[] = [
+  "liquid",
+  "amber",
+  "olive",
+  "forest",
+  "mint",
+  "twilight",
+  "orchid",
+  "cinnabar",
+  "apricot",
+  "coolgray",
+  "graphite",
+  "charcoal",
+];
 
 export function paletteById(id: string): PaletteMeta {
   return PALETTES.find((p) => p.id === id) ?? PALETTES[0];
@@ -143,6 +209,36 @@ export const PALETTE_ANNOTATION: Record<
     accentRgb: "200, 53, 46",
     secondary: "#E8B96B",
     presets: ["#C8352E", "#E8B96B", "#86BBFF", "#FF3B30", "#FFCC00", "#FFFFFF", "#142B53"],
+  },
+  amber: {
+    accent: "#96650F",
+    accentRgb: "150, 101, 15",
+    secondary: "#D9A93F",
+    presets: ["#96650F", "#D9A93F", "#86BBFF", "#FF3B30", "#FFCC00", "#FFFFFF", "#142B53"],
+  },
+  olive: {
+    accent: "#4E6B2A",
+    accentRgb: "78, 107, 42",
+    secondary: "#A9C46B",
+    presets: ["#4E6B2A", "#A9C46B", "#86BBFF", "#FF3B30", "#FFCC00", "#FFFFFF", "#142B53"],
+  },
+  orchid: {
+    accent: "#8E3F78",
+    accentRgb: "142, 63, 120",
+    secondary: "#D08FBE",
+    presets: ["#8E3F78", "#D08FBE", "#86BBFF", "#FF3B30", "#FFCC00", "#FFFFFF", "#142B53"],
+  },
+  coolgray: {
+    accent: "#4A5A66",
+    accentRgb: "74, 90, 102",
+    secondary: "#A8BAC6",
+    presets: ["#4A5A66", "#A8BAC6", "#86BBFF", "#FF3B30", "#FFCC00", "#FFFFFF", "#142B53"],
+  },
+  charcoal: {
+    accent: "#2E3238",
+    accentRgb: "46, 50, 56",
+    secondary: "#C3CAD2",
+    presets: ["#2E3238", "#C3CAD2", "#86BBFF", "#FF3B30", "#FFCC00", "#FFFFFF", "#142B53"],
   },
   custom: {
     accent: "#5B8DEF",
@@ -262,15 +358,29 @@ export function resolveInitialPalette(): Palette {
   return "liquid";
 }
 
+/** Logo 方块底色：固定品牌蓝 / 跟随主题色 / 中性深色 */
+export type LogoColor = "brand" | "accent" | "dark";
+
+const LOGO_COLORS: LogoColor[] = ["brand", "accent", "dark"];
+
+export function resolveInitialLogoColor(): LogoColor {
+  const saved = safeGet("ic_logo_color");
+  if (saved && (LOGO_COLORS as string[]).includes(saved)) return saved as LogoColor;
+  return "brand";
+}
+
 interface ThemeState {
   theme: Theme;
-  /** 7 套精品主题色 + 自定义；与 theme 正交 */
+  /** 12 套精品主题色 + 自定义；与 theme 正交 */
   palette: Palette;
+  /** 品牌标记方块底色 */
+  logoColor: LogoColor;
   /** 兼容字段：与 theme 同值 */
   skin: Theme;
   setTheme: (theme: Theme) => void;
   toggleTheme: () => void;
   setPalette: (palette: Palette) => void;
+  setLogoColor: (color: LogoColor) => void;
   /** 兼容旧调用：等价于 setTheme */
   setSkin: (id: SkinId) => void;
 }
@@ -278,9 +388,11 @@ interface ThemeState {
 export const useThemeStore = create<ThemeState>((set, get) => {
   const theme = resolveInitialTheme();
   const palette = resolveInitialPalette();
+  const logoColor = resolveInitialLogoColor();
   return {
     theme,
     palette,
+    logoColor,
     skin: theme,
     setTheme: (next) => {
       if (next !== "light" && next !== "dark") return;
@@ -294,5 +406,10 @@ export const useThemeStore = create<ThemeState>((set, get) => {
       set({ palette: next });
     },
     setSkin: (id) => get().setTheme(id),
+    setLogoColor: (next) => {
+      if (!(LOGO_COLORS as string[]).includes(next)) return;
+      safeSet("ic_logo_color", next);
+      set({ logoColor: next });
+    },
   };
 });

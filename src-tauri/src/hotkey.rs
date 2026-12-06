@@ -67,9 +67,46 @@ static ALT_PASTE_FIRED: std::sync::atomic::AtomicUsize =
     std::sync::atomic::AtomicUsize::new(usize::MAX);
 /// 10 个热键 id 的起点（Windows 只要求同线程内唯一）
 const ALT_PASTE_BASE_ID: i32 = 0x9A00;
+/// 快速粘贴的 10 个键位：mods 为 0 表示该位停用。
+/// mods 位与 mods_match / RegisterHotKey 一致（1=Alt 2=Ctrl 4=Shift 8=Win）。
+static ALT_PASTE_MODS: [AtomicU32; 10] = [
+    AtomicU32::new(1), AtomicU32::new(1), AtomicU32::new(1), AtomicU32::new(1),
+    AtomicU32::new(1), AtomicU32::new(1), AtomicU32::new(1), AtomicU32::new(1),
+    AtomicU32::new(1), AtomicU32::new(1),
+];
+static ALT_PASTE_VK: [AtomicU32; 10] = [
+    AtomicU32::new(b'1' as u32), AtomicU32::new(b'2' as u32), AtomicU32::new(b'3' as u32),
+    AtomicU32::new(b'4' as u32), AtomicU32::new(b'5' as u32), AtomicU32::new(b'6' as u32),
+    AtomicU32::new(b'7' as u32), AtomicU32::new(b'8' as u32), AtomicU32::new(b'9' as u32),
+    AtomicU32::new(b'0' as u32),
+];
+/// 键位版本号：改键后 +1，热键线程据此重建注册。
+static ALT_PASTE_REV: AtomicU32 = AtomicU32::new(0);
 
 pub fn set_alt_paste_enabled(v: bool) {
     ALT_PASTE_ENABLED.store(v, Ordering::SeqCst);
+}
+
+/// 写入 10 个键位；空字符串表示停用该位。解析失败返回错误，不改动已生效的配置。
+pub fn set_alt_paste_keys(keys: &[String]) -> Result<(), String> {
+    let mut parsed: [(u32, u32); 10] = [(0, 0); 10];
+    for i in 0..10 {
+        let raw = keys.get(i).map(|s| s.trim()).unwrap_or("");
+        if raw.is_empty() {
+            continue;
+        }
+        let (m, v) = parse_shortcut(raw).ok_or_else(|| format!("无效的快速粘贴快捷键: {raw}"))?;
+        if m == 0 {
+            return Err(format!("快速粘贴快捷键需要包含修饰键: {raw}"));
+        }
+        parsed[i] = (m, v);
+    }
+    for i in 0..10 {
+        ALT_PASTE_MODS[i].store(parsed[i].0, Ordering::SeqCst);
+        ALT_PASTE_VK[i].store(parsed[i].1, Ordering::SeqCst);
+    }
+    ALT_PASTE_REV.fetch_add(1, Ordering::SeqCst);
+    Ok(())
 }
 
 /// 取出一次待处理的粘贴请求（0 = 第 1 条，9 = 第 10 条）
@@ -120,6 +157,7 @@ pub fn spawn_alt_paste_thread(running: Arc<AtomicBool>) {
     std::thread::spawn(move || unsafe {
         const WM_HOTKEY_MSG: u32 = 0x0312;
         let mut registered = false;
+        let mut last_rev = u32::MAX;
         let mut tick: u32 = 0;
         let mut fullscreen = false;
         let mut msg = MSG::default();
@@ -138,21 +176,33 @@ pub fn spawn_alt_paste_thread(running: Arc<AtomicBool>) {
             }
             tick = tick.wrapping_add(1);
             let want = ALT_PASTE_ENABLED.load(Ordering::SeqCst) && !fullscreen;
-            if want != registered {
-                for i in 0..10u32 {
-                    let vk = if i == 9 { b'0' as u32 } else { b'1' as u32 + i };
-                    let id = ALT_PASTE_BASE_ID + i as i32;
-                    if want {
-                        if let Err(e) = RegisterHotKey(None, id, MOD_ALT | MOD_NOREPEAT, vk) {
-                            crate::log::log(&format!("[hotkey] Alt+{vk} 注册失败: {e:?}"));
+            let rev = ALT_PASTE_REV.load(Ordering::SeqCst);
+            // 开关变化或键位版本变化都要重建注册
+            if want != registered || rev != last_rev {
+                for i in 0..10i32 {
+                    let _ = UnregisterHotKey(None, ALT_PASTE_BASE_ID + i);
+                }
+                if want {
+                    for i in 0..10usize {
+                        let mods = ALT_PASTE_MODS[i].load(Ordering::SeqCst);
+                        if mods == 0 {
+                            continue;
                         }
-                    } else {
-                        let _ = UnregisterHotKey(None, id);
+                        let vk = ALT_PASTE_VK[i].load(Ordering::SeqCst);
+                        let id = ALT_PASTE_BASE_ID + i as i32;
+                        let flags = HOT_KEY_MODIFIERS(mods) | MOD_NOREPEAT;
+                        if let Err(e) = RegisterHotKey(None, id, flags, vk) {
+                            crate::log::log(&format!(
+                                "[hotkey] alt-paste 第 {} 条注册失败(mods={mods} vk={vk}): {e:?}",
+                                i + 1
+                            ));
+                        }
                     }
                 }
                 registered = want;
+                last_rev = rev;
                 crate::log::log(&format!(
-                    "[hotkey] alt-paste registered={want} fullscreen={fullscreen}"
+                    "[hotkey] alt-paste registered={want} fullscreen={fullscreen} rev={rev}"
                 ));
             }
             std::thread::sleep(std::time::Duration::from_millis(60));

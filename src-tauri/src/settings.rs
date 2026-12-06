@@ -25,6 +25,9 @@ pub struct Settings {
     /// OCR 识别语言（对应 ocr/rec_<lang>.onnx，默认 ch）
     #[serde(default = "default_ocr_lang")]
     pub ocr_lang: String,
+    /// 智能整理所用本地小模型（GGUF 绝对路径，空 = 未安装组件）
+    #[serde(default)]
+    pub text_ai_model: String,
     #[serde(default)]
     pub data_migrated: bool,
     /// 截图热键，如 Alt+Q
@@ -55,6 +58,10 @@ pub struct Settings {
     /// 默认关闭——开启后会抢占其他软件的 Alt+数字，需要用户显式同意。
     #[serde(default)]
     pub alt_paste_enabled: bool,
+    /// Alt+数字快速粘贴的 10 个键位（第 1~10 条）。空字符串 = 该位停用。
+    /// 老配置没有这个字段时走默认 Alt+1…Alt+9、Alt+0。
+    #[serde(default = "default_alt_paste_keys")]
+    pub alt_paste_keys: Vec<String>,
     /// 截图水印默认资源 id（空字符串 = 内置 InfoCard 文字水印）
     #[serde(default)]
     pub default_watermark_id: String,
@@ -132,6 +139,14 @@ fn default_card_wide_shortcut() -> String {
     "Alt+E".to_string()
 }
 
+/// 快速粘贴默认键位：Alt+1 … Alt+9、Alt+0（第 1~10 条）。
+pub fn default_alt_paste_keys() -> Vec<String> {
+    (1..=9)
+        .map(|n| format!("Alt+{n}"))
+        .chain(std::iter::once("Alt+0".to_string()))
+        .collect()
+}
+
 impl Default for Settings {
     fn default() -> Self {
         Settings {
@@ -141,6 +156,7 @@ impl Default for Settings {
             winv_takeover: true,
             winv_prev: None,
             ocr_lang: default_ocr_lang(),
+            text_ai_model: String::new(),
             data_migrated: false,
             shot_shortcut: default_shot_shortcut(),
             shot_shortcut_enabled: true,
@@ -152,6 +168,7 @@ impl Default for Settings {
             card_wide_shortcut: default_card_wide_shortcut(),
             card_wide_shortcut_enabled: true,
             alt_paste_enabled: false,
+            alt_paste_keys: default_alt_paste_keys(),
             default_watermark_id: String::new(),
             default_watermark_mode: default_watermark_mode(),
             clipboard_w: default_clipboard_w(),

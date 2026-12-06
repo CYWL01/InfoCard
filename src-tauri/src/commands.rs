@@ -211,6 +211,157 @@ pub fn save_background_image(
     Ok(image_path)
 }
 
+/// 从背景图提取一套 5 色配色：用户导入图片后自动生成主题色。
+/// 背景图经 `convertFileSrc` 走 asset 协议，与页面不同源，前端 canvas 取不到像素，
+/// 所以必须由 Rust 解码后做一次轻量主色统计。
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExtractedPalette {
+    primary: String,
+    secondary: String,
+    background: String,
+    glass: String,
+    text: String,
+}
+
+fn rgb_to_hsv(r: f32, g: f32, b: f32) -> (f32, f32, f32) {
+    let max = r.max(g).max(b);
+    let min = r.min(g).min(b);
+    let d = max - min;
+    let h = if d < f32::EPSILON {
+        0.0
+    } else if max == r {
+        60.0 * (((g - b) / d) % 6.0)
+    } else if max == g {
+        60.0 * ((b - r) / d + 2.0)
+    } else {
+        60.0 * ((r - g) / d + 4.0)
+    };
+    let h = if h < 0.0 { h + 360.0 } else { h };
+    let s = if max < f32::EPSILON { 0.0 } else { d / max };
+    (h, s, max)
+}
+
+fn hsv_to_rgb(h: f32, s: f32, v: f32) -> (f32, f32, f32) {
+    let c = v * s;
+    let hh = (h.rem_euclid(360.0)) / 60.0;
+    let x = c * (1.0 - ((hh % 2.0) - 1.0).abs());
+    let (r, g, b) = match hh as i32 {
+        0 => (c, x, 0.0),
+        1 => (x, c, 0.0),
+        2 => (0.0, c, x),
+        3 => (0.0, x, c),
+        4 => (x, 0.0, c),
+        _ => (c, 0.0, x),
+    };
+    let m = v - c;
+    ((r + m).clamp(0.0, 1.0), (g + m).clamp(0.0, 1.0), (b + m).clamp(0.0, 1.0))
+}
+
+fn hex_of(r: f32, g: f32, b: f32) -> String {
+    format!(
+        "#{:02X}{:02X}{:02X}",
+        (r * 255.0).round().clamp(0.0, 255.0) as u8,
+        (g * 255.0).round().clamp(0.0, 255.0) as u8,
+        (b * 255.0).round().clamp(0.0, 255.0) as u8
+    )
+}
+
+#[tauri::command]
+pub fn extract_palette(path: String) -> Result<ExtractedPalette, String> {
+    let bytes = std::fs::read(&path).map_err(|e| format!("read image: {e}"))?;
+    let img = image::load_from_memory(&bytes).map_err(|e| format!("decode image: {e}"))?;
+    // 缩到 48×48 再统计，足够稳定且几乎不耗时。
+    let small = image::imageops::resize(
+        &img.to_rgb8(),
+        48,
+        48,
+        image::imageops::FilterType::Triangle,
+    );
+
+    // 12 个 30° 色相桶，按 饱和度×明度 加权；灰阶像素单独走兜底。
+    let mut buckets = [(0f32, 0f32, 0f32, 0f32); 12];
+    let (mut sr, mut sg, mut sb, mut sw) = (0f32, 0f32, 0f32, 0f32);
+    for px in small.pixels() {
+        let (r, g, b) = (px[0] as f32 / 255.0, px[1] as f32 / 255.0, px[2] as f32 / 255.0);
+        sr += r;
+        sg += g;
+        sb += b;
+        sw += 1.0;
+        let (h, s, v) = rgb_to_hsv(r, g, b);
+        if s < 0.12 || v < 0.10 {
+            continue;
+        }
+        let idx = ((h / 30.0) as usize).min(11);
+        let w = s * v;
+        let b_ = &mut buckets[idx];
+        b_.0 += r * w;
+        b_.1 += g * w;
+        b_.2 += b * w;
+        b_.3 += w;
+    }
+
+    let count = sw.max(1.0);
+    let (ar, ag, ab) = (sr / count, sg / count, sb / count);
+    let (avg_h, avg_s, avg_v) = rgb_to_hsv(ar, ag, ab);
+
+    let dominant = buckets
+        .iter()
+        .copied()
+        .filter(|b| b.3 > 0.0)
+        .max_by(|a, b| a.3.partial_cmp(&b.3).unwrap_or(std::cmp::Ordering::Equal));
+
+    let (hue, sat) = match dominant {
+        Some(b) => {
+            let (h, s, _v) = rgb_to_hsv(b.0 / b.3, b.1 / b.3, b.2 / b.3);
+            (h, s)
+        }
+        // 纯灰阶图：用中性钢蓝做强调色，避免生成一个没有色相的"彩色"。
+        None => (avg_h, 0.0),
+    };
+
+    // 强调色压到中等明度，白字可读；无彩图不足 0.12 饱和度时补到 0.20 的冷灰蓝。
+    let primary_s = if sat < 0.12 { 0.10 } else { sat.clamp(0.42, 0.72) };
+    let primary_h = if sat < 0.12 { 214.0 } else { hue };
+    let (pr, pg, pb) = hsv_to_rgb(primary_h, primary_s, 0.46);
+    // 次色：同色相淡一档，作为 --blob-2 / 第二层光晕。
+    let (xr, xg, xb) = hsv_to_rgb(primary_h, (primary_s * 0.45).min(0.32), 0.84);
+    // 底色：整体平均色压暗一到两档，得到同色相的浅底。
+    let (br, bg_, bb) = hsv_to_rgb(avg_h, (avg_s * 0.35).min(0.30), 0.95);
+    // 玻璃：近白但带一丝壁纸色调。
+    let (gr, gg, gb) = hsv_to_rgb(avg_h, (avg_s * 0.12).min(0.10), 0.99);
+    // 文字：按底色明度选深/浅，保证落在可读一侧。
+    let (tr, tg, tb) = if avg_v > 0.55 {
+        hsv_to_rgb(avg_h, (avg_s * 0.35).min(0.30), 0.16)
+    } else {
+        hsv_to_rgb(avg_h, (avg_s * 0.12).min(0.10), 0.96)
+    };
+
+    Ok(ExtractedPalette {
+        primary: hex_of(pr, pg, pb),
+        secondary: hex_of(xr, xg, xb),
+        background: hex_of(br, bg_, bb),
+        glass: hex_of(gr, gg, gb),
+        text: hex_of(tr, tg, tb),
+    })
+}
+
+/// 写入 Alt+数字快速粘贴的 10 个键位（空字符串 = 该位停用），并同步总开关。
+#[tauri::command]
+pub fn set_alt_paste_keys(keys: Vec<String>, enabled: bool) -> Result<(), String> {
+    let keys: Vec<String> = (0..10)
+        .map(|i| keys.get(i).map(|s| s.trim().to_string()).unwrap_or_default())
+        .collect();
+    crate::hotkey::set_alt_paste_keys(&keys)?;
+    crate::settings::update(|s| {
+        s.alt_paste_keys = keys.clone();
+        s.alt_paste_enabled = enabled;
+    })?;
+    crate::hotkey::set_alt_paste_enabled(enabled);
+    crate::log::log(&format!("[hotkey] alt-paste keys updated enabled={enabled}"));
+    Ok(())
+}
+
 /// 列出图库全部背景图，供前端缩略图网格点选。
 #[tauri::command]
 pub fn list_backgrounds() -> Result<serde_json::Value, String> {
@@ -542,11 +693,33 @@ pub fn open_url(state: State<AppState>, url: String) -> Result<(), String> {
     crate::clipboard::open_external(t)
 }
 
-/// 打开随应用分发的使用说明书（InfoCard-使用说明书.html）。
+/// 把本地路径转成默认浏览器可带锚点打开的 file URL。
+/// ShellExecuteW 直接把「路径#锚点」当文件名会找不到文件，必须走 file:/// 形式。
+fn file_url_with_anchor(path: &Path, anchor: &str) -> String {
+    let abs = path.to_string_lossy().replace('\\', "/");
+    let mut out = String::from("file:///");
+    for ch in abs.chars() {
+        match ch {
+            ' ' => out.push_str("%20"),
+            '#' => out.push_str("%23"),
+            '?' => out.push_str("%3F"),
+            '%' => out.push_str("%25"),
+            _ => out.push(ch),
+        }
+    }
+    if !anchor.is_empty() {
+        out.push('#');
+        out.push_str(anchor);
+    }
+    out
+}
+
+/// 打开随应用分发的使用说明书（infocard-guide.html）。
 /// 与官网单页同样的候选路径顺序：开发模式读项目根，安装后读资源目录，最后兼容 exe 同级。
+/// 打开时默认落在「快捷键」锚点（#keys）；页面内也有同样的兜底逻辑，避免 JS 失效时丢定位。
 #[tauri::command]
 pub fn open_manual(app: tauri::AppHandle) -> Result<(), String> {
-    const NAME: &str = "InfoCard-使用说明书.html";
+    const NAME: &str = "infocard-guide.html";
     let mut candidates: Vec<PathBuf> = Vec::new();
     if cfg!(debug_assertions) {
         if let Ok(root) = std::env::var("CARGO_MANIFEST_DIR") {
@@ -568,6 +741,12 @@ pub fn open_manual(app: tauri::AppHandle) -> Result<(), String> {
         .into_iter()
         .find(|p| p.is_file())
         .ok_or_else(|| format!("未找到说明书文件：{NAME}"))?;
+    // 先试带 #keys 的 file URL；万一本机 ShellExecute 不认 file 协议，退回直接打开文件，
+    // 此时由页面自带脚本兜底定位到快捷键。
+    let url = file_url_with_anchor(&file, "keys");
+    if crate::clipboard::open_external(&url).is_ok() {
+        return Ok(());
+    }
     crate::clipboard::open_external(Path::new(&file).to_string_lossy().as_ref())
 }
 

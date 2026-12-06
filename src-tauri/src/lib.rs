@@ -5,7 +5,7 @@ mod autostart;
 mod clipboard;
 mod hotkey;
 mod log;
-mod ocr;
+mod ocr_common;
 mod ocr_cache;
 mod ocr_vlm;
 mod paste;
@@ -14,6 +14,7 @@ mod search;
 mod settings;
 mod shot;
 mod state;
+mod text_ai;
 mod winv;
 
 use std::sync::{Arc, atomic::AtomicIsize};
@@ -921,6 +922,10 @@ pub fn run() {
                 }
                 // Alt+1~Alt+0 快速粘贴（默认关闭，会抢占其他软件的 Alt+数字）
                 hotkey::set_alt_paste_enabled(st.alt_paste_enabled);
+                if let Err(e) = hotkey::set_alt_paste_keys(&st.alt_paste_keys) {
+                    crate::log::log(&format!("[hotkey] 快速粘贴键位无效，回退默认: {e}"));
+                    let _ = hotkey::set_alt_paste_keys(&crate::settings::default_alt_paste_keys());
+                }
             }
             hotkey::spawn_hook(running_hook.clone()).ok();
             // Alt+数字走独立热键线程（注册/注销由开关与全屏状态驱动）
@@ -1099,6 +1104,10 @@ pub fn run() {
             ));
         })
         .invoke_handler(tauri::generate_handler![
+            text_ai::text_ai_status,
+            text_ai::text_ai_set_model,
+            text_ai::text_ai_structurize,
+            text_ai::text_ai_unload,
             commands::get_entries,
             commands::delete_entry,
             commands::favorite_entry,
@@ -1173,6 +1182,8 @@ pub fn run() {
             commands::set_hotkeys_suspended,
             commands::get_shortcuts,
             commands::save_background_image,
+            commands::extract_palette,
+            commands::set_alt_paste_keys,
             commands::list_backgrounds,
             commands::select_background,
             commands::delete_background,
@@ -1227,15 +1238,9 @@ pub fn run() {
             shot::long_scroll_end,
             shot::list_shot_windows,
             shot::capture_shot_window,
-            ocr::ocr_image_path,
-            ocr::ocr_image_doc,
-            ocr::ocr_data_url_doc,
-            ocr::ocr_open_result,
-            ocr::ocr_take_result,
-            ocr::save_export_file,
-            ocr::ocr_langs,
-            ocr::ocr_cancel,
-            ocr::ocr_det_boxes,
+            ocr_common::ocr_open_result,
+            ocr_common::ocr_take_result,
+            ocr_common::save_export_file,
             ocr_vlm::ocr_vlm_recognize,
             ocr_vlm::ocr_vlm_status,
             ocr_vlm::ocr_vlm_cancel,
@@ -1253,6 +1258,7 @@ pub fn run() {
     app.run(|_handle, event| {
         if let tauri::RunEvent::Exit = event {
             ocr_vlm::shutdown();
+            text_ai::shutdown();
             winv::restore_on_exit();
             crate::log::shutdown();
         }

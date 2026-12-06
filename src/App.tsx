@@ -81,6 +81,7 @@ const bootWatchdog: number | undefined = (() => {
 export default function App() {
   const theme = useThemeStore((s) => s.theme);
   const palette = useThemeStore((s) => s.palette);
+  const logoColor = useThemeStore((s) => s.logoColor);
   const glass = useGlassStore();
   const surface = useSurfaceStore((s) => s.surface);
   const showLineNumbers = useEditorPrefsStore((s) => s.showLineNumbers);
@@ -143,6 +144,8 @@ export default function App() {
     document.documentElement.setAttribute("data-theme", theme);
     // 6 套内置色各有 CSS 块，直接透传；custom 借 liquid 的中性配方 + JS 内联覆盖。
     document.documentElement.setAttribute("data-palette", palette === "custom" ? "liquid" : palette);
+    // Logo 方块底色：brand（固定品牌蓝）/ accent（跟随主题色）/ dark（中性深色）
+    document.documentElement.setAttribute("data-logo", logoColor);
     // 玻璃质感档位：heavy（厚重，默认）/ clear（通透），组件级差异见 glass-clear.css。
     document.documentElement.setAttribute("data-glass", glass.skin === "clear" ? "clear" : "heavy");
     // 界面材质：实色皮肤只作用于常规窗；shot / pin / toast 必须透明看到底图，强制 glass。
@@ -163,7 +166,7 @@ export default function App() {
               ? "settings"
               : "main";
     document.documentElement.setAttribute("data-window", windowKind);
-  }, [theme, palette, glass.skin, surface, showLineNumbers, isToast, isShot, isPin, isPinMenu, isSettings]);
+  }, [theme, palette, logoColor, glass.skin, surface, showLineNumbers, isToast, isShot, isPin, isPinMenu, isSettings]);
 
   // 玻璃参数实时应用到 CSS 变量；跨窗口 storage 同步。
   useEffect(() => {

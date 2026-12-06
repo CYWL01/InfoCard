@@ -157,93 +157,93 @@ npm run tauri:dev
 
 * 每个键后面都有独立开关，关掉就不再拦截该组合；`Win+V` 关掉后系统自带面板恢复，重新打开才重新接管
 
+* `Alt+1` ~ `Alt+0`：快速粘贴剪贴板历史第 1～10 条（默认关闭）
+
 * 窗口上的按钮：贴图、信息卡片、设置
 
 * 托盘右键菜单：打开剪贴板 / 截图 / 信息卡片 / 资料夹 / 设置 / 退出（截图热键关掉后走这里）
 
-五个全局热键都在「设置 → 快捷键」里，可改键、可单独开关，且不允许重复。
+五个全局热键，加上 `Alt+1`～`Alt+0` 这 10 个快速粘贴键位，都在「设置 → 快捷键」里，可逐个改键、可单独开关，且不允许重复。
 
 这个窗口关掉后，在 PowerShell 里按 `Ctrl+C` 就结束运行。
 
-### 第 7 步：模型文件（决定文字识别能不能用）
+### 第 7 步：模型文件（决定文字识别与智能整理能不能用）
 
-仓库里**没有**放 OCR 模型（约 830 MB，太大），不放也能正常用，只是**截图里的文字识别、图片转文字这两项会提示 "OCR 模型未安装"**。
+仓库里**没有**放模型（合计约 2.2 GB，超过 GitHub 100 MB 单文件上限），不放也能正常用，只是**截图里的文字识别、图片转文字、资料夹的「智能整理」会提示「模型组件未安装」**。
 
-想用识别功能，二选一：
-
-**做法 A（推荐，最简单）**：到本仓库的 **Releases** 页面下载模型包，解压后把 `ocr` 和 `vlm` 两个文件夹整个放到：
-
-
-
-```
-D:\InfoCard\src-tauri\resources\
-```
-
-放好后的结构应该是这样（名字必须完全一致）：
+需要往 `src-tauri\resources\` 里放三个目录，目录名和文件名必须完全一致：
 
 
 
 ```
 src-tauri\resources\
-├─ ocr\
-│  ├─ det.onnx
-│  ├─ cls.onnx
-│  ├─ rec_ch.onnx
-│  └─ rec_*.onnx   （一共 16 个）
-└─ vlm\
-   ├─ bin\        llama-server.exe 等运行时文件
-   └─ models\     Xiaomi-OCR-0.Q4_K_M.gguf
-                  Xiaomi-OCR-0.mmproj-bf16.gguf
+├─ vlm\
+│  ├─ bin\       llama-server.exe 与同名 DLL（整套 53 个文件，约 63 MB）
+│  └─ models\    Xiaomi-OCR-0.Q4_K_M.gguf        504.8 MB
+│                Xiaomi-OCR-0.mmproj-bf16.gguf   197.7 MB
+└─ textai\
+   └─ models\    MiniCPM5-2B-Q4_K_M.gguf        1489 MB
 ```
 
-**做法 B**：自己按 [src-tauri/resources/README.md](src-tauri/resources/README.md) 的清单准备文件。里面写了每个文件名和大小，照着对齐即可。
+三点要留意：
 
-放好后再执行一次 `npm run tauri:dev`，识别功能就能用了。
+
+
+* OCR 是**两个文件一套**：主权重 + 视觉投影层，缺一个就用不了。
+* 智能整理是纯文本模型，只有一个文件，没有投影层。
+* `vlm\bin\` 必须与模型配套（llama.cpp 的 Windows x64 发布包），只换模型不换运行时可能加载失败。
+
+每个文件的来源与用途见 [src-tauri/resources/README.md](src-tauri/resources/README.md)。
+
+放好后再执行一次 `npm run tauri:dev`，这三项功能就能用了。只做日常使用、不打安装包的话，到这里就够。
 
 ### 第 8 步：打成安装包（想装到桌面自己日常用，或发给别人）
 
-只有**一套**安装包，就是 Tauri 自带的 NSIS 向导页：选择安装位置 → 安装 → 完成。没有皮肤，没有自绘窗口。
+安装包由 **Inno Setup 6** 制作。为什么不用 Tauri 自带的 NSIS：**单文件 NSIS 安装包上限 2 GB**，而内置的 OCR 模型（约 700 MB）加智能整理模型（约 1.5 GB）已经超了。Inno 没有这个限制，产物仍然是单文件 exe。
 
-```bash
-npm run release            # tauri build（lzma，包最小）+ 自动复制到桌面
-npm run release:fast       # 同上，压缩换成 zlib，快很多、包略大
-npm run release -- --out "D:\xxx"   # 指定产物目录，默认桌面
+先装 Inno Setup 6（只需一次）：
+
+```
+winget install JRSoftware.InnoSetup
 ```
 
-**产物：桌面 `InfoCard_2.0.0_x64_setup.exe`**（单文件，约 730 MB，含 OCR/VLM 模型）。
-不想要桌面副本，直接用底层命令，产物落在 `src-tauri/target/release/bundle/nsis/`：
+然后：
 
-| 命令 | 压缩算法 | 速度 | 产物 |
-| --- | --- | --- | --- |
-| `npm run tauri:build` | lzma（默认） | 慢 | `src-tauri/target/release/bundle/nsis/InfoCard_2.0.0_x64-setup.exe` |
-| `npm run tauri:build:fast` | zlib | 快 | 同上 |
-| `npm run tauri:build:small` | lzma | 慢 | 同上 |
-| `npm run tauri:build:none` | 不压缩 | 极快，包最大 | 同上 |
+```
+npm run installer                    # 构建 + 打包 + 复制到桌面
+npm run installer -- --out "D:\xxx"  # 指定产物目录，默认桌面
+```
 
-> `npm run release` 就是在 `tauri build` 外面套了一层"构建完复制到桌面并改名"，没有别的花样。
+构建脚本是 `scripts/inno.mjs`，安装脚本是 `installer/infocard.iss`。
 
-**界面定制**只有三处，都在 `src-tauri/tauri.conf.json` 的 `bundle.windows.nsis` 里：
+**产物**：`dist-installer\InfoCard_2.0.0_x64_setup.exe`（约 2.2 GB，含两个模型），脚本会顺手复制一份到桌面。
 
-| 配置 | 值 | 作用 |
-| --- | --- | --- |
-| `sidebarImage` | `nsis/sidebar.bmp` | 左侧那列侧边图，浅色底 + InfoCard logo（164×314，24 位 BMP） |
-| `installerIcon` | `icons/icon.ico` | 安装包 exe 本身的图标 |
-| `installerHooks` | `nsis/hooks.nsh` | 安装/卸载前的钩子，见下 |
+**安装时的行为**（都在 `installer/infocard.iss` 里）：
 
-`nsis/hooks.nsh` 干四件事：
+1. **安装目录沿用旧版**：装过的话读注册表 `HKLM\...\Uninstall\InfoCard` 的 `InstallLocation`，原样装回去（一般是 `C:\InfoCard`）；全新机器则落在系统盘根目录的 `InfoCard`。不会跑到 `Program Files`，`data\` 也不跟着搬。
+2. **卸载前问一次**：是否同时删除剪贴板历史、信息卡片、资料夹。默认「是」，选「否」只卸载程序、数据原样保留；数据挪过盘的话读 `data\custom-root.txt` 删真实目录。
+3. **清理旧版残留**：删掉旧 NSIS 版的 `uninstall.exe`、旧说明书文件名，以及已下线的 `ocr\` 目录。
+4. **说明书随包安装**，开始菜单里有「使用说明」入口；程序内「设置 → 关于 → 打开使用说明」打开的是同一份文件。
+5. 检测 WebView2，缺失时提示先安装。
 
-1. 安装或卸载前静默结束 `infocard.exe` / `llama-server.exe`，否则覆盖安装会报"无法打开要写入的文件 ... ggml-base.dll"。
-2. **装完只留一个快捷方式**。perMachine 安装时 Tauri 写快捷方式到公共位置（公共桌面、`ProgramData` 开始菜单），而早前自绘版写在当前用户位置，两份指向同一个 exe，桌面上就会多出一个图标。钩子在安装收尾检查公共位置是否已有，有就删掉当前用户位置那两份。
-3. **装完自动打开使用说明书**：`POSTINSTALL` 只打标记，真正打开放在 `.onGUIEnd`，也就是用户点完「完成」、安装向导关闭的那一刻，浏览器才起来，不会被压在安装窗口后面。静默安装（`/S`）跳过。
-4. **卸载前弹一个原生询问框**：是否同时删除剪贴板历史、信息卡片、资料夹。默认按钮是「是」（回车即清数据），选「否」只卸载程序、数据原样保留。删除前会读 `data\custom-root.txt`，你在设置里把数据挪到 D 盘时删的是那个真实目录，不是只删 `C:\InfoCard\data`。卸载时两处快捷方式一起清。
+压缩用 `lzma2/max`，但 `.gguf` 单独标了 `nocompression`——模型再压也小不了多少，压一遍要多花十几分钟。整套编译约 45 秒。
 
-**说明书**：项目根目录的 `InfoCard-使用说明书.html` 会作为 bundle 资源随包装进安装目录，安装完自动用默认浏览器打开；程序里「设置 → 关于 → 打开使用说明」走的也是同一份文件（`commands::open_manual`）。改完说明书要重新打包才会更新到安装包。
+**旧的 NSIS 命令还留着**（`npm run release`、`npm run tauri:build` 系列），只适用于不含模型的轻量包，带模型必然失败。日常打包一律用 `npm run installer`。
 
-想换侧边图：设计稿在 `.preview\sidebar-mock.html`（浏览器打开就能看，改完截图导出为 164×314、24 位 BMP），覆盖 `src-tauri\nsis\sidebar.bmp` 后重新打包。
-注意侧边图别用纯蓝底配蓝 logo，会糊成一片——现在这版是浅色底，logo 的蓝色才跳得出来。
+**安装包外观**由 Inno 自带的向导页决定，定制点只有两个：
+
+| 位置 | 作用 |
+| --- | --- |
+| `installer/infocard.iss` 的 `SetupIconFile` | 安装包 exe 与卸载程序的图标 |
+| `installer/infocard.iss` 的 `[Languages]` | 界面语言，用的是 Inno 官方的简体中文语言文件 |
+
+`src-tauri\nsis\` 里的 `sidebar.bmp` 和 `hooks.nsh` 是旧 NSIS 链路的遗留，只对 `npm run release` 那条命令有效，`npm run installer` 不会用到它们。那份 `hooks.nsh` 原本负责结束占用进程、去重快捷方式、卸载时询问删数据——这几件事现在由 `infocard.iss` 的 `[InstallDelete]`、`[Icons]` 和 `CurUninstallStepChanged` 接管。
+
+**说明书**：项目根目录的 `infocard-guide.html` 会被打包进安装目录；程序里「设置 → 关于 → 打开使用说明」走的也是同一份文件（`commands::open_manual`）。改完说明书要重新打包才会更新到安装包里。
 
 > 安装包没有代码签名，Windows 会提示"未知发布者"，杀毒软件也可能拦一下，选"仍要运行 / 允许"即可。
-> 首次打包会用到 NSIS（`%LOCALAPPDATA%\tauri\NSIS`），已装过就能离线打包。
+> 打包前请确认 `ISCC.exe` 存在：`npm run installer` 会依次找 `%LOCALAPPDATA%\Programs\Inno Setup 6\`、`C:\Program Files (x86)\Inno Setup 6\`、`C:\Program Files\Inno Setup 6\`，都找不到就直接报错退出。
+> 覆盖安装前请退出正在运行的 InfoCard，否则模型文件被占用会写不进去。
 
 
 
@@ -278,13 +278,13 @@ Rust 没装好，或者装完没重启终端 / 电脑。重开终端；仍不行
 Rust 首次编译要 5～15 分钟，属正常；但编译产物 `src-tauri\target` 会涨到 15～20 GB，
 所以请至少留 20 GB 空闲空间，中途写满会直接构建失败。
 
-**打包时报 NSIS 下载失败**
+**打包时报找不到 ISCC.exe**
 
-打包工具要联网下载，网络不通就会失败。挂代理或换网络后重试。
+没装 Inno Setup 6。执行 `winget install JRSoftware.InnoSetup`，装完关掉所有命令行重开一次再打包。
 
-**应用里提示 "OCR 模型未安装"**
+**应用里提示 "OCR 模型未安装" 或 "智能整理模型未安装"**
 
-第 7 步的模型没放，或文件夹名 / 文件名不对。对照上面的目录结构检查。
+第 7 步的模型没放，或目录名 / 文件名不对。对照上面的三目录结构检查；`vlm\models\` 里少一个文件也会报这个错。
 
 **按 Win+V 没反应**
 
@@ -308,6 +308,8 @@ Rust 首次编译要 5～15 分钟，属正常；但编译产物 `src-tauri\targ
 
 * 中文全文搜索（分词，即输即搜）、按类型筛选、按日期范围筛选、只看收藏
 
+* `Alt+1`～`Alt+0` 快速粘贴当前列表第 1～10 条（默认关闭，10 个键位都可改；顺序按当前搜索与筛选结果算，取用不改历史顺序、不新增记录，全屏应用时自动暂停）
+
 * 单击直接粘贴回原窗口，双击打开编辑器，`Ctrl`+左键 打开条目里的链接
 
 * 把文件从资源管理器拖进窗口即可导入
@@ -324,11 +326,13 @@ Rust 首次编译要 5～15 分钟，属正常；但编译产物 `src-tauri\targ
 
 * 导入：批量选图片或文件，也支持直接拖进来
 
+* 智能整理：一次粘进一大段杂乱文本（名单、纪要、地址），点「智能整理」由本地小模型判断语义边界，切成多条并打上类型标签，勾选后一次性收进资料夹。模型只负责标注、不重写正文，切出来的片段会与原文逐字校验，对不上的直接丢弃
+
 * 分组标签：一次可建多个，把卡片拖到标签上归类
 
 * 批量管理：多选后统一移动或删除，支持全选
 
-* 按图片类型打码（证件照 / 身份证 / 银行卡 / 驾照），默认打码可在设置里关
+* 图片不再细分证件照 / 身份证等子类型，统一按「图片」保存和筛选；文本里的邮箱、手机号、卡号默认打码，可在设置里关
 
 ### 截图・标注・贴图
 
@@ -340,7 +344,7 @@ Rust 首次编译要 5～15 分钟，属正常；但编译产物 `src-tauri\targ
 
 * 长截图：内容超过一屏时滚动自动拼接
 
-* 离线 OCR（14 种语言，可自动判语种），识别结果直接进剪贴板；模型随安装包提供
+* 离线 OCR 由本地大模型（Xiaomi-OCR-0）完成，不用选语言，识别结果直接进剪贴板并打开结果窗口；模型随安装包提供
 
 * 贴图：截图钉在屏幕上置顶显示、不进任务栏，可拖动、滚轮或拖边缩放、调透明度、二次标注，右键可保存为 PNG
 
@@ -364,15 +368,17 @@ Rust 首次编译要 5～15 分钟，属正常；但编译产物 `src-tauri\targ
 
 ### 设置里能调的
 
-* 外观：明亮 / 暗色、玻璃或实色材质、7 套内置主题色 + 自定义、三组窗口尺寸——第一组「剪贴板 / 资料夹」共用同一窗口尺寸，信息卡片分窄列、宽版两组（首次安装即为默认值 400×808 / 400×808 / 1180×800；手动拖动窗口会实时把当前尺寸写回配置并记为已保存，设置页数字随之更新；点「恢复默认」只重置所在那一行）
+* 外观：明亮 / 暗色、玻璃或实色材质、12 套内置主题色 + 自定义、三组窗口尺寸——第一组「剪贴板 / 资料夹」共用同一窗口尺寸，信息卡片分窄列、宽版两组（首次安装即为默认值 400×808 / 400×808 / 1180×800；手动拖动窗口会实时把当前尺寸写回配置并记为已保存，设置页数字随之更新；点「恢复默认」只重置所在那一行）
 
-* 背景：4 张内置壁纸或自己的图，可调模糊与蒙版浓度
+* 背景：12 张内置壁纸或自己的图，可调模糊与蒙版浓度
 
 * 剪贴板：敏感打码、失焦自动收起、`Win+V` 接管、开机自启
 
-* 快捷键：截图 / 剪贴板 / 资料夹 / 信息卡片窄版 / 宽版共五个键，可改键、每行独立开关（关闭后不再拦截该组合），不允许重复
+* 快捷键：截图 / 剪贴板 / 资料夹 / 信息卡片窄版 / 宽版共五个键，均可改键、每行独立开关（关闭后不再拦截该组合），不允许重复；另有 `Alt+1`～`Alt+0` 快速粘贴，默认关闭，开启后 10 个键位同样可改
 
 * 数据目录：默认 `<安装目录>\data`，可改到别的盘，重启生效
+
+* 资料区：智能整理所用的本地小模型，显示「已内置 · 1.5GB」或自定义模型，可换成自己的 gguf、也可一键清掉
 
 * 维护：备份导出 / 导入、重建索引、快捷方式图标修复、清空数据
 
@@ -380,7 +386,7 @@ Rust 首次编译要 5～15 分钟，属正常；但编译产物 `src-tauri\targ
 
 > 官网是线上页面：按钮显示 `cywl01.github.io/infocard`，实际打开 <https://cywl01.github.io/infocard.html>（带 `.html` 是文件真名，换任何静态托管都能用；GitHub Pages 另外也支持不带扩展名的 `/infocard`）。程序里「关于 → 官网」直接用默认浏览器打开它，不再随包分发本地 HTML。
 >
-> `InfoCard-使用说明书.html` 是面向已安装用户的操作说明，会随包装进安装目录，**点完安装向导的「完成」后用默认浏览器自动打开一次**（覆盖安装同样会弹）。
+> `infocard-guide.html` 是面向已安装用户的操作说明，会随包装进安装目录，可从开始菜单的「使用说明」或程序内「设置 → 关于」打开。
 
 
 
@@ -394,9 +400,11 @@ Rust 首次编译要 5～15 分钟，属正常；但编译产物 `src-tauri\targ
 
 ```
 npm run tauri:dev          # 开发模式运行（改代码自动热更新）
-npm run release            # 打包 + 复制到桌面：InfoCard_2.0.0_x64_setup.exe（lzma）
-npm run release:fast       # 同上，zlib 压缩，快很多
-npm run tauri:build        # 只打包，不放桌面：bundle\nsis\InfoCard_2.0.0_x64-setup.exe
+npm run installer          # 【推荐】构建 + Inno 打包 + 复制到桌面，含全部模型
+npm run installer -- --out "D:\xxx"   # 指定产物目录，默认桌面
+npm run release            # 【旧】NSIS 链路，仅适合不含模型的轻量包
+npm run release:fast       # 【旧】同上，zlib 压缩
+npm run tauri:build        # 【旧】只打包不放桌面
 npm run tauri:build:fast   # 【底层】同上（zlib，快）
 npm run tauri:build:small  # 【底层】同上（lzma）
 npm run tauri:build:none   # 【底层】同上（不压缩：最快、包最大）
@@ -408,8 +416,8 @@ tools\环境自检.exe --no-pause    # 环境体检，全通过返回 0，可用
 tools\build-env-check.bat        # 改了自检逻辑后重新编译它
 ```
 
-> 改安装包外观：换 `src-tauri\nsis\sidebar.bmp`（164×314）或 `src-tauri\icons\icon.ico`，然后 `npm run release`。
-> 改安装/卸载行为：动 `src-tauri\nsis\hooks.nsh`（杀进程、卸载时问是否删数据），然后 `npm run release`。
+> 改安装包外观或安装/卸载行为：动 `installer\infocard.iss`，然后 `npm run installer`。
+> 换安装包图标：替换 `src-tauri\icons\icon.ico`（由 `npm run icon:gen` 生成），`infocard.iss` 里引用的就是它。
 >
 > 改品牌图形：真源只有 `src/assets/brand`（`app-icon.svg`、`wordmark.svg`、`logo/*.svg`），改完跑 `npm run icon:gen` 重新生成各尺寸 PNG 和 `src-tauri/icons`，否则仓库里的 PNG 会和 SVG 对不上。
 
@@ -421,10 +429,11 @@ tools\build-env-check.bat        # 改了自检逻辑后重新编译它
 | ---- | ------------------------------------------------------------------------------------------------------------------ |
 | 桌面框架 | Tauri 2（多窗口、全局热键、托盘、无边框自绘）                                                                                         |
 | 后端   | Rust：`rusqlite`（SQLite）、`tantivy` + `cang-jie` / `jieba-rs` 中文分词（全文检索）、`windows` crate（剪贴板 / 窗口 / 键鼠钩子 / Windows Graphics Capture）、`xcap`（屏幕捕获）、`image`（编解码）、`window-vibrancy`（毛玻璃） |
-| OCR  | `paddle-ocr-rs`（PP-OCRv5，静态链接 ONNX Runtime）；VLM 走 llama.cpp sidecar                                                |
+| OCR  | 本地视觉大模型（Xiaomi-OCR-0）走 llama.cpp sidecar，代码在 `src-tauri/src/ocr_vlm.rs`                                       |
+| 智能整理 | 同一套 llama.cpp 运行时，加载 MiniCPM5-2B，代码在 `src-tauri/src/text_ai.rs`（独立端口，只输出切分与标签）                  |
 | 前端   | React 18 + TypeScript + Vite 6、Zustand、TipTap 3、Monaco、KaTeX / MathLive、Tailwind                                   |
 | 导出   | `docx`、`exceljs`、`jspdf`、`html-to-image`                                                                           |
-| 打包   | Tauri 自带 NSIS 向导页；侧边图与图标换成品牌素材，行为在 `src-tauri/nsis/hooks.nsh`                                                       |
+| 打包   | Inno Setup 6（`installer/infocard.iss` + `scripts/inno.mjs`）；旧 NSIS 配置仍留在 `src-tauri/nsis/`，只对 `npm run release` 有效 |
 
 ### 目录结构
 
@@ -433,24 +442,27 @@ tools\build-env-check.bat        # 改了自检逻辑后重新编译它
 ```
 .
 ├─ src/                     前端（React + TS）
-│  ├─ pages/                各窗口页面：clipboard / infocard / shot / pin / settings
+│  ├─ pages/                各窗口页面：clipboard / stash / editor / infocard / shot / pin / settings
 │  ├─ components/           通用组件
 │  ├─ lib/                  API 封装、导出、格式化、对比度守卫
 │  ├─ store/                Zustand 状态
 │  ├─ styles/               CSS 变量与页面样式
 │  └─ assets/               字体、品牌图形
 ├─ src-tauri/               后端（Rust）
-│  ├─ src/                  clipboard / shot / ocr / ocr_vlm / db / search / hotkey …
+│  ├─ src/                  clipboard / shot / ocr_vlm / text_ai / db / search / hotkey …
 │  ├─ resources/            模型目录（**不随仓库分发**，见其 README）
+│  │  ├─ vlm/               OCR 的 llama.cpp 运行时 + Xiaomi-OCR-0 权重
+│  │  └─ textai/            智能整理的 MiniCPM5-2B 权重
 │  ├─ capabilities/         Tauri 权限声明
 │  ├─ icons/                应用图标（由 src/assets/brand 生成）
-│  ├─ nsis/                 NSIS 侧边图 sidebar.bmp + 安装/卸载钩子 hooks.nsh
+│  ├─ nsis/                 旧 NSIS 链路的侧边图与钩子（仅 `npm run release` 使用）
 │  └─ tauri.conf.json       窗口、CSP、打包配置
 ├─ public/                  静态资源（手写模型、壁纸）
-├─ scripts/                 图标生成、KaTeX CSS、导出校验、dist 打包脚本、测试数据
+├─ scripts/                 图标生成、KaTeX CSS、导出校验、打包脚本（inno.mjs / dist.mjs）、测试数据
+├─ installer/               Inno Setup 安装脚本 infocard.iss
 ├─ tools/                   环境自检工具（exe + 源码 + 重新编译脚本）
 ├─ patches/                 patch-package 补丁
-├─ InfoCard-使用说明书.html   面向已安装用户的操作说明（随包安装，装完点完成自动打开）
+├─ infocard-guide.html      面向已安装用户的操作说明（随包安装，开始菜单「使用说明」）
 ├─ THIRD_PARTY_LICENSES.md  第三方组件 / 字体 / 模型 / 图像许可
 ├─ LICENSE-MIT / LICENSE-APACHE
 └─ package.json
@@ -470,7 +482,9 @@ tools\build-env-check.bat        # 改了自检逻辑后重新编译它
 
 * WebView2 Runtime（Win11 自带）
 
-* 首次构建需联网（crates.io + 自动下载 NSIS）
+* Inno Setup 6（只有打安装包才需要，`winget install JRSoftware.InnoSetup`）
+
+* 首次构建需联网拉 crates.io；打包不需要联网
 
 **版本不需要和作者一致**，只要不低于下面的线：
 
@@ -512,6 +526,8 @@ tools\build-env-check.bat        # 改了自检逻辑后重新编译它
 
 * 界面只提供中文（代码里保留了英文文案字段，但没有切换入口）。
 
+* 安装包约 2.2 GB（两个模型占 2.2 GB 中的绝大部分），安装时还需要额外的临时解压空间，建议至少留 6 GB 空闲；模型是离线内置的，装完不需要再下载任何东西。
+
 
 
 ***
@@ -530,7 +546,7 @@ SPDX 标识：`MIT OR Apache-2.0`
 
 第三方组件、字体、模型与内置图片的许可与来源见 [THIRD\_PARTY\_LICENSES.md](THIRD_PARTY_LICENSES.md)。
 
-字体为 SIL OFL-1.1，内置壁纸为本项目自制，OCR 模型为 Apache-2.0，VLM 模型未随仓库分发。
+字体为 SIL OFL-1.1，内置壁纸为本项目自制。两个模型（Xiaomi-OCR-0、MiniCPM5-2B）的权重不随仓库分发，许可条款以各自上游发布页为准，下载与分发前请自行确认；本项目自带的 `vlm\bin\` 运行时来自 llama.cpp（MIT）。
 
 
 
@@ -538,6 +554,6 @@ SPDX 标识：`MIT OR Apache-2.0`
 
 ## 六、致谢
 
-Tauri、React、TipTap、Monaco、KaTeX / MathLive、PaddleOCR、llama.cpp、ink-on，
+Tauri、React、TipTap、Monaco、KaTeX / MathLive、llama.cpp、MiniCPM（面壁智能）、ink-on，
 
 以及 JetBrains Mono 与 Sarasa Gothic 的字体作者。

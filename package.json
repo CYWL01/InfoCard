@@ -15,6 +15,7 @@
     "tauri:build:fast": "node scripts/tauri-build.mjs zlib",
     "tauri:build:small": "node scripts/tauri-build.mjs lzma",
     "tauri:build:none": "node scripts/tauri-build.mjs none",
+      "installer": "node scripts/inno.mjs",
     "verify:export": "python scripts/verify_export.py",
     "release": "node scripts/dist.mjs",
     "release:fast": "node scripts/dist.mjs --fast",

@@ -12,10 +12,18 @@ const sampled = new Map<string, RGB>();
 
 // 内置预设的平均色近似值（足够用于薄衬估算；真正背景仍由 CSS 绘制）
 const PRESET_RGB: Record<string, RGB> = {
-  "preset-1": [202, 211, 196], // 宣纸雾绿
-  "preset-2": [190, 215, 206], // 薄荷水色
-  "preset-3": [192, 208, 218], // 雾蓝远山
-  "preset-4": [135, 148, 146], // 山岚墨绿
+  "preset-1": [222, 208, 174], // 麦纸
+  "preset-2": [195, 203, 135], // 橄榄园
+  "preset-3": [174, 198, 140], // 松苔
+  "preset-4": [168, 202, 208], // 水青石
+  "preset-5": [135, 167, 198], // 晴蓝
+  "preset-6": [170, 157, 203], // 藤紫
+  "preset-7": [201, 169, 195], // 藕荷
+  "preset-8": [221, 170, 169], // 胭脂
+  "preset-9": [208, 154, 130], // 赤陶窑
+  "preset-10": [191, 194, 200], // 石灰雾
+  "preset-11": [187, 187, 187], // 石墨灰
+  "preset-12": [217, 219, 224], // 月白
 };
 
 function parseColor(raw: string): RGB | null {
@@ -108,9 +116,11 @@ export function applyContrastGuard(): void {
     root.style.setProperty("--ds-text-on-glass", `rgb(${text.join(", ")})`);
   };
 
-  const presetKey = Object.keys(PRESET_RGB).find((key) => url.includes(key));
-  if (presetKey) {
-    finish(PRESET_RGB[presetKey]);
+  // 用编号精确匹配，避免 preset-1 命中 preset-10/11/12。
+  const presetNo = url.match(/preset-(\d+)/)?.[1];
+  const presetRgb = presetNo ? PRESET_RGB[`preset-${presetNo}`] : undefined;
+  if (presetRgb) {
+    finish(presetRgb);
     return;
   }
   if (!url || url === "none") {

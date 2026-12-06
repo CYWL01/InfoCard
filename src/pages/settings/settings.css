@@ -519,9 +519,13 @@
 .st-bg-actions { display: flex; gap: var(--ds-space-3); flex: none; }
 .st-bg-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  /* 12 张预设壁纸 → 6 列 × 2 行 */
+  grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: var(--ds-grid-gap);
   margin: var(--ds-space-3) 0 var(--ds-space-1);
+}
+@media (max-width: 1180px) {
+  .st-bg-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
 .st-bg-thumb {
   display: block;
@@ -1532,6 +1536,28 @@ html[data-surface="solid"] .settings-window .st-titlebar {
   font-variant-numeric: tabular-nums;
   color: var(--text-2);
 }
+/* 滑块行的一键复位：换成图标按钮，留在各自那一行右侧 */
+.settings-window .st-row-slider .st-slider-reset {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  margin-left: 2px;
+  padding: 0;
+  border: 1px solid var(--ds-edge);
+  border-radius: 8px;
+  background: var(--ds-fill-control);
+  color: var(--text-2);
+  cursor: pointer;
+  transition: color .15s ease, border-color .15s ease, background .15s ease;
+}
+.settings-window .st-row-slider .st-slider-reset:hover {
+  color: var(--text-1);
+  border-color: color-mix(in srgb, var(--accent, #0a84ff) 40%, var(--ds-edge));
+  background: color-mix(in srgb, var(--accent, #0a84ff) 6%, var(--ds-fill-control));
+}
 
 /* 动作 / 危险行：按钮组右对齐、可换行，与标签严格同一条基线 */
 .settings-window .st-row-actions .st-row-control,
@@ -1552,20 +1578,57 @@ html[data-surface="solid"] .settings-window .st-titlebar {
 }
 .settings-window .st-kbd-set { display: inline-flex; gap: 4px; }
 
-/* Alt+1 ~ Alt+0 对应关系：只读展示，不做改键 */
+/* 快速粘贴键位：10 个可点击改键的格子（2026-12 起支持自定义） */
 .settings-window .st-altpaste {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(108px, 1fr));
-  gap: 6px 12px;
+  grid-template-columns: repeat(auto-fill, minmax(118px, 1fr));
+  gap: 6px 8px;
   padding: 4px 0 8px;
 }
 .settings-window .st-altpaste-item {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  padding: 4px 6px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  font: inherit;
   font-size: 12px;
   color: var(--text-3);
+  cursor: pointer;
+  text-align: left;
+  transition: border-color .15s ease, background .15s ease, color .15s ease;
 }
+.settings-window .st-altpaste-item:hover {
+  color: var(--text-1);
+  border-color: var(--ds-edge);
+  background: var(--ds-fill-control);
+}
+.settings-window .st-altpaste-item.recording {
+  color: var(--text-1);
+  border-color: color-mix(in srgb, var(--accent, #0a84ff) 55%, var(--ds-edge));
+  background: color-mix(in srgb, var(--accent, #0a84ff) 10%, var(--ds-fill-control));
+}
+.settings-window .st-altpaste-item.off .st-kbd {
+  color: var(--text-3);
+  border-style: dashed;
+}
+.settings-window .st-altpaste-actions {
+  display: flex;
+  justify-content: flex-start;
+  margin: 0 0 8px;
+}
+.settings-window .st-link-btn {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: 12px;
+  color: var(--accent, #0a84ff);
+  cursor: pointer;
+}
+.settings-window .st-link-btn:hover { text-decoration: underline; }
 .settings-window .st-altpaste-desc {
   white-space: nowrap;
 }
@@ -1844,31 +1907,10 @@ html[data-surface="solid"] .settings-window .st-titlebar {
 /* =========================================================
    2026-12-02 侧栏底部移除 + 背景页改卡
    1) 侧栏不再有官网入口与版本行
-   2) 背景页：5 张内置壁纸 + 纯色 + 「恢复默认背景」= 6 张卡同格
-   3) 导入区：第一格固定为「导入图片」卡，导入的图追加在它后面
+   2) 背景页：12 张内置壁纸（6 列 × 2 行），纯色卡移到导入区第一格
+   3) 导入区：第一格为「纯色」卡，第二格固定「导入图片」卡，导入的图追加在后面
    ========================================================= */
 .settings-window .st-sidebar-foot { display: none !important; }
-
-.settings-window .st-bg-reset-card {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 96px;
-  padding: 10px 12px;
-  border: 1px solid var(--ds-edge);
-  border-radius: 10px;
-  background: var(--ds-fill-control);
-  color: var(--text-1);
-  font: inherit;
-  font-size: 15px;
-  font-weight: 600;
-  cursor: pointer;
-  transition: border-color .15s ease, background .15s ease;
-}
-.settings-window .st-bg-reset-card:hover {
-  border-color: color-mix(in srgb, var(--accent, #0a84ff) 40%, var(--ds-edge));
-  background: color-mix(in srgb, var(--accent, #0a84ff) 6%, var(--ds-fill-control));
-}
 
 .settings-window .st-bg-import-grid {
   display: grid;
@@ -1946,14 +1988,13 @@ html[data-surface="solid"] .settings-window .st-titlebar {
 }
 
 /* ---------- 实色：设置页卡片改回实色面板（不在玻璃里透底色） ---------- */
-html[data-theme][data-surface="solid"] .settings-window .st-bg-reset-card,
 html[data-theme][data-surface="solid"] .settings-window .st-bg-import-card,
 html[data-theme][data-surface="solid"] .settings-window .st-bg-import-grid .st-bg-gallery-item,
 html[data-theme][data-surface="solid"] .settings-window .st-wm-card {
   background: var(--solid-panel);
   border-color: var(--solid-edge);
 }
-html[data-theme][data-surface="solid"] .settings-window .st-bg-reset-card:hover,
+html[data-theme][data-surface="solid"] .settings-window .st-bg-import-card:hover,
 html[data-theme][data-surface="solid"] .settings-window .st-bg-import-card:hover,
 html[data-theme][data-surface="solid"] .settings-window .st-wm-card:hover {
   border-color: color-mix(in srgb, var(--accent) 40%, var(--solid-edge));
@@ -1967,4 +2008,30 @@ html[data-theme][data-surface="solid"] .settings-window .st-wm-card.is-default {
 /* 资料区分区：加入分区显示白名单 */
 .settings-window .st-pane-inner[data-active="st-stash"] > #st-stash {
   display: block;
+}
+/* 智能整理组件 */
+.st-ai-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.st-ai-btn {
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--surface-material-border, rgba(70, 100, 140, .18));
+  border-radius: var(--ds-radius-control, 8px);
+  background: var(--surface-raised, rgba(255, 255, 255, .6));
+  color: var(--text-2);
+  font-size: 12px;
+  cursor: pointer;
+  transition: background .15s ease, color .15s ease;
+}
+.st-ai-btn:hover {
+  background: var(--surface-hover, rgba(0, 0, 0, .06));
+  color: var(--text-1);
+}
+.st-ai-btn.ghost {
+  border-color: transparent;
+  background: transparent;
+  color: var(--text-3, #91a29a);
 }

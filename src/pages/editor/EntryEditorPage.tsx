@@ -353,7 +353,7 @@ export default function EntryEditorPage() {
         lang = doc.lang;
         lines = doc.lines;
       } else {
-        // det/rec 路线：整图 + 归一化框重新裁剪成 dataUrl 再识别
+        // 区域刷新：按归一化框从原图裁出选区，再交给大模型识别（轻量引擎已移除）
         if (!ocrBox) {
           push("原图区域缺失，无法刷新", "err");
           return;
@@ -385,7 +385,7 @@ export default function EntryEditorPage() {
         const ctx = cv.getContext("2d");
         if (!ctx) throw new Error("无法裁剪原图");
         ctx.drawImage(img, sx, sy, sw, sh, 0, 0, sw, sh);
-        const doc = await api.ocrDataUrlDoc(cv.toDataURL("image/png"), ocrLang, id);
+        const doc = await api.ocrVlmRecognize(cv.toDataURL("image/png"), "faithful", id);
         text = doc.text;
         lang = doc.lang;
         lines = doc.lines;

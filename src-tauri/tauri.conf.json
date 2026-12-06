@@ -181,9 +181,9 @@
       "nsis"
     ],
     "resources": {
-      "resources/ocr": "ocr",
       "resources/vlm": "vlm",
-      "../InfoCard-使用说明书.html": "InfoCard-使用说明书.html"
+      "resources/textai": "textai",
+      "../infocard-guide.html": "infocard-guide.html"
     },
     "publisher": "InfoCard",
     "category": "Utility",

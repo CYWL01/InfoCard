@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { Check } from "../../lib/phosphor-icons";
+import { Check, RefreshCw } from "../../lib/phosphor-icons";
 
 /**
  * 设置页布局原语（2026-11-23 全量重构）。
@@ -163,6 +163,8 @@ export function SliderRow({
   max,
   format,
   onChange,
+  onReset,
+  resetTitle,
 }: {
   label: string;
   sub?: string;
@@ -171,6 +173,9 @@ export function SliderRow({
   max: number;
   format: (n: number) => string;
   onChange: (n: number) => void;
+  /** 传了就在数值右侧出现一键复位按钮（图标按钮） */
+  onReset?: () => void;
+  resetTitle?: string;
 }) {
   return (
     <Row label={label} sub={sub} className="st-row-slider">
@@ -183,6 +188,16 @@ export function SliderRow({
         onChange={(e) => onChange(Number(e.target.value))}
       />
       <span className="st-slider-value">{format(value)}</span>
+      {onReset ? (
+        <button
+          type="button"
+          className="st-slider-reset"
+          title={resetTitle ?? "恢复默认"}
+          onClick={onReset}
+        >
+          <RefreshCw size={13} />
+        </button>
+      ) : null}
     </Row>
   );
 }

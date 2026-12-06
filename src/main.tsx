@@ -29,6 +29,7 @@ try {
   const st = useThemeStore.getState();
   document.documentElement.setAttribute("data-theme", st.theme);
   document.documentElement.setAttribute("data-palette", st.palette === "custom" ? "liquid" : st.palette);
+  document.documentElement.setAttribute("data-logo", st.logoColor);
   document.documentElement.setAttribute("data-glass", useGlassStore.getState().skin);
   document.documentElement.setAttribute("data-surface", useSurfaceStore.getState().surface);
   document.documentElement.setAttribute("data-show-line-numbers", useEditorPrefsStore.getState().showLineNumbers ? "true" : "false");

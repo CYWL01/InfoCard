@@ -59,8 +59,8 @@ Var IcManualPending
 Function .onGUIEnd
   ${If} $IcManualPending == "1"
     IfSilent ic_manual_done
-    ${If} ${FileExists} "$INSTDIR\InfoCard-使用说明书.html"
-      ExecShell "open" "$INSTDIR\InfoCard-使用说明书.html"
+    ${If} ${FileExists} "$INSTDIR\infocard-guide.html"
+      ExecShell "open" "$INSTDIR\infocard-guide.html"
     ${EndIf}
   ${EndIf}
   ic_manual_done:

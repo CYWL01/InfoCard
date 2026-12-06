@@ -259,16 +259,7 @@ export default function PinPage() {
   const [vlmProgress, setVlmProgress] = useState<{ stage: string; progress: number } | null>(null);
   const vlmDocRef = useRef<OcrPayload | null>(null);
   const vlmPathRef = useRef<string>("");
-  /** 图上可选文本层：VLM 文本按行对齐到 det 检测框，用户可直接框选复制 */
-  /** 可选文本层：坐标为相对图片显示尺寸的百分比（0–100），fontPct 由 det 框高度自适应 */
-  const [textLayer, setTextLayer] = useState<{
-    text: string;
-    left: number;
-    top: number;
-    width: number;
-    height: number;
-    fontPct: number;
-  }[]>([]);
+  /** 图上可选文本层已随轻量检测引擎一并下线（大模型不返回坐标），这里只保留文字输入草稿。 */
   const [textDraft, setTextDraft] = useState<{ x: number; y: number; value: string } | null>(null);
   /** Esc 取消文字输入时置位，避免随后 blur 又把它提交 */
   const textCancelRef = useRef(false);
@@ -532,51 +523,6 @@ export default function PinPage() {
     shrinkDock();
   }, [resetAnnotationState, shrinkDock]);
 
-  /** 用 det 框 + VLM 文本构建图上可选文本层（det 只负责定位，文本全来自大模型）。 */
-  const buildTextLayer = useCallback(async (path: string, doc: OcrDoc) => {
-    try {
-      const res = await fetch(toLocalUrl(path));
-      const blob = await res.blob();
-      const dataUrl = await new Promise<string>((resolve, reject) => {
-        const fr = new FileReader();
-        fr.onload = () => resolve(String(fr.result));
-        fr.onerror = () => reject(fr.error);
-        fr.readAsDataURL(blob);
-      });
-      const boxes = await api.ocrDetBoxes(dataUrl);
-      if (!boxes.length || !doc.text) return;
-      const el = baseImgRef.current;
-      const natW = el?.naturalWidth ?? 0;
-      const natH = el?.naturalHeight ?? 0;
-      if (!natW || !natH) return;
-      // VLM 文本按行拆分，去掉 Markdown 语法标记，按阅读顺序对齐到 det 框
-      const rawLines = doc.text
-        .split(/\r?\n/)
-        .filter((l) => !/^\s*```/.test(l)) // 去掉 Markdown 代码围栏
-        .map((l) => l.replace(/^\s*[|#>\-*]+\s*/, "").replace(/\s*\|\s*$/, "").trim())
-        .filter(Boolean);
-      if (!rawLines.length) return;
-      // 百分比归一化：det 框是物理像素，直接按 natW/natH 归一化，与识别时刻 scale / 窗口缩放无关
-      const minBoxPx = 8; // 框过小（物理像素 < 8）视为对齐失败，不渲染
-      const layer = boxes
-        .map((b, i) => ({ b, text: rawLines[i] ?? "" }))
-        .filter(({ b, text }) => !!text && b.w >= minBoxPx && b.h >= minBoxPx)
-        .map(({ b, text }) => ({
-          text,
-          left: (b.x / natW) * 100,
-          top: (b.y / natH) * 100,
-          width: (b.w / natW) * 100,
-          height: (b.h / natH) * 100,
-          // 字号按框高自适应：框高占图片高度的百分比 × 78%（避免撑满）
-          fontPct: (b.h / natH) * 78,
-        }));
-      setTextLayer(layer);
-    } catch {
-      // 文本层构建失败：补兜底提示（不再静默吞错）
-      showStatus(L("文字层定位失败", "Text layer alignment failed"));
-    }
-  }, [showStatus, L]);
-
   /** 大模型 OCR：静默识别当前贴图，结果缓存；同一张图不重复识别。返回缓存或新结果。 */
   const runVlm = useCallback(
     async (openWindow: boolean): Promise<OcrPayload | null> => {
@@ -599,8 +545,6 @@ export default function PinPage() {
         vlmPathRef.current = path;
         setVlmDoc(payload);
         if (openWindow) await api.ocrOpenResult(payload);
-        // 命中缓存仍需按当前图重跑 det 重建文本层（VLM lines 恒空）
-        void buildTextLayer(path, payload.doc);
         return payload;
       }
       if (vlmBusy) return vlmDocRef.current;
@@ -627,8 +571,6 @@ export default function PinPage() {
         if (openWindow && doc.text) await api.ocrOpenResult(payload);
         // 仅成功且非空才写缓存（取消 / 报错不污染）
         if (doc.text) await writeCache(cacheKey, payload, "vlm");
-        // 后台补建图上可选文本层（不阻塞窗口显示）
-        void buildTextLayer(path, doc);
         return payload;
       } catch (e) {
         if (openWindow) showStatus(`OCR 识别失败：${String(e)}`);
@@ -638,7 +580,7 @@ export default function PinPage() {
         setVlmProgress(null);
       }
     },
-    [info, vlmBusy, showStatus, buildTextLayer],
+    [info, vlmBusy, showStatus],
   );
 
   /** 贴图加载完成（info.path 变化）后自动后台识别一次，不弹窗。 */
@@ -674,8 +616,7 @@ export default function PinPage() {
       vlmDocRef.current = null;
       vlmPathRef.current = "";
       setVlmDoc(null);
-      setTextLayer([]);
-      // 若当前贴图有 OCR 结果，后台按新缓存重跑 det 重建文本层
+      // 缓存被清：若当前贴图有 OCR 结果，后台重新识别一次
       const path = info?.path ?? "";
       if (path) void runVlmRef.current(false);
     }).then((f) => (un = f));
@@ -1571,8 +1512,8 @@ export default function PinPage() {
         if (cached && isUsableDoc(cached)) {
           doc = cached.doc;
         } else {
-          doc = await api.ocrDataUrlDoc(data, "auto", requestId);
-          if (doc.text) await writeCache(cacheKey, { doc, sourceRef, box }, "det-rec");
+          doc = await api.ocrVlmRecognize(data, "faithful", requestId);
+          if (doc.text) await writeCache(cacheKey, { doc, sourceRef, box }, "vlm");
         }
         await api.ocrOpenResult({ doc, sourceRef, cacheKey, box, requestId });
         showStatus(L(`已识别 ${doc.lines.length} 行`, `Recognized ${doc.lines.length} lines`));
@@ -1937,34 +1878,6 @@ export default function PinPage() {
           />
         ) : (
           <div className="pin-error">{loadError ? "贴图加载失败" : "…"}</div>
-        )}
-        {!annotating && textLayer.length > 0 && (
-          <div className="pin-text-layer" aria-label="可选文字层">
-            {textLayer.map((ln, i) => (
-              <span
-                key={i}
-                className="pin-text-line"
-                style={{
-                  left: `${ln.left}%`,
-                  top: `${ln.top}%`,
-                  width: `${ln.width}%`,
-                  height: `${ln.height}%`,
-                  fontSize: `${ln.fontPct}cqh`,
-                }}
-                title={ln.text}
-                onClick={() => {
-                  // 划选优先：选区非空时不整行复制，交给划选复制
-                  const sel = window.getSelection()?.toString() ?? "";
-                  if (sel.trim()) return;
-                  void api.ocrCopyText(ln.text)
-                    .then(() => showStatus(L("已复制该行文字", "Line copied")))
-                    .catch((e) => showStatus(String(e)));
-                }}
-              >
-                {ln.text}
-              </span>
-            ))}
-          </div>
         )}
         {vlmBusy && vlmProgress && (
           <div className="pin-vlm-progress" title="大模型 OCR 识别中">

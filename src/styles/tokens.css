@@ -432,16 +432,21 @@ html[data-theme][data-palette] {
    Tokens from Style Atlas: liquid-surface .54 / blur 20px /
    outline white .8 / radius 30 / glow #86BBFF
    ========================================================= */
-/* 7 套主题色共享同一套中性玻璃/背景配方，仅强调色族不同（见文件末尾各色覆盖块）。
+/* 12 套主题色共享同一套中性玻璃/背景配方，仅强调色族不同（见文件末尾各色覆盖块）。
    liquid 为 macOS 系统蓝默认；mint/apricot/twilight/forest/graphite/cinnabar 复用本配方。 */
 html[data-theme="light"]:is(
   [data-palette="liquid"],
-  [data-palette="mint"],
-  [data-palette="apricot"],
-  [data-palette="twilight"],
+  [data-palette="amber"],
+  [data-palette="olive"],
   [data-palette="forest"],
+  [data-palette="mint"],
+  [data-palette="twilight"],
+  [data-palette="orchid"],
+  [data-palette="cinnabar"],
+  [data-palette="apricot"],
+  [data-palette="coolgray"],
   [data-palette="graphite"],
-  [data-palette="cinnabar"]
+  [data-palette="charcoal"]
 ) {
   color-scheme: light;
   --bg: #EFEBE6;
@@ -497,12 +502,17 @@ html[data-theme="light"]:is(
 
 html[data-theme="dark"]:is(
   [data-palette="liquid"],
-  [data-palette="mint"],
-  [data-palette="apricot"],
-  [data-palette="twilight"],
+  [data-palette="amber"],
+  [data-palette="olive"],
   [data-palette="forest"],
+  [data-palette="mint"],
+  [data-palette="twilight"],
+  [data-palette="orchid"],
+  [data-palette="cinnabar"],
+  [data-palette="apricot"],
+  [data-palette="coolgray"],
   [data-palette="graphite"],
-  [data-palette="cinnabar"]
+  [data-palette="charcoal"]
 ) {
   color-scheme: dark;
   --bg: #14161C;
@@ -586,11 +596,13 @@ html[data-theme="dark"] {
   --bg-scrim: rgba(10, 12, 16, .50);
 }
 
-/* 真玻璃档：7 套主题色统一（透出底图，文字容器用 --glass-solid） */
+/* 真玻璃档：12 套主题色统一（透出底图，文字容器用 --glass-solid） */
 html[data-theme="light"]:is(
   [data-palette="liquid"], [data-palette="mint"], [data-palette="apricot"],
   [data-palette="twilight"], [data-palette="forest"], [data-palette="graphite"],
-  [data-palette="cinnabar"]
+  [data-palette="cinnabar"],
+  [data-palette="amber"], [data-palette="olive"], [data-palette="orchid"],
+  [data-palette="coolgray"], [data-palette="charcoal"]
 ) {
   --glass: rgba(255, 255, 255, .44);
   --glass-border: rgba(255, 255, 255, .68);
@@ -600,7 +612,9 @@ html[data-theme="light"]:is(
 html[data-theme="dark"]:is(
   [data-palette="liquid"], [data-palette="mint"], [data-palette="apricot"],
   [data-palette="twilight"], [data-palette="forest"], [data-palette="graphite"],
-  [data-palette="cinnabar"]
+  [data-palette="cinnabar"],
+  [data-palette="amber"], [data-palette="olive"], [data-palette="orchid"],
+  [data-palette="coolgray"], [data-palette="charcoal"]
 ) {
   --glass: rgba(255, 255, 255, .15);
   --glass-border: rgba(207, 239, 255, .26);
@@ -946,6 +960,121 @@ html[data-theme="dark"][data-palette="cinnabar"] {
   --accent-text: #2A0B09; --active-bg: #F2706A; --active-fg: #2A0B09;
   --glow-gold: rgba(242, 112, 106, .6); --glow-jade: rgba(232, 185, 107, .38);
   --brand-a: #F99B95; --brand-b: #C8352E; --brand-fg: #2A0B09; --brand-c: #E8B96B; --brand-dot: #E8B96B;
+}
+
+/* ---- 琥珀金 amber：低饱和琥珀金 + 麦穗黄，对应麦纸壁纸 ---- */
+html[data-theme="light"][data-palette="amber"] {
+  --gold: #96650F; --gold-rgb: 150, 101, 15; --gold-soft: #B58526;
+  --jade: #96650F; --jade-rgb: 150, 101, 15; --jade-hover: #7A520B;
+  --accent: var(--gold); --accent-rgb: var(--gold-rgb);
+  --accent-grad: linear-gradient(135deg, #C6992E 0%, #96650F 100%);
+  --accent-text: #FFFFFF; --active-bg: #7A520B; --active-fg: #FFFFFF;
+  --border-strong: rgba(150, 101, 15, .55);
+  --shadow-brand: 0 14px 34px -16px rgba(150, 101, 15, .58), 0 2px 8px rgba(43, 31, 12, .08);
+  --glow-gold: rgba(198, 153, 46, .52); --glow-jade: rgba(217, 169, 63, .42);
+  --scrollbar-hover: rgba(150, 101, 15, .55);
+  --brand-a: #F7EDD5; --brand-b: #96650F; --brand-fg: #FFFFFF; --brand-c: #D9A93F; --brand-dot: #C6992E;
+}
+html[data-theme="dark"][data-palette="amber"] {
+  --gold: #E0AE52; --gold-rgb: 224, 174, 82; --gold-soft: #EFC77F;
+  --jade: #E0AE52; --jade-rgb: 224, 174, 82; --jade-hover: #96650F;
+  --accent: var(--gold); --accent-rgb: var(--gold-rgb);
+  --accent-grad: linear-gradient(135deg, #EFC77F 0%, #E0AE52 100%);
+  --accent-text: #2A1C05; --active-bg: #E0AE52; --active-fg: #2A1C05;
+  --glow-gold: rgba(224, 174, 82, .58); --glow-jade: rgba(217, 169, 63, .36);
+  --brand-a: #EFC77F; --brand-b: #96650F; --brand-fg: #2A1C05; --brand-c: #D9A93F; --brand-dot: #D9A93F;
+}
+
+/* ---- 橄榄绿 olive：沉稳橄榄绿 + 草叶黄，对应橄榄园壁纸 ---- */
+html[data-theme="light"][data-palette="olive"] {
+  --gold: #4E6B2A; --gold-rgb: 78, 107, 42; --gold-soft: #6B8A3E;
+  --jade: #4E6B2A; --jade-rgb: 78, 107, 42; --jade-hover: #3C5520;
+  --accent: var(--gold); --accent-rgb: var(--gold-rgb);
+  --accent-grad: linear-gradient(135deg, #7FA24A 0%, #4E6B2A 100%);
+  --accent-text: #FFFFFF; --active-bg: #3C5520; --active-fg: #FFFFFF;
+  --border-strong: rgba(78, 107, 42, .55);
+  --shadow-brand: 0 14px 34px -16px rgba(78, 107, 42, .58), 0 2px 8px rgba(26, 34, 16, .08);
+  --glow-gold: rgba(127, 162, 74, .52); --glow-jade: rgba(169, 196, 107, .42);
+  --scrollbar-hover: rgba(78, 107, 42, .55);
+  --brand-a: #EDF1DA; --brand-b: #4E6B2A; --brand-fg: #FFFFFF; --brand-c: #A9C46B; --brand-dot: #7FA24A;
+}
+html[data-theme="dark"][data-palette="olive"] {
+  --gold: #A9C46B; --gold-rgb: 169, 196, 107; --gold-soft: #C2D68C;
+  --jade: #A9C46B; --jade-rgb: 169, 196, 107; --jade-hover: #4E6B2A;
+  --accent: var(--gold); --accent-rgb: var(--gold-rgb);
+  --accent-grad: linear-gradient(135deg, #C2D68C 0%, #A9C46B 100%);
+  --accent-text: #131D07; --active-bg: #A9C46B; --active-fg: #131D07;
+  --glow-gold: rgba(169, 196, 107, .58); --glow-jade: rgba(169, 196, 107, .36);
+  --brand-a: #C2D68C; --brand-b: #4E6B2A; --brand-fg: #131D07; --brand-c: #A9C46B; --brand-dot: #A9C46B;
+}
+
+/* ---- 藕荷紫 orchid：柔雾藕荷紫 + 淡粉，对应藕荷壁纸 ---- */
+html[data-theme="light"][data-palette="orchid"] {
+  --gold: #8E3F78; --gold-rgb: 142, 63, 120; --gold-soft: #AC5C95;
+  --jade: #8E3F78; --jade-rgb: 142, 63, 120; --jade-hover: #73305F;
+  --accent: var(--gold); --accent-rgb: var(--gold-rgb);
+  --accent-grad: linear-gradient(135deg, #BE6BA6 0%, #8E3F78 100%);
+  --accent-text: #FFFFFF; --active-bg: #73305F; --active-fg: #FFFFFF;
+  --border-strong: rgba(142, 63, 120, .55);
+  --shadow-brand: 0 14px 34px -16px rgba(142, 63, 120, .58), 0 2px 8px rgba(40, 18, 34, .08);
+  --glow-gold: rgba(190, 107, 166, .52); --glow-jade: rgba(208, 143, 190, .42);
+  --scrollbar-hover: rgba(142, 63, 120, .55);
+  --brand-a: #F4E7F0; --brand-b: #8E3F78; --brand-fg: #FFFFFF; --brand-c: #D08FBE; --brand-dot: #BE6BA6;
+}
+html[data-theme="dark"][data-palette="orchid"] {
+  --gold: #D08FBE; --gold-rgb: 208, 143, 190; --gold-soft: #E3B0D4;
+  --jade: #D08FBE; --jade-rgb: 208, 143, 190; --jade-hover: #8E3F78;
+  --accent: var(--gold); --accent-rgb: var(--gold-rgb);
+  --accent-grad: linear-gradient(135deg, #E3B0D4 0%, #D08FBE 100%);
+  --accent-text: #2A0E23; --active-bg: #D08FBE; --active-fg: #2A0E23;
+  --glow-gold: rgba(208, 143, 190, .58); --glow-jade: rgba(208, 143, 190, .36);
+  --brand-a: #E3B0D4; --brand-b: #8E3F78; --brand-fg: #2A0E23; --brand-c: #D08FBE; --brand-dot: #D08FBE;
+}
+
+/* ---- 冷灰 coolgray：冷调石板灰 + 冰蓝，对应石灰雾壁纸 ---- */
+html[data-theme="light"][data-palette="coolgray"] {
+  --gold: #4A5A66; --gold-rgb: 74, 90, 102; --gold-soft: #68798A;
+  --jade: #4A5A66; --jade-rgb: 74, 90, 102; --jade-hover: #3A4854;
+  --accent: var(--gold); --accent-rgb: var(--gold-rgb);
+  --accent-grad: linear-gradient(135deg, #7B8D9C 0%, #4A5A66 100%);
+  --accent-text: #FFFFFF; --active-bg: #3A4854; --active-fg: #FFFFFF;
+  --border-strong: rgba(74, 90, 102, .55);
+  --shadow-brand: 0 14px 34px -16px rgba(74, 90, 102, .52), 0 2px 8px rgba(22, 28, 34, .08);
+  --glow-gold: rgba(123, 141, 156, .5); --glow-jade: rgba(168, 186, 198, .42);
+  --scrollbar-hover: rgba(74, 90, 102, .55);
+  --brand-a: #E9EEF2; --brand-b: #4A5A66; --brand-fg: #FFFFFF; --brand-c: #A8BAC6; --brand-dot: #7B8D9C;
+}
+html[data-theme="dark"][data-palette="coolgray"] {
+  --gold: #A8BAC6; --gold-rgb: 168, 186, 198; --gold-soft: #C3D1DA;
+  --jade: #A8BAC6; --jade-rgb: 168, 186, 198; --jade-hover: #4A5A66;
+  --accent: var(--gold); --accent-rgb: var(--gold-rgb);
+  --accent-grad: linear-gradient(135deg, #C3D1DA 0%, #A8BAC6 100%);
+  --accent-text: #141B21; --active-bg: #A8BAC6; --active-fg: #141B21;
+  --glow-gold: rgba(168, 186, 198, .55); --glow-jade: rgba(168, 186, 198, .34);
+  --brand-a: #C3D1DA; --brand-b: #4A5A66; --brand-fg: #141B21; --brand-c: #A8BAC6; --brand-dot: #A8BAC6;
+}
+
+/* ---- 炭黑 charcoal：近黑炭灰 + 冷银，对应月白壁纸 ---- */
+html[data-theme="light"][data-palette="charcoal"] {
+  --gold: #2E3238; --gold-rgb: 46, 50, 56; --gold-soft: #4A5058;
+  --jade: #2E3238; --jade-rgb: 46, 50, 56; --jade-hover: #1C1F23;
+  --accent: var(--gold); --accent-rgb: var(--gold-rgb);
+  --accent-grad: linear-gradient(135deg, #565D66 0%, #2E3238 100%);
+  --accent-text: #FFFFFF; --active-bg: #1C1F23; --active-fg: #FFFFFF;
+  --border-strong: rgba(46, 50, 56, .55);
+  --shadow-brand: 0 14px 34px -16px rgba(46, 50, 56, .5), 0 2px 8px rgba(18, 20, 24, .08);
+  --glow-gold: rgba(86, 93, 102, .45); --glow-jade: rgba(195, 202, 210, .4);
+  --scrollbar-hover: rgba(46, 50, 56, .55);
+  --brand-a: #E6E8EA; --brand-b: #2E3238; --brand-fg: #FFFFFF; --brand-c: #C3CAD2; --brand-dot: #565D66;
+}
+html[data-theme="dark"][data-palette="charcoal"] {
+  --gold: #C3CAD2; --gold-rgb: 195, 202, 210; --gold-soft: #DCE1E6;
+  --jade: #C3CAD2; --jade-rgb: 195, 202, 210; --jade-hover: #2E3238;
+  --accent: var(--gold); --accent-rgb: var(--gold-rgb);
+  --accent-grad: linear-gradient(135deg, #DCE1E6 0%, #C3CAD2 100%);
+  --accent-text: #16181B; --active-bg: #C3CAD2; --active-fg: #16181B;
+  --glow-gold: rgba(195, 202, 210, .5); --glow-jade: rgba(195, 202, 210, .3);
+  --brand-a: #DCE1E6; --brand-b: #2E3238; --brand-fg: #16181B; --brand-c: #C3CAD2; --brand-dot: #C3CAD2;
 }
 
 /* =========================================================

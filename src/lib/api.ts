@@ -175,6 +175,12 @@ export const api = {
   importBackup: (json: string) => invoke<ImportResult>("import_backup", { json }),
 
   listBackgrounds: () => invoke<BackgroundList>("list_backgrounds"),
+  /** 从背景图提取 5 色配色（后端解码，绕开 asset 协议的同源限制） */
+  extractPalette: (path: string) =>
+    invoke<{ primary: string; secondary: string; background: string; glass: string; text: string }>(
+      "extract_palette",
+      { path }
+    ),
   selectBackground: (id: string, version: number) => invoke<void>("select_background", { id, version }),
   deleteBackground: (id: string, version: number) => invoke<void>("delete_background", { id, version }),
   renameBackground: (id: string, name: string) => invoke<void>("rename_background", { id, name }),
@@ -245,6 +251,9 @@ export const api = {
     kind: "shot" | "show" | "stash" | "card" | "cardwide" | "altpaste",
     enabled: boolean
   ) => invoke<void>("set_hotkey_enabled", { kind, enabled }),
+  /** 写入 Alt+数字快速粘贴的 10 个键位（空字符串 = 该位停用） */
+  setAltPasteKeys: (keys: string[], enabled: boolean) =>
+    invoke<void>("set_alt_paste_keys", { keys, enabled }),
   /** 把当前可见列表（含筛选）的 id 顺序同步给后端，Alt+1~Alt+0 按它定位 */
   setPasteOrder: (ids: number[]) => invoke<void>("set_paste_order", { ids }),
   setHotkeysSuspended: (v: boolean) => invoke<void>("set_hotkeys_suspended", { v }),
@@ -257,20 +266,11 @@ export const api = {
   openManual: () => invoke<void>("open_manual"),
   getImageEdgeColor: (path: string) => invoke<string>("get_image_edge_color", { path }),
   getAllTags: () => invoke<[string, number][]>("get_all_tags"),
-  ocrImagePath: (path: string, lang?: string) => invoke<string>("ocr_image_path", { path, lang }),
-  /** R7：结构化识别图片文件（不写剪贴板）；requestId 用于前端按请求过滤进度 */
-  ocrImageDoc: (path: string, lang?: string, requestId?: string) =>
-    invoke<import("../types").OcrDoc>("ocr_image_doc", { path, lang, request_id: requestId ?? null }),
-  /** R7：结构化识别 data URL（截图框选 / 贴图标注 OCR） */
-  ocrDataUrlDoc: (data: string, lang?: string, requestId?: string) =>
-    invoke<import("../types").OcrDoc>("ocr_data_url_doc", { data, lang, request_id: requestId ?? null }),
   /** R7：打开/唤醒 OCR 结果窗口并投递结果（新旧载荷联合类型） */
   ocrOpenResult: (payload: OcrDelivery) =>
     invoke<void>("ocr_open_result", { doc: JSON.stringify(payload) }),
   /** R7：结果窗口拉取投递内容（读取即清空） */
   ocrTakeResult: () => invoke<string | null>("ocr_take_result"),
-  ocrLangs: () => invoke<string[]>("ocr_langs"),
-  ocrCancel: () => invoke<void>("ocr_cancel").catch(() => {}),
   /** VLM 大模型 OCR（Xiaomi-OCR-0，本地离线）：source 为文件路径或 data URL；requestId 用于过滤进度 */
   ocrVlmRecognize: (
     source: string,
@@ -287,11 +287,20 @@ export const api = {
   ocrCacheStats: () => invoke<{ entries: number; sourceBytes: number }>("ocr_cache_stats"),
   /** 截图原图落盘到缓存目录，返回可持久化路径（供刷新源图使用） */
   saveOcrSourceImage: (dataUrl: string) => invoke<string>("save_ocr_source_image", { data_url: dataUrl }),
-  /** 仅取文字行坐标（det 定位，不认字），供贴图可选文本层使用 */
-  ocrDetBoxes: (data: string) =>
-    invoke<import("../types").OcrLine[]>("ocr_det_boxes", { data }),
   ocrVlmStatus: () => invoke<boolean>("ocr_vlm_status"),
   ocrVlmCancel: () => invoke<void>("ocr_vlm_cancel").catch(() => {}),
+  /** 智能整理组件状态（是否已选模型 / 引擎是否在跑） */
+  textAiStatus: () =>
+    invoke<{ installed: boolean; running: boolean; model: string; model_mb: number; builtin: boolean }>(
+      "text_ai_status",
+    ),
+  /** 指定本地 GGUF 模型（null = 清除） */
+  textAiSetModel: (path: string | null) =>
+    invoke<void>("text_ai_set_model", { path }),
+  /** 把文本整理成结构化 JSON 字符串（前端再解析校验） */
+  textAiStructurize: (text: string) =>
+    invoke<string>("text_ai_structurize", { text }),
+  textAiUnload: () => invoke<void>("text_ai_unload").catch(() => {}),
   ocrCopyText: (text: string) => invoke<void>("ocr_copy_text", { text }),
   /** 按格式写剪贴板：plain 纯文本 / html 富文本（表格自动分列） */
   ocrCopyRich: (plain: string, html: string) =>
@@ -387,6 +396,18 @@ export const saveBackgroundImage = (data_b64: string, ext: string, version: numb
 
 export const clearBackgroundImage = (version: number) =>
   invoke<void>("clear_background_image", { version });
+
+/** 从背景图提取 5 色配色（后端解码，绕开 asset 协议的同源限制） */
+export interface ExtractedPalette {
+  primary: string;
+  secondary: string;
+  background: string;
+  glass: string;
+  text: string;
+}
+
+export const extractPalette = (path: string) =>
+  invoke<ExtractedPalette>("extract_palette", { path });
 
 /** 编辑器插图：落盘到 images 目录，返回相对 key */
 export const saveEditorImage = (dataB64: string, ext: string) =>

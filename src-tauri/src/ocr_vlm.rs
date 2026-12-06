@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 
 use tauri::{Emitter, Manager};
 
-use crate::ocr::OcrDoc;
+use crate::ocr_common::OcrDoc;
 
 const HOST: &str = "127.0.0.1";
 const PORT: u16 = 18765;

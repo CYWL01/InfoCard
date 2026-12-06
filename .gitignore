@@ -33,9 +33,14 @@ dist-old*/
 src-tauri/resources/ocr/*.onnx
 src-tauri/resources/vlm/models/*.gguf
 src-tauri/resources/vlm/bin/*
+src-tauri/resources/textai/models/*.gguf
 !src-tauri/resources/ocr/.gitkeep
 !src-tauri/resources/vlm/bin/.gitkeep
 !src-tauri/resources/vlm/models/.gitkeep
+!src-tauri/resources/textai/models/.gitkeep
+
+# Inno Setup 产物
+dist-installer/
 
 # ---------------------------------------------------------------------------
 # 运行时数据与用户内容

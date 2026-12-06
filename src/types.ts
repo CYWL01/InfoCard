@@ -73,6 +73,8 @@ export interface Settings {
   autohide: boolean;
   winv_takeover: boolean;
   ocr_lang: string;
+  /** 智能整理所用本地 GGUF 模型路径（空 = 未安装组件） */
+  text_ai_model?: string;
   autostart: boolean;
   /** 默认水印资源 id（截图与贴图共用；空字符串 = 内置 InfoCard） */
   default_watermark_id: string;
@@ -93,6 +95,9 @@ export interface Settings {
   card_shortcut_enabled: boolean;
   card_wide_shortcut: string;
   card_wide_shortcut_enabled: boolean;
+  /** Alt+数字快速粘贴：10 个键位（第 1~10 条），空字符串 = 该位停用 */
+  alt_paste_keys?: string[];
+  alt_paste_enabled?: boolean;
 }
 
 export interface ShotInit {

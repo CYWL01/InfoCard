@@ -35,11 +35,11 @@ import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { blobToBase64 } from "../../lib/ocr-export";
 import { refreshSettings, useClipboardStore } from "../../store/clipboard";
 import { useI18nStore } from "../../store/i18n";
-import { PALETTES, useThemeStore, type Palette, type Theme } from "../../store/theme";
+import { PALETTES, useThemeStore, type LogoColor, type Palette, type Theme } from "../../store/theme";
 import { useGlassStore, type GlassSkin } from "../../store/glass";
 import { useSurfaceStore, type Surface } from "../../store/surface";
 import { useEditorPrefsStore } from "../../store/editorPrefs";
-import { BG_PRESETS, useBackgroundStore } from "../../store/background";
+import { BG_DEFAULTS, BG_PRESETS, useBackgroundStore } from "../../store/background";
 import { CUSTOM_DEFAULTS, useCustomStore, type CustomPalette } from "../../store/custom";
 import { useToastStore } from "../../store/toast";
 import type { BackgroundAsset, BackupStats, Settings, WatermarkAsset } from "../../types";
@@ -173,12 +173,20 @@ async function prepareBackgroundImage(f: File): Promise<{ dataB64: string; ext: 
   return { dataB64: await fileToBase64(f), ext };
 }
 
+/** 快速粘贴默认键位：第 1~9 条 Alt+1…Alt+9，第 10 条 Alt+0 */
+const DEFAULT_ALT_KEYS = ["Alt+1", "Alt+2", "Alt+3", "Alt+4", "Alt+5", "Alt+6", "Alt+7", "Alt+8", "Alt+9", "Alt+0"];
+
+/** 可录制的快捷键目标；alt0…alt9 对应快速粘贴的第 1~10 条 */
+type RecTarget = "shot" | "show" | "stash" | "card" | "cardwide" | `alt${number}`;
+
 export default function SettingsPage() {
   const t = useI18nStore((s) => s.t);
   const theme = useThemeStore((s) => s.theme);
   const setTheme = useThemeStore((s) => s.setTheme);
   const palette = useThemeStore((s) => s.palette);
   const setPalette = useThemeStore((s) => s.setPalette);
+  const logoColor = useThemeStore((s) => s.logoColor);
+  const setLogoColor = useThemeStore((s) => s.setLogoColor);
   const glass = useGlassStore();
   const surface = useSurfaceStore((s) => s.surface);
   const setSurface = useSurfaceStore((s) => s.setSurface);
@@ -255,7 +263,15 @@ export default function SettingsPage() {
           const version = Date.now();
           bg.patch({ kind: "image", imagePath: lastPath, version });
           await loadGallery();
-          push(`已添加 ${added} 张背景图，已设为当前`);
+          // 导入图即时取一套主色配色，用户之后仍可在外观里自行改。
+          try {
+            const p = await api.extractPalette(lastPath);
+            custom.patch(p);
+            setPalette("custom");
+            push(`已添加 ${added} 张背景图，已按图片自动配色`);
+          } catch {
+            push(`已添加 ${added} 张背景图，已设为当前`);
+          }
         }
       } catch (err) {
         push(String(err), "err");
@@ -263,7 +279,7 @@ export default function SettingsPage() {
         setBgImporting(false);
       }
     },
-    [bg, bgImporting, push, loadGallery]
+    [bg, bgImporting, push, loadGallery, custom, setPalette]
   );
 
   const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
@@ -279,6 +295,8 @@ export default function SettingsPage() {
     infocard_wide: "default",
   });
   const [vlmReady, setVlmReady] = useState(false);
+  // 智能整理组件：{installed, running, model, model_mb}
+  const [aiStatus, setAiStatus] = useState<{ installed: boolean; running: boolean; model: string; model_mb: number; builtin: boolean } | null>(null);
   const [confirmClear, setConfirmClear] = useState(false);
   const [busy, setBusy] = useState(false);
   const [backupOptions, setBackupOptions] = useState({ entries: true, cards: true, watermarks: true, background: true, stash: true });
@@ -301,11 +319,13 @@ export default function SettingsPage() {
   const [stashKey, setStashKey] = useState("Win+W");
   const [cardKey, setCardKey] = useState("Alt+W");
   const [cardWideKey, setCardWideKey] = useState("Alt+E");
-  const [recording, setRecording] = useState<null | "shot" | "show" | "stash" | "card" | "cardwide">(null);
+  const [recording, setRecording] = useState<RecTarget | null>(null);
   /** 热键启用开关：show（剪贴板）复用 settings.winv_takeover，其余独立存 */
   const [hkOn, setHkOn] = useState({ shot: true, stash: true, card: true, cardwide: true, altpaste: false });
+  /** Alt+数字快速粘贴的 10 个键位（第 1~10 条） */
+  const [altKeys, setAltKeys] = useState<string[]>(DEFAULT_ALT_KEYS);
   const pendingShortcutRef = useRef<{ shot: string; show: string } | null>(null);
-  const recordingRef = useRef<null | "shot" | "show" | "stash" | "card" | "cardwide">(null);
+  const recordingRef = useRef<RecTarget | null>(null);
 
   // 界面只保留中文
   const L = useCallback((zh: string, _en?: string) => zh, []);
@@ -392,6 +412,59 @@ export default function SettingsPage() {
     },
     [push, cardKey, cardWideKey, conflictOf],
   );
+
+  /** 冲突检查：5 个全局热键 + 其余快速粘贴键位 */
+  const altConflictOf = useCallback(
+    (combo: string, index: number): string | null => {
+      if (!combo) return null;
+      const globals: [string, string][] = [
+        ["区域截图", shotKey],
+        ["唤出剪贴板", showKey],
+        ["打开资料夹", stashKey],
+        ["打开信息卡片（窄版）", cardKey],
+        ["打开信息卡片（宽版）", cardWideKey],
+      ];
+      for (const [label, key] of globals) {
+        if (key === combo) return label;
+      }
+      for (let i = 0; i < altKeys.length; i++) {
+        if (i !== index && altKeys[i] === combo) return `快速粘贴 第 ${i + 1} 条`;
+      }
+      return null;
+    },
+    [shotKey, showKey, stashKey, cardKey, cardWideKey, altKeys]
+  );
+
+  /** 写入快速粘贴的某个键位；combo 为空表示停用该位 */
+  const saveAltKey = useCallback(
+    (index: number, combo: string) => {
+      const taken = altConflictOf(combo, index);
+      if (taken) {
+        push(`该组合已被「${taken}」占用`, "err");
+        return;
+      }
+      const prev = altKeys;
+      const next = [...altKeys];
+      next[index] = combo;
+      setAltKeys(next);
+      push(combo ? `第 ${index + 1} 条已改为 ${combo}` : `第 ${index + 1} 条已停用`);
+      void api.setAltPasteKeys(next, hkOn.altpaste).catch((e) => {
+        setAltKeys(prev);
+        push(String(e), "err");
+      });
+    },
+    [altKeys, altConflictOf, push, hkOn.altpaste]
+  );
+
+  const resetAltKeys = useCallback(() => {
+    const prev = altKeys;
+    setAltKeys(DEFAULT_ALT_KEYS);
+    push("快速粘贴按键已恢复默认");
+    void api.setAltPasteKeys(DEFAULT_ALT_KEYS, hkOn.altpaste).catch((e) => {
+      setAltKeys(prev);
+      push(String(e), "err");
+    });
+  }, [altKeys, push, hkOn.altpaste]);
 
   useEffect(() => {
     void api.getLastExportAt().then(setLastExportAt).catch(() => {});
@@ -488,6 +561,12 @@ export default function SettingsPage() {
       else if (k.length === 1) k = k.toUpperCase();
       else if (!/^F([1-9]|1[0-2])$/.test(k) && !["Tab", "Enter", "Backspace", "Escape"].includes(k)) return;
       if (k === "Escape") k = "Esc";
+      // 快速粘贴键位允许单独按 Backspace 清空（其余组合必须有修饰键）
+      if (recording.startsWith("alt") && k === "Backspace") {
+        saveAltKey(Number(recording.slice(3)), "");
+        setRecording(null);
+        return;
+      }
       if (parts.length === 0 && !/^F([1-9]|1[0-2])$/.test(k)) {
         push("请加上 Ctrl / Alt / Shift / Win，或使用 F1–F12", "err");
         setRecording(null);
@@ -497,19 +576,29 @@ export default function SettingsPage() {
       const combo = parts.join("+");
       const which = recording;
       setRecording(null);
+      if (which.startsWith("alt")) {
+        const idx = Number(which.slice(3));
+        // 录到 Backspace 视为清空该位
+        saveAltKey(idx, k === "Backspace" ? "" : combo);
+        return;
+      }
       if (which === "stash") saveStashShortcut(combo);
       else if (which === "card" || which === "cardwide") saveCardShortcut(which, combo);
       else void saveShortcut(which as "shot" | "show", combo);
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [recording, shotKey, showKey, stashKey, cardKey, cardWideKey, saveShortcut, saveStashShortcut, saveCardShortcut]);
+  }, [recording, shotKey, showKey, stashKey, cardKey, cardWideKey, saveShortcut, saveStashShortcut, saveCardShortcut, saveAltKey]);
 
   // 读取设置 + OCR 引擎状态
   const load = useCallback(async () => {
     try {
       const cfg = await api.getSettings();
       setSettings(cfg);
+      if (Array.isArray(cfg.alt_paste_keys) && cfg.alt_paste_keys.length > 0) {
+        const keys = DEFAULT_ALT_KEYS.map((d, i) => cfg.alt_paste_keys?.[i] ?? d);
+        setAltKeys(keys);
+      }
     } catch (e) {
       push(String(e), "err");
     }
@@ -517,6 +606,11 @@ export default function SettingsPage() {
       setVlmReady(await api.ocrVlmStatus());
     } catch {
       /* 引擎未启动属正常（按需加载） */
+    }
+    try {
+      setAiStatus(await api.textAiStatus());
+    } catch {
+      /* 未选模型属正常 */
     }
     try {
       setWmAssets(await api.listWatermarks());
@@ -600,6 +694,32 @@ export default function SettingsPage() {
     } catch (e) {
       push(String(e), "err");
       await load();
+    }
+  };
+
+  /** 选择智能整理用的本地模型文件 */
+  const pickAiModel = async () => {
+    try {
+      const sel = await openDialog({
+        multiple: false,
+        filters: [{ name: "GGUF 模型", extensions: ["gguf"] }],
+      });
+      if (!sel || Array.isArray(sel)) return;
+      await api.textAiSetModel(sel as string);
+      setAiStatus(await api.textAiStatus());
+      push("智能整理组件已就绪");
+    } catch (e) {
+      push(String(e), "err");
+    }
+  };
+
+  const clearAiModel = async () => {
+    try {
+      await api.textAiSetModel(null);
+      setAiStatus(await api.textAiStatus());
+      push("已恢复为内置模型", "info");
+    } catch (e) {
+      push(String(e), "err");
     }
   };
 
@@ -972,7 +1092,7 @@ export default function SettingsPage() {
             </div>
           </SettingRow>
           <GroupTitle>{"主题色"}</GroupTitle>
-          <SettingRow label="配色方案" sub="7 套内置精品配色 + 自定义 · 全应用贯穿" stack>
+          <SettingRow label="配色方案" sub="12 套内置配色 + 自定义 · 与 12 张壁纸一一对应，全应用贯穿" stack>
             <div className="st-palette-grid">
               {PALETTES.map((p: (typeof PALETTES)[number]) => (
                 <ChoiceCard
@@ -983,6 +1103,8 @@ export default function SettingsPage() {
                   desc={p.descZh}
                   onClick={() => {
                     setPalette(p.id as Palette);
+                    // 手动选配色 = 不再跟随壁纸，之后换壁纸不会覆盖这里的选择。
+                    if (bg.followPalette) bg.patch({ followPalette: false });
                     if (p.id === "custom") openCustom();
                   }}
                   media={
@@ -995,6 +1117,20 @@ export default function SettingsPage() {
                 />
               ))}
             </div>
+          </SettingRow>
+          <SettingRow
+            label="Logo 底色"
+            sub="标题栏与关于页的品牌标记方块。默认固定品牌蓝，换主题色时 logo 保持不变；想让它与配色同步可选「跟随主题色」"
+          >
+            <Segmented
+              options={[
+                { id: "brand", label: "品牌蓝" },
+                { id: "accent", label: "跟随主题" },
+                { id: "dark", label: "中性深色" },
+              ]}
+              value={logoColor}
+              onChange={(v) => setLogoColor(v as LogoColor)}
+            />
           </SettingRow>
           {surface === "glass" ? (
             <>
@@ -1074,28 +1210,23 @@ export default function SettingsPage() {
                 title={p.name}
                 checkSize={12}
                 titleAttr={p.name}
-                onClick={() => bg.patch({ kind: "preset", preset: p.id })}
+                onClick={() => {
+                  bg.patch({ kind: "preset", preset: p.id });
+                  if (bg.followPalette) {
+                    setPalette(p.palette);
+                    push(`已切换壁纸与配色：${p.name}`);
+                  }
+                }}
                 media={<span className="st-bg-thumb" style={{ backgroundImage: `url("${p.file}")` }} />}
               />
             ))}
-            <ChoiceCard
-              variant="bg"
-              active={bg.kind === "plain"}
-              title="纯色"
-              checkSize={12}
-              titleAttr="纯色（不用背景图）"
-              onClick={() => bg.patch({ kind: "plain" })}
-              media={<span className="st-bg-thumb st-bg-thumb-plain" />}
-            />
-            <button
-              type="button"
-              className="st-bg-reset-card"
-              title="背景、模糊、蒙版浓度全部恢复默认"
-              onClick={() => bg.reset()}
-            >
-              {"恢复默认背景"}
-            </button>
           </div>
+          <Toggle
+            label="配色跟随壁纸"
+            sub="选中预设壁纸时自动切到配套配色；在外观里手动选过配色后会自动关闭，可在此重新打开"
+            value={bg.followPalette}
+            onChange={(v) => bg.patch({ followPalette: v })}
+          />
           <GroupTitle>{"观感"}</GroupTitle>
           <SliderRow
             label="背景模糊"
@@ -1105,6 +1236,7 @@ export default function SettingsPage() {
             max={60}
             format={(n) => `${n}px`}
             onChange={(n) => bg.patch({ blur: n })}
+            onReset={() => bg.patch({ blur: BG_DEFAULTS.blur })}
           />
           <SliderRow
             label="背景蒙版浓度"
@@ -1114,6 +1246,7 @@ export default function SettingsPage() {
             max={85}
             format={(n) => `${n}%`}
             onChange={(n) => bg.patch({ scrim: n / 100 })}
+            onReset={() => bg.patch({ scrim: BG_DEFAULTS.scrim })}
           />
           <div className="st-bg-import-grid">
             <label className={`st-bg-import-card${bgImporting ? " is-busy" : ""}`}>
@@ -1194,7 +1327,7 @@ export default function SettingsPage() {
                           const sel = list.items.find((x) => x.id === list.selected_id);
                           if (sel) bg.patch({ kind: "image", imagePath: sel.path, version });
                         } else {
-                          bg.patch({ kind: "preset", preset: "default", imagePath: null, version });
+                          bg.patch({ kind: "preset", preset: BG_PRESETS[0].id, imagePath: null, version });
                         }
                       }
                       push("已删除背景图");
@@ -1248,6 +1381,29 @@ export default function SettingsPage() {
               void patch({ stash_mask_sensitive: v }, { stash_mask_sensitive: v })
             }
           />
+          <GroupTitle>{"智能整理"}</GroupTitle>
+          <SettingRow
+            label="本地小模型"
+            sub="让「新建资料」能读懂一大段内容，自动分出字段 / 条目 / 要点并按版式排好。模型随安装包内置，完全本地运行，不联网、不留存内容；也可以换成自己的 GGUF。"
+          >
+            <div className="st-ai-actions">
+              <span className={`st-ocr-engine ${aiStatus?.installed ? "ready" : ""}`}>
+                {aiStatus?.installed
+                  ? `${aiStatus.builtin ? "已内置" : "自定义模型"}${
+                      aiStatus.model_mb ? ` · ${Math.round(aiStatus.model_mb / 100) / 10}GB` : ""
+                    }`
+                  : "未安装"}
+              </span>
+              <button className="st-ai-btn" onClick={() => void pickAiModel()}>
+                更换模型
+              </button>
+              {aiStatus?.installed && !aiStatus.builtin && (
+                <button className="st-ai-btn ghost" onClick={() => void clearAiModel()}>
+                  恢复内置
+                </button>
+              )}
+            </div>
+          </SettingRow>
         </SettingSection>
 
         {/* OCR */}
@@ -1498,13 +1654,28 @@ export default function SettingsPage() {
               <i />
             </span>
           </SettingRow>
-          <div className="st-altpaste" aria-label="Alt+数字 对应关系">
-            {[1, 2, 3, 4, 5, 6, 7, 8, 9, 0].map((n, i) => (
-              <span className="st-altpaste-item" key={n}>
-                <span className="st-kbd">Alt+{n}</span>
+          <div className="st-altpaste" aria-label="快速粘贴按键">
+            {altKeys.map((k, i) => (
+              <button
+                type="button"
+                key={i}
+                className={`st-altpaste-item${recording === `alt${i}` ? " recording" : ""}${k ? "" : " off"}`}
+                title={
+                  k
+                    ? `${k} · 点击改键；录制时按 Backspace 可停用该位`
+                    : "未设置，点击添加按键"
+                }
+                onClick={() => setRecording(`alt${i}`)}
+              >
+                <span className="st-kbd">{recording === `alt${i}` ? "按下按键…" : k || "未设置"}</span>
                 <span className="st-altpaste-desc">第 {i + 1} 条</span>
-              </span>
+              </button>
             ))}
+          </div>
+          <div className="st-altpaste-actions">
+            <button type="button" className="st-link-btn" onClick={resetAltKeys}>
+              {"恢复默认按键"}
+            </button>
           </div>
           <p className="st-shortcut-hint">
             {"默认关闭。开启后在整个系统生效，会抢占其他软件（如 Photoshop、部分 IDE）的 Alt+数字；检测到全屏应用（游戏、全屏视频）运行时自动暂停，按键交还前台程序。窗口开着时按下快捷键，会先把焦点还给进入 InfoCard 之前的窗口再粘贴。"}

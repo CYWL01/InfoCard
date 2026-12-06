@@ -1,23 +1,54 @@
 /* =========================================================
-   InfoCard · 内置字体（2026-11-26 第三轮 / 等距版）
+   InfoCard · 内置字体（2026-12-03 第四轮 / 界面改比例字宽）
    ---------------------------------------------------------
-   JetBrains Mono —— 英文字母 / 数字（latin 子集，用户指定，保留）
-   Sarasa Mono SC（等距更纱黑体 SC）—— 中文 / 标点 / 全角符号
-     · SIL Open Font License 1.1，可商用、可嵌入、可随软件分发
-     · 等距（mono）字形：汉字固定占 2 个半角，与等宽拉丁同栅格，
-       代码视图、行号、对齐的中英混排不会窜位
-     · 由 Iosevka + 思源黑体汉字合成，100% 缩放下渲染清晰
-     · 只打包 400 / 600 两档真字面（旧版文楷只有 400，标题靠合成粗才会发虚）
-     · 已用 fonttools 按 GB2312 + ASCII + CJK 标点 + 全角子集化，单档约 1.5 MB
-     · 来源：腾讯云 npm 镜像 @fontpkg/sarasa-mono-sc@0.36.0（npmmirror 上该包 404）
+   界面正文：
+     Inter（OFL）—— 西文 / 数字，比例字宽，可变字重 100–900，latin 子集 48KB
+     Noto Sans SC（OFL）—— 中文 / 标点，可变字重 100–900，全 GBK 子集约 5.1MB
+     旧版的等宽中文在 11–13px 下过于方正、缺字重阶梯，静态实色皮肤上显得僵硬廉价。
 
+   等宽（只在代码 / 行号 / kbd 等语义场景使用）：
+     JetBrains Mono —— 英文字母 / 数字（latin 子集）
+     Sarasa Mono SC（等距更纱黑体 SC）—— 中文 / 标点 / 全角符号
+       · SIL Open Font License 1.1，可商用、可嵌入、可随软件分发
+       · 等距（mono）字形：汉字固定占 2 个半角，与等宽拉丁同栅格
+       · 由 Iosevka + 思源黑体汉字合成，100% 缩放下渲染清晰
+       · 只打包 400 / 600 两档真字面
+       · 已用 fonttools 按 GB2312 子集化，单档约 1.5 MB
+
+   以上字体全部 OFL-1.1：可商用、可嵌入、可修改、可子集化。
    字体文件位于 src/assets/fonts/，授权文本位于
    src/assets/fonts/licenses/，来源见根目录 THIRD_PARTY_LICENSES.md。
 
    这里的 @font-face 注册「整体覆盖」用的基础 family；
    按字符混合的 ICTextMixed 由 src/lib/shotFonts.ts 的 setMixedFonts()
-   动态注入。所有 @font-face 使用 font-display: swap，避免阻塞首屏。
+   动态注入（截图标注仍走等宽，与界面字体独立）。
+   所有 @font-face 使用 font-display: swap，避免阻塞首屏。
    ========================================================= */
+
+/* ---------- 界面正文：Inter（OFL）+ Noto Sans SC（OFL） ----------
+   两者都是 SIL Open Font License 1.1：可商用、可嵌入、可随软件分发、可子集化。
+   - Inter：西文 / 数字，可变字重 100–900，latin 子集 48KB；数字走 tabular-nums，
+     列表里的时间与计数不会跳动。
+   - Noto Sans SC（思源黑体同源）：中文，可变字重 100–900；
+     已按 GBK 全集中文字符 + ASCII + CJK 标点 / 全角符号子集化，约 5.1MB。
+   原来 JetBrains Mono + 更纱黑体只保留给代码 / 行号等等宽场景（--font-mono）。 */
+@font-face {
+  font-family: "ICInter";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("../assets/fonts/ICInter-Variable.woff2") format("woff2");
+  /* 只吃西文与数字：中文标点交给 Noto，避免中式引号被拉丁字形挤窄 */
+  unicode-range: U+0000-00FF, U+0100-024F, U+1E00-1EFF, U+20A0-20BF;
+}
+
+@font-face {
+  font-family: "ICNotoSansSC";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("../assets/fonts/ICNotoSansSC-VF.woff2") format("woff2");
+}
 
 /* ---------- JetBrains Mono · 西文等宽（常规 / 半粗） ---------- */
 @font-face {

@@ -729,6 +729,8 @@ export default function ShotPage() {
   const [error, setError] = useState("");
   const [barPos, setBarPos] = useState<{ left: number; top: number } | null>(null);
   const [sizePos, setSizePos] = useState<{ left: number; top: number } | null>(null);
+  /** 尺寸胶囊是否退化到选区内（此时用半透明磨砂底，保证不遮挡框内画面） */
+  const [sizeInside, setSizeInside] = useState(false);
   const [tool, setTool] = useState<Tool>("select");
   const [color, setColor] = useState(DEFAULTS.color);
   const [stroke, setStroke] = useState(DEFAULTS.stroke);
@@ -1515,6 +1517,7 @@ export default function ShotPage() {
     if (!bar || !label || !ready) {
       setBarPos(null);
       setSizePos(null);
+      setSizeInside(false);
       barSideRef.current = null;
       return;
     }
@@ -1547,16 +1550,48 @@ export default function ShotPage() {
         : { left: Math.round(left), top: Math.round(top) },
     );
 
-    const above = top + bh <= crop.y;
+    // 尺寸胶囊：优先放选区外侧（上 → 下 → 右 → 左），保证不压住框选内容；
+    // 四周都被屏幕边缘或工具栏占满时，才退回框内，并切到半透明磨砂底（.is-inside），
+    // 让背后的像素透出来，文字仍然可读。
     const sw = label.offsetWidth;
     const sh = label.offsetHeight;
-    let sTop = above ? crop.y + 6 : crop.y - sh - 6;
-    if (sTop < m) sTop = crop.y + 6;
-    const sLeft = Math.max(m, Math.min(crop.x + (above ? 6 : 0), vw - sw - m));
+    const sg = 6;
+    const overlapsBar = (x: number, y: number) =>
+      x < left + bw && x + sw > left && y < top + bh && y + sh > top;
+    const inView = (x: number, y: number) =>
+      x >= m && y >= m && x + sw <= vw - m && y + sh <= vh - m;
+    const outside = [
+      { x: crop.x, y: crop.y - sh - sg },
+      { x: crop.x, y: crop.y + crop.height + sg },
+      { x: crop.x + crop.width + sg, y: crop.y },
+      { x: crop.x - sw - sg, y: crop.y },
+    ];
+    let next: { left: number; top: number } | null = null;
+    for (const c of outside) {
+      if (inView(c.x, c.y) && !overlapsBar(c.x, c.y)) {
+        next = { left: Math.round(c.x), top: Math.round(c.y) };
+        break;
+      }
+    }
+    if (next) {
+      setSizeInside(false);
+    } else {
+      // 兜底：框内左上角；与工具栏相交时改放框内左下角
+      let ix = crop.x + 6;
+      let iy = crop.y + 6;
+      if (overlapsBar(ix, iy)) {
+        iy = crop.y + crop.height - sh - 6;
+      }
+      next = {
+        left: Math.round(Math.max(m, Math.min(ix, vw - sw - m))),
+        top: Math.round(Math.max(m, Math.min(iy, vh - sh - m))),
+      };
+      setSizeInside(true);
+    }
     setSizePos((prev) =>
-      prev && Math.abs(prev.left - Math.round(sLeft)) < 1 && Math.abs(prev.top - Math.round(sTop)) < 1
+      prev && Math.abs(prev.left - next!.left) < 1 && Math.abs(prev.top - next!.top) < 1
         ? prev
-        : { left: Math.round(sLeft), top: Math.round(sTop) },
+        : next,
     );
   }, [crop, pct]);
 
@@ -3316,7 +3351,7 @@ export default function ShotPage() {
         <>
           <div
             ref={sizeRef}
-            className="shot-size"
+            className={`shot-size${sizeInside ? " is-inside" : ""}`}
             style={{
               left: sizePos?.left ?? 0,
               top: sizePos?.top ?? 0,

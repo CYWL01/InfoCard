@@ -410,6 +410,8 @@ tools\build-env-check.bat        # 改了自检逻辑后重新编译它
 
 > 改安装包外观：换 `src-tauri\nsis\sidebar.bmp`（164×314）或 `src-tauri\icons\icon.ico`，然后 `npm run release`。
 > 改安装/卸载行为：动 `src-tauri\nsis\hooks.nsh`（杀进程、卸载时问是否删数据），然后 `npm run release`。
+>
+> 改品牌图形：真源只有 `src/assets/brand`（`app-icon.svg`、`wordmark.svg`、`logo/*.svg`），改完跑 `npm run icon:gen` 重新生成各尺寸 PNG 和 `src-tauri/icons`，否则仓库里的 PNG 会和 SVG 对不上。
 
 ### 技术栈
 

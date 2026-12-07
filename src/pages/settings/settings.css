@@ -254,6 +254,8 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  flex: 0 0 auto;
+  white-space: nowrap;
   min-width: 30px;
   min-height: var(--ds-hit-sm);
   padding: 0 var(--ds-space-3);
@@ -1849,17 +1851,23 @@ html[data-surface="solid"] .settings-window .st-titlebar {
 }
 .settings-window .st-kbd-set { display: inline-flex; gap: 4px; }
 
-/* 快速粘贴键位：10 个可点击改键的格子（2026-12 起支持自定义） */
+/* 快速粘贴键位：与上方快捷键行同一套键帽，5 列 × 2 行（2026-12 改版）
+   开关与「恢复默认」留在行尾，键位区通栏排在下面 */
+.settings-window .st-row-altpaste { align-items: flex-start; }
+.settings-window .st-row-altpaste .st-row-control { align-items: flex-start; }
+.settings-window .st-row-altpaste .st-kbd-line { justify-content: flex-end; }
 .settings-window .st-altpaste {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(118px, 1fr));
-  gap: 6px 8px;
-  padding: 4px 0 8px;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 6px 10px;
+  padding: 2px 0 8px 4px;
 }
 .settings-window .st-altpaste-item {
-  display: inline-flex;
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 4px 6px;
+  min-width: 0;
   padding: 4px 6px;
   border: 1px solid transparent;
   border-radius: 8px;
@@ -1885,23 +1893,16 @@ html[data-surface="solid"] .settings-window .st-titlebar {
   color: var(--text-3);
   border-style: dashed;
 }
-.settings-window .st-altpaste-actions {
-  display: flex;
-  justify-content: flex-start;
-  margin: 0 0 8px;
-}
-.settings-window .st-link-btn {
-  padding: 0;
-  border: 0;
-  background: none;
-  font: inherit;
-  font-size: 12px;
-  color: var(--accent, #0a84ff);
-  cursor: pointer;
-}
-.settings-window .st-link-btn:hover { text-decoration: underline; }
 .settings-window .st-altpaste-desc {
+  font-size: var(--ds-fs-caption);
+  color: var(--text-3);
   white-space: nowrap;
+}
+/* 总开关关闭：键位整体置灰，但仍可点开改键 */
+.settings-window .st-altpaste.is-off .st-altpaste-item .st-kbd { opacity: .5; }
+.settings-window .st-altpaste.is-off .st-altpaste-desc { opacity: .6; }
+@media (max-width: 760px) {
+  .settings-window .st-altpaste { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
 .settings-window .st-altpaste + .st-shortcut-hint {
   display: block;
@@ -1915,7 +1916,8 @@ html[data-surface="solid"] .settings-window .st-titlebar {
   color: var(--text-3);
   margin-right: 4px;
 }
-.settings-window .st-row-keys .st-shortcut-reset {
+.settings-window .st-row-keys .st-shortcut-reset,
+.settings-window .st-row-altpaste .st-shortcut-reset {
   height: 26px;
   padding: 0 10px;
   border-radius: var(--st-l3-radius);
@@ -1925,9 +1927,15 @@ html[data-surface="solid"] .settings-window .st-titlebar {
   border: 1px solid transparent;
   cursor: pointer;
 }
-.settings-window .st-row-keys .st-shortcut-reset:hover {
+.settings-window .st-row-keys .st-shortcut-reset:hover,
+.settings-window .st-row-altpaste .st-shortcut-reset:hover {
   color: var(--text-1);
   background: var(--st-fill-hover);
+}
+.settings-window .st-row-altpaste .st-shortcut-reset:disabled {
+  opacity: .45;
+  cursor: default;
+  background: transparent;
 }
 
 /* 堆叠行（窗口尺寸 / 主题色）：同一外壳，标签在上、内容占满整行 */

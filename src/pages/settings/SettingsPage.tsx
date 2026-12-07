@@ -181,7 +181,7 @@ async function prepareBackgroundImage(f: File): Promise<{ dataB64: string; ext: 
 const DEFAULT_ALT_KEYS = ["Alt+1", "Alt+2", "Alt+3", "Alt+4", "Alt+5", "Alt+6", "Alt+7", "Alt+8", "Alt+9", "Alt+0"];
 
 /** 可录制的快捷键目标；alt0…alt9 对应快速粘贴的第 1~10 条 */
-type RecTarget = "shot" | "show" | "stash" | "card" | "cardwide" | `alt${number}`;
+type RecTarget = "shot" | "show" | "stash" | "card" | "cardwide" | "pin" | `alt${number}`;
 
 export default function SettingsPage() {
   const t = useI18nStore((s) => s.t);
@@ -385,9 +385,19 @@ export default function SettingsPage() {
   const [cardWideKey, setCardWideKey] = useState("Alt+E");
   const [recording, setRecording] = useState<RecTarget | null>(null);
   /** 热键启用开关：show（剪贴板）复用 settings.winv_takeover，其余独立存 */
-  const [hkOn, setHkOn] = useState({ shot: true, stash: true, card: true, cardwide: true, altpaste: false });
+  const [hkOn, setHkOn] = useState({ shot: true, stash: true, card: true, cardwide: true, altpaste: false, pin: true });
   /** Alt+数字快速粘贴的 10 个键位（第 1~10 条） */
   const [altKeys, setAltKeys] = useState<string[]>(DEFAULT_ALT_KEYS);
+  const [pinKey, setPinKey] = useState("Ctrl+O");
+  const [ocrStats, setOcrStats] = useState<{ entries: number; sourceBytes: number } | null>(null);
+
+  const refreshOcrStats = useCallback(async () => {
+    try {
+      setOcrStats(await api.ocrCacheStats());
+    } catch {
+      setOcrStats(null);
+    }
+  }, []);
   const pendingShortcutRef = useRef<{ shot: string; show: string } | null>(null);
   const recordingRef = useRef<RecTarget | null>(null);
 
@@ -396,20 +406,21 @@ export default function SettingsPage() {
 
   /** 五个全局热键互斥：返回被哪个功能占用 */
   const conflictOf = useCallback(
-    (combo: string, except: "shot" | "show" | "stash" | "card" | "cardwide"): string | null => {
+    (combo: string, except: "shot" | "show" | "stash" | "card" | "cardwide" | "pin"): string | null => {
       const all: [typeof except, string, string][] = [
         ["shot", shotKey, "区域截图"],
         ["show", showKey, "唤出剪贴板"],
         ["stash", stashKey, "打开资料夹"],
         ["card", cardKey, "打开信息卡片（窄版）"],
         ["cardwide", cardWideKey, "打开信息卡片（宽版）"],
+        ["pin", pinKey, "隐藏所有贴图"],
       ];
       for (const [id, key, label] of all) {
         if (id !== except && key === combo) return label;
       }
       return null;
     },
-    [shotKey, showKey, stashKey, cardKey, cardWideKey]
+    [shotKey, showKey, stashKey, cardKey, cardWideKey, pinKey]
   );
 
   const saveShortcut = useCallback(
@@ -457,6 +468,29 @@ export default function SettingsPage() {
     [push, stashKey, conflictOf],
   );
 
+  const savePinShortcut = useCallback(
+    (combo: string) => {
+      const taken = conflictOf(combo, "pin");
+      if (taken) {
+        push(`该组合已被「${taken}」占用`, "err");
+        return;
+      }
+      const prev = pinKey;
+      // 先写后端、成功后再改界面：失败时界面显示的键必须还是真实生效的那个
+      void api
+        .setPinShortcut(combo, hkOn.pin)
+        .then(() => {
+          setPinKey(combo);
+          push("隐藏所有贴图快捷键已更新");
+        })
+        .catch((e) => {
+          setPinKey(prev);
+          push(String(e), "err");
+        });
+    },
+    [push, pinKey, conflictOf, hkOn.pin],
+  );
+
   const saveCardShortcut = useCallback(
     (which: "card" | "cardwide", combo: string) => {
       const taken = conflictOf(combo, which);
@@ -487,6 +521,7 @@ export default function SettingsPage() {
         ["打开资料夹", stashKey],
         ["打开信息卡片（窄版）", cardKey],
         ["打开信息卡片（宽版）", cardWideKey],
+        ["隐藏所有贴图", pinKey],
       ];
       for (const [label, key] of globals) {
         if (key === combo) return label;
@@ -496,10 +531,11 @@ export default function SettingsPage() {
       }
       return null;
     },
-    [shotKey, showKey, stashKey, cardKey, cardWideKey, altKeys]
+    [shotKey, showKey, stashKey, cardKey, cardWideKey, pinKey, altKeys]
   );
 
-  /** 写入快速粘贴的某个键位；combo 为空表示停用该位 */
+  /** 写入快速粘贴的某个键位；combo 为空表示停用该位。
+   *  先写后端、成功后再更新界面——否则界面显示新键、实际注册的还是旧键，用户看到的就是「改了没反应」。 */
   const saveAltKey = useCallback(
     (index: number, combo: string) => {
       const taken = altConflictOf(combo, index);
@@ -507,33 +543,34 @@ export default function SettingsPage() {
         push(`该组合已被「${taken}」占用`, "err");
         return;
       }
-      const prev = altKeys;
       const next = [...altKeys];
       next[index] = combo;
-      setAltKeys(next);
-      push(combo ? `第 ${index + 1} 条已改为 ${combo}` : `第 ${index + 1} 条已停用`);
-      void api.setAltPasteKeys(next, hkOn.altpaste).catch((e) => {
-        setAltKeys(prev);
-        push(String(e), "err");
-      });
+      void api
+        .setAltPasteKeys(next, hkOn.altpaste)
+        .then(() => {
+          setAltKeys(next);
+          push(combo ? `第 ${index + 1} 条已改为 ${combo}` : `第 ${index + 1} 条已停用`);
+        })
+        .catch((e) => push(String(e), "err"));
     },
     [altKeys, altConflictOf, push, hkOn.altpaste]
   );
 
   const resetAltKeys = useCallback(() => {
-    const prev = altKeys;
-    setAltKeys(DEFAULT_ALT_KEYS);
-    push("快速粘贴按键已恢复默认");
-    void api.setAltPasteKeys(DEFAULT_ALT_KEYS, hkOn.altpaste).catch((e) => {
-      setAltKeys(prev);
-      push(String(e), "err");
-    });
-  }, [altKeys, push, hkOn.altpaste]);
+    void api
+      .setAltPasteKeys(DEFAULT_ALT_KEYS, hkOn.altpaste)
+      .then(() => {
+        setAltKeys(DEFAULT_ALT_KEYS);
+        push("快速粘贴按键已恢复默认");
+      })
+      .catch((e) => push(String(e), "err"));
+  }, [push, hkOn.altpaste]);
 
   useEffect(() => {
     void api.getLastExportAt().then(setLastExportAt).catch(() => {});
+    void refreshOcrStats();
     void loadGallery();
-  }, [loadGallery]);
+  }, [loadGallery, refreshOcrStats]);
 
   // 导出进度事件（V3）：任务完成后清除进度条
   useEffect(() => {
@@ -574,15 +611,40 @@ export default function SettingsPage() {
     };
   }, [push]);
 
+  // 快速粘贴的两个后端事件：注册被占用、粘贴没送达——都要在界面上说出来
+  useEffect(() => {
+    let unReg: (() => void) | null = null;
+    let unFail: (() => void) | null = null;
+    let disposed = false;
+    void listen<string>("alt-paste-register-error", (e) => {
+      push(`${e.payload}，请换一个组合`, "err");
+    }).then((fn) => {
+      if (disposed) fn();
+      else unReg = fn;
+    });
+    void listen<string>("alt-paste-failed", (e) => {
+      push(`快速粘贴失败：${e.payload}`, "err");
+    }).then((fn) => {
+      if (disposed) fn();
+      else unFail = fn;
+    });
+    return () => {
+      disposed = true;
+      unReg?.();
+      unFail?.();
+    };
+  }, [push]);
+
   useEffect(() => {
     void api.getShortcuts().then(([a, b]) => { setShotKey(a); setShowKey(b); }).catch(() => {});
     void api.getStashHotkey().then(([k]) => { if (k) setStashKey(k); }).catch(() => {});
     void api.getCardHotkey(0).then(([k]) => { if (k) setCardKey(k); }).catch(() => {});
     void api.getCardHotkey(1).then(([k]) => { if (k) setCardWideKey(k); }).catch(() => {});
+    void api.getPinShortcut().then((k) => { if (k) setPinKey(k); }).catch(() => {});
     void api
       .getHotkeyStates()
       .then((s) =>
-        setHkOn({ shot: s.shot, stash: s.stash, card: s.card, cardwide: s.card_wide, altpaste: s.alt_paste })
+        setHkOn({ shot: s.shot, stash: s.stash, card: s.card, cardwide: s.card_wide, altpaste: s.alt_paste, pin: s.pin })
       )
       .catch(() => {});
   }, []);
@@ -647,12 +709,13 @@ export default function SettingsPage() {
         return;
       }
       if (which === "stash") saveStashShortcut(combo);
+      else if (which === "pin") savePinShortcut(combo);
       else if (which === "card" || which === "cardwide") saveCardShortcut(which, combo);
       else void saveShortcut(which as "shot" | "show", combo);
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [recording, shotKey, showKey, stashKey, cardKey, cardWideKey, saveShortcut, saveStashShortcut, saveCardShortcut, saveAltKey]);
+  }, [recording, shotKey, showKey, stashKey, cardKey, cardWideKey, pinKey, saveShortcut, saveStashShortcut, saveCardShortcut, savePinShortcut, saveAltKey]);
 
   // 读取设置 + OCR 引擎状态
   const load = useCallback(async () => {
@@ -1078,18 +1141,19 @@ export default function SettingsPage() {
     return { level: "missing", text: "未安装" };
   })();
 
-  const HK_LABEL: Record<"shot" | "show" | "stash" | "card" | "cardwide" | "altpaste", string> = {
+  const HK_LABEL: Record<"shot" | "show" | "stash" | "card" | "cardwide" | "altpaste" | "pin", string> = {
     shot: "截图",
     show: "剪贴板",
     stash: "资料夹",
     card: "信息卡片（窄版）",
     cardwide: "信息卡片（宽版）",
     altpaste: "Alt+数字快速粘贴",
+    pin: "隐藏所有贴图",
   };
 
   /** 单个热键启停：关闭后 hook 不再匹配该组合（不吞键），Win+V 关闭即交还系统面板 */
   const toggleHotkey = useCallback(
-    (kind: "shot" | "show" | "stash" | "card" | "cardwide" | "altpaste", v: boolean) => {
+    (kind: "shot" | "show" | "stash" | "card" | "cardwide" | "altpaste" | "pin", v: boolean) => {
       if (kind === "show") {
         void patch({ winv_takeover: v }, { winv_takeover: v });
         push(v ? "剪贴板快捷键已启用，接管系统 Win+V" : "剪贴板快捷键已关闭，系统 Win+V 已还原");
@@ -1172,6 +1236,7 @@ export default function SettingsPage() {
       useClipboardStore.getState().clearState();
       setConfirmClear(false);
       push("已清空全部剪贴板记录与 OCR 缓存");
+      void refreshOcrStats();
     } catch (e) {
       push(String(e), "err");
     } finally {
@@ -2315,30 +2380,54 @@ export default function SettingsPage() {
             onStartRecord={() => setRecording("cardwide")}
             onReset={() => saveCardShortcut("cardwide", "Alt+E")}
           />
-          {/* Alt+1 ~ Alt+0：只作用于剪贴板历史，默认关闭 */}
+          <KeycapRow
+            keys={pinKey.split("+")}
+            recording={recording === "pin"}
+            desc="隐藏 / 显示所有贴图"
+            enabled={hkOn.pin}
+            onToggle={(v) => toggleHotkey("pin", v)}
+            onBlocked={() => push("贴图快捷键已关闭，先打开左侧开关", "err")}
+            onStartRecord={() => setRecording("pin")}
+            onReset={() => savePinShortcut("Ctrl+O")}
+          />
+          <p className="st-shortcut-hint">
+            {"一个键双向切换：第一次按把桌面上的全部贴图收起来（位置、缩放、标注都保留），再按一次原样放回。关闭开关后 Ctrl+O 交还前台程序。"}
+          </p>
+          {/* Alt+1 ~ Alt+0：总开关 + 10 个可改键的键位，行样式与上方快捷键一致 */}
           <SettingRow
             label="Alt+1 ~ Alt+0 快速粘贴"
             sub="直接把剪贴板历史第 1–10 条粘贴到当前窗口（Alt+0 是第 10 条）。顺序按当前列表算（含搜索与筛选），用掉某条不会改变历史顺序、也不会新增记录；停留在资料夹时同样作用于剪贴板历史。"
+            className="st-row-altpaste"
           >
-            <span
-              className={`switch ${hkOn.altpaste ? "on" : ""} st-kbd-switch`}
-              role="switch"
-              aria-checked={hkOn.altpaste}
-              aria-label="启用 Alt+数字快速粘贴"
-              tabIndex={0}
-              title={hkOn.altpaste ? "已启用，点击关闭" : "已关闭，点击启用"}
-              onClick={() => toggleHotkey("altpaste", !hkOn.altpaste)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" || e.key === " ") {
-                  e.preventDefault();
-                  toggleHotkey("altpaste", !hkOn.altpaste);
+            <div className="st-kbd-line">
+              <button
+                type="button"
+                className={`switch${hkOn.altpaste ? " on" : ""} st-kbd-switch`}
+                aria-pressed={hkOn.altpaste}
+                aria-label="快速粘贴总开关"
+                title={
+                  hkOn.altpaste
+                    ? "已启用，点击关闭全部快速粘贴"
+                    : "已关闭，点击启用全部快速粘贴"
                 }
-              }}
-            >
-              <i />
-            </span>
+                onClick={() => toggleHotkey("altpaste", !hkOn.altpaste)}
+              >
+                <i />
+              </button>
+              <button
+                type="button"
+                className="st-shortcut-reset"
+                onClick={resetAltKeys}
+                disabled={!hkOn.altpaste}
+              >
+                {"恢复默认"}
+              </button>
+            </div>
           </SettingRow>
-          <div className="st-altpaste" aria-label="快速粘贴按键">
+          <div
+            className={`st-altpaste${hkOn.altpaste ? "" : " is-off"}`}
+            aria-label="快速粘贴键位"
+          >
             {altKeys.map((k, i) => (
               <button
                 type="button"
@@ -2351,15 +2440,20 @@ export default function SettingsPage() {
                 }
                 onClick={() => setRecording(`alt${i}`)}
               >
-                <span className="st-kbd">{recording === `alt${i}` ? "按下按键…" : k || "未设置"}</span>
+                {recording === `alt${i}` ? (
+                  <span className="st-kbd">按下按键…</span>
+                ) : k ? (
+                  k.split("+").map((part) => (
+                    <span className="st-kbd" key={part}>
+                      {part}
+                    </span>
+                  ))
+                ) : (
+                  <span className="st-kbd">未设置</span>
+                )}
                 <span className="st-altpaste-desc">第 {i + 1} 条</span>
               </button>
             ))}
-          </div>
-          <div className="st-altpaste-actions">
-            <button type="button" className="st-link-btn" onClick={resetAltKeys}>
-              {"恢复默认按键"}
-            </button>
           </div>
           <p className="st-shortcut-hint">
             {"默认关闭。开启后在整个系统生效，会抢占其他软件（如 Photoshop、部分 IDE）的 Alt+数字；检测到全屏应用（游戏、全屏视频）运行时自动暂停，按键交还前台程序。窗口开着时按下快捷键，会先把焦点还给进入 InfoCard 之前的窗口再粘贴。"}
@@ -2367,6 +2461,22 @@ export default function SettingsPage() {
           {!hkOn.shot && !settings.winv_takeover && !hkOn.stash && !hkOn.card && !hkOn.cardwide && !hkOn.altpaste ? (
             <p className="st-shortcut-hint">全部快捷键已关闭，只能从主界面按钮或托盘菜单进入各功能。</p>
           ) : null}
+          <GroupTitle>{"贴图"}</GroupTitle>
+          <Toggle
+            label="贴图吸附窗口边缘"
+            sub="拖动贴图时，靠近屏幕边缘、其他窗口或别的贴图 12px 内自动吸齐；按住 Alt 可临时关闭吸附"
+            value={settings.pin_snap_enabled !== false}
+            onChange={(v) => {
+              setSettings((s) => ({ ...s, pin_snap_enabled: v }));
+              void api
+                .setPinSnapEnabled(v)
+                .then(() => push(v ? "贴图吸附已开启" : "贴图吸附已关闭", "ok"))
+                .catch((e) => {
+                  setSettings((s) => ({ ...s, pin_snap_enabled: !v }));
+                  push(String(e), "err");
+                });
+            }}
+          />
         </SettingSection>
 
         {/* 数据目录 */}
@@ -2547,26 +2657,38 @@ export default function SettingsPage() {
             </button>
           </ActionRow>
           <GroupTitle>{"危险操作"}</GroupTitle>
-          <DangerRow
-            label="清空数据"
-            sub="删除全部剪贴板记录并清空 OCR 缓存（不可恢复）"
-            disabled={busy}
-            onConfirm={() => setConfirmClear(true)}
-            icon={<Eraser size={13} />}
+          <ActionRow
+            label="OCR 缓存"
+            sub={
+              ocrStats
+                ? `本地识别结果缓存：${ocrStats.entries} 条 · ${formatBytes(ocrStats.sourceBytes).text}。缓存用来让同一张图二次识别秒出结果，删掉不影响功能，只是下次要重新识别。`
+                : "统计本地识别结果缓存占用的空间（读取中…）"
+            }
           >
             <button
               className="btn btn-secondary"
               disabled={busy}
               onClick={() => {
                 void api.ocrCacheClear()
-                  .then(() => push("OCR 缓存已清空", "ok"))
+                  .then(() => {
+                    push("OCR 缓存已清空", "ok");
+                    // 清完立刻重算一次，统计行不给用户留旧数字
+                    return refreshOcrStats();
+                  })
                   .catch((e) => push(String(e), "err"));
               }}
             >
               <Trash2 size={13} />
               {"清理 OCR 缓存"}
             </button>
-          </DangerRow>
+          </ActionRow>
+          <DangerRow
+            label="清空数据"
+            sub="删除全部剪贴板记录并清空 OCR 缓存（不可恢复）"
+            disabled={busy}
+            onConfirm={() => setConfirmClear(true)}
+            icon={<Eraser size={13} />}
+          />
         </SettingSection>
 
         {/* 关于 */}

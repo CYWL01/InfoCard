@@ -140,6 +140,20 @@ export interface ShotWindowInfo {
   h: number;
 }
 
+/** 显示器几何（物理像素，虚拟屏幕坐标）：整屏含任务栏，work_* 为不含任务栏的工作区 */
+export interface ShotMonitorInfo {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  work_x: number;
+  work_y: number;
+  work_w: number;
+  work_h: number;
+  /** 光标所在显示器 */
+  cursor: boolean;
+}
+
 /** 设置窗口管理的水印资源（文字 / 图片） */
 export interface WatermarkAsset {
   id: string;

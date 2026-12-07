@@ -10,7 +10,8 @@ use windows::Win32::Graphics::Dwm::{
     DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS,
 };
 use windows::Win32::Graphics::Gdi::{
-    ClientToScreen, GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+    ClientToScreen, EnumDisplayMonitors, GetMonitorInfoW, MonitorFromWindow, HDC, HMONITOR,
+    MONITORINFO, MONITOR_DEFAULTTONEAREST,
 };
 use windows::Win32::System::Threading::{
     OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
@@ -1327,6 +1328,78 @@ fn window_content_rect(hwnd: HWND, class: &str) -> Option<ShotRect> {
         }
     }
     None
+}
+
+/// 显示器几何（物理像素，虚拟桌面坐标，与 [`ShotInit`] 同一坐标系）。
+/// `w/h` 是整块屏幕（含任务栏），`work_*` 是工作区（不含任务栏）。
+#[derive(Clone, Copy, Serialize)]
+pub struct ShotMonitorInfo {
+    pub x: i32,
+    pub y: i32,
+    pub w: u32,
+    pub h: u32,
+    pub work_x: i32,
+    pub work_y: i32,
+    pub work_w: u32,
+    pub work_h: u32,
+    /// 光标所在的显示器
+    pub cursor: bool,
+}
+
+/// 桌面整屏识别的候选：悬停在没有窗口的桌面上时，按光标所在显示器高亮，
+/// 前端用 Tab 在「含任务栏 / 不含任务栏」之间切换。多显示器各自成一块。
+#[tauri::command]
+pub fn list_shot_monitors() -> Vec<ShotMonitorInfo> {
+    let mut list: Vec<ShotMonitorInfo> = Vec::new();
+    unsafe {
+        let _ = EnumDisplayMonitors(
+            None,
+            None,
+            Some(enum_monitor_proc),
+            LPARAM(&mut list as *mut _ as isize),
+        );
+    }
+    let (cx, cy) = cursor_point();
+    for m in list.iter_mut() {
+        m.cursor = cx >= m.x
+            && cx < m.x + m.w as i32
+            && cy >= m.y
+            && cy < m.y + m.h as i32;
+    }
+    list
+}
+
+unsafe extern "system" fn enum_monitor_proc(
+    hmon: HMONITOR,
+    _hdc: HDC,
+    _clip: *mut RECT,
+    lparam: LPARAM,
+) -> BOOL {
+    let list = &mut *(lparam.0 as *mut Vec<ShotMonitorInfo>);
+    let mut mi = MONITORINFO {
+        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    if unsafe { GetMonitorInfoW(hmon, &mut mi) }.as_bool() {
+        let m = mi.rcMonitor;
+        let wk = mi.rcWork;
+        let w = (m.right - m.left).max(0) as u32;
+        let h = (m.bottom - m.top).max(0) as u32;
+        if w > 0 && h > 0 {
+            list.push(ShotMonitorInfo {
+                x: m.left,
+                y: m.top,
+                w,
+                h,
+                work_x: wk.left,
+                work_y: wk.top,
+                work_w: (wk.right - wk.left).max(0) as u32,
+                work_h: (wk.bottom - wk.top).max(0) as u32,
+                cursor: false,
+            });
+        }
+    }
+    BOOL(1)
 }
 
 /// 被 DWM cloaked 的窗口（挂起的 UWP / 不可见表面）不应该出现在候选里。

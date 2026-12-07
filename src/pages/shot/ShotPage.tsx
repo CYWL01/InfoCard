@@ -332,12 +332,23 @@ type WinCssRect = ShotWin & {
 };
 /** 窗口识别模式：auto=悬停整窗、进入内容区自动高亮内容区；window/content=Tab 强制 */
 type PickMode = "auto" | "window" | "content";
+/** 桌面识别：按光标位置决定选区（整屏含任务栏 / 工作区不含任务栏 / 只有任务栏） */
+type DeskPick = "full" | "work" | "taskbar";
+/** 显示器矩形（已映射到覆盖层 CSS 坐标） */
+type MonCssRect = {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  work: { x: number; y: number; w: number; h: number };
+  cursor: boolean;
+};
 type HoverPick = {
   left: number;
   top: number;
   width: number;
   height: number;
-  mode: "window" | "content";
+  mode: "window" | "content" | "desktop" | "work" | "taskbar";
   title: string;
 };
 
@@ -782,6 +793,8 @@ export default function ShotPage() {
   const [defaultWmMode, setDefaultWmMode] = useState<"tile" | "single">("tile");
   const [fontTick, setFontTick] = useState(0);
   const [windowRects, setWindowRects] = useState<WinCssRect[]>([]);
+  /** 显示器矩形：悬停桌面时按光标所在屏幕与屏幕位置高亮（含/不含任务栏、或只有任务栏） */
+  const [monitorRects, setMonitorRects] = useState<MonCssRect[]>([]);
   const [hoverPick, setHoverPick] = useState<HoverPick | null>(null);
   /** 整窗/内容区识别模式（Tab 切换） */
   const [pickMode, setPickMode] = useState<PickMode>("auto");
@@ -796,6 +809,10 @@ export default function ShotPage() {
   const readyPathRef = useRef("");
   const imgRef = useRef<HTMLImageElement | null>(null);
   const windowRectsKeyRef = useRef("");
+  /** 桌面识别用的显示器矩形（ref 供事件回调同步读取） */
+  const monitorRectsRef = useRef<MonCssRect[]>([]);
+  /** 最近一次指针位置：模式变化后就地重算高亮 */
+  const pointerPosRef = useRef<{ x: number; y: number } | null>(null);
   const barRef = useRef<HTMLDivElement | null>(null);
   const sizeRef = useRef<HTMLDivElement | null>(null);
   const annotRef = useRef<HTMLCanvasElement | null>(null);
@@ -864,6 +881,40 @@ export default function ShotPage() {
     selRef.current = index;
     setSel(index);
   }, []);
+
+  /** 按屏幕位置决定桌面选区（桌面识别唯一入口，托盘不再有独立整屏入口）：
+   *  - 屏幕下方那条（任务栏本身）→ 只有任务栏
+   *  - 屏幕上 / 左 / 右边 → 整屏（含任务栏）
+   *  - 桌面其余区域 → 工作区（不含任务栏） */
+  const deskPickAt = (
+    mon: MonCssRect,
+    x: number,
+    y: number,
+  ): { rect: { x: number; y: number; w: number; h: number }; pick: DeskPick } => {
+    const monBottom = mon.y + mon.h;
+    const workBottom = mon.work.y + mon.work.h;
+    // 下方条：任务栏露在桌面上方时（常见：任务栏在底部）
+    const barH = monBottom - workBottom;
+    if (barH >= 8 && y >= workBottom) {
+      return {
+        rect: { x: mon.x, y: workBottom, w: mon.w, h: barH },
+        pick: "taskbar",
+      };
+    }
+    // 边缘条厚度：优先取任务栏实际高度，取不到时按 48px
+    const edge = Math.max(24, Math.min(96, barH >= 8 ? barH : 48));
+    const nearEdge =
+      y <= mon.y + edge ||
+      x <= mon.x + edge ||
+      x >= mon.x + mon.w - edge;
+    if (nearEdge) {
+      return { rect: { x: mon.x, y: mon.y, w: mon.w, h: mon.h }, pick: "full" };
+    }
+    return {
+      rect: { x: mon.work.x, y: mon.work.y, w: mon.work.w, h: mon.work.h },
+      pick: "work",
+    };
+  };
 
   const updateShape = useCallback((index: number, next: Shape | ((prev: Shape) => Shape)) => {
     const list = shapesRef.current.slice();
@@ -986,6 +1037,7 @@ export default function ShotPage() {
     longBusyRef.current = false;
     longFirstFrameRef.current = true;
     setWindowRects([]);
+    setMonitorRects([]);
     windowRectsKeyRef.current = "";
     setHoverPick(null);
     setPickMode("auto");
@@ -1642,7 +1694,8 @@ export default function ShotPage() {
       // 焦点在下拉菜单/下拉触发器时，Enter 与 Esc 归下拉自己处理（否则选资源会顺带「完成截图」退出）
       const target0 = e.target as Element | null;
       if (target0 && target0.closest && target0.closest(".select-field-menu, .select-field-trigger")) return;
-      // Tab：未框选时在「整窗 / 内容区」识别模式间切换（auto → 整窗 → 内容区 → auto）
+      // Tab：未框选时在「整窗 / 内容区」识别模式间切换（auto → 整窗 → 内容区 → auto）。
+      // 桌面选区不看 Tab，完全由光标位置决定（中间 / 上左下边 / 下方任务栏）。
       if (e.key === "Tab" && !cropReadyRef.current) {
         e.preventDefault();
         setPickMode((prev) =>
@@ -1985,6 +2038,57 @@ export default function ShotPage() {
     };
   }, [busy, flushPendingHistory, recordHistory, tool, updateShape]);
 
+  // 桌面（整屏）识别：显示器几何 → 覆盖层 CSS 坐标。
+  // 与窗口识别同一套换算：用覆盖层实际的物理/CSS 像素比线性映射，多屏各自成一块。
+  const loadMonitorRects = useCallback(async (): Promise<MonCssRect[]> => {
+    const current = initRef.current;
+    if (!current) return monitorRectsRef.current;
+    const vw = Math.max(1, window.innerWidth);
+    const vh = Math.max(1, window.innerHeight);
+    try {
+      const mons = await api.listShotMonitors();
+      const kx = current.width / vw;
+      const ky = current.height / vh;
+      const clamp = (a: number, b: number, limit: number) => {
+        const lo = Math.max(0, Math.min(limit, a));
+        const hi = Math.max(0, Math.min(limit, b));
+        return { lo, len: Math.max(0, hi - lo) };
+      };
+      const mapped: MonCssRect[] = [];
+      for (const m of mons) {
+        const mx = clamp((m.x - current.x) / kx, (m.x + m.w - current.x) / kx, vw);
+        const my = clamp((m.y - current.y) / ky, (m.y + m.h - current.y) / ky, vh);
+        if (mx.len < 8 || my.len < 8) continue;
+        const wk = {
+          x: (m.work_x - current.x) / kx,
+          y: (m.work_y - current.y) / ky,
+        };
+        const wx = Math.max(0, Math.min(vw, wk.x));
+        const wy = Math.max(0, Math.min(vh, wk.y));
+        mapped.push({
+          x: mx.lo,
+          y: my.lo,
+          w: mx.len,
+          h: my.len,
+          work: {
+            x: wx,
+            y: wy,
+            w: Math.max(0, Math.min(vw, wk.x + m.work_w / kx) - wx),
+            h: Math.max(0, Math.min(vh, wk.y + m.work_h / ky) - wy),
+          },
+          cursor: m.cursor,
+        });
+      }
+      monitorRectsRef.current = mapped;
+      setMonitorRects(mapped);
+      return mapped;
+    } catch {
+      return monitorRectsRef.current;
+    }
+  }, []);
+  const loadMonitorRectsRef = useRef(loadMonitorRects);
+  loadMonitorRectsRef.current = loadMonitorRects;
+
   // Alt+Q 自动识别窗口：后端物理几何 → 覆盖层 CSS 坐标。
   // 混合 DPI：不要用「光标所在显示器 scale」，用覆盖层实际的物理/ CSS 像素比
   // （init.width / window.innerWidth）做线性映射，整窗与内容区都在同一坐标系里。
@@ -2051,7 +2155,24 @@ export default function ShotPage() {
       const hit = windowRects.find(
         (w) => x >= w.cssX && y >= w.cssY && x <= w.cssX + w.cssW && y <= w.cssY + w.cssH,
       );
-      if (!hit) return null;
+      if (!hit) {
+        // 桌面上没有任何窗口 → 按光标位置识别桌面：桌面中间=不含任务栏，
+        // 上/左/右边缘=含任务栏，下方那条=只有任务栏。
+        const mon = monitorRects.find(
+          (m) => x >= m.x && y >= m.y && x <= m.x + m.w && y <= m.y + m.h,
+        );
+        if (!mon) return null;
+        const { rect: r, pick: kind } = deskPickAt(mon, x, y);
+        if (r.w < 8 || r.h < 8) return null;
+        return {
+          left: r.x,
+          top: r.y,
+          width: r.w,
+          height: r.h,
+          mode: kind === "taskbar" ? "taskbar" : kind === "full" ? "desktop" : "work",
+          title: kind === "taskbar" ? "任务栏" : "桌面",
+        };
+      }
       let mode: "window" | "content" = "window";
       if (pickMode === "content") {
         mode = hit.contentCss ? "content" : "window";
@@ -2075,11 +2196,13 @@ export default function ShotPage() {
       if (cropReadyRef.current) return;
       if (e.target instanceof Element && e.target.closest(".shot-bar-wrap, .shot-ctx-panel")) return;
       if (windowRects.length === 0) void loadWindowRects();
+      if (monitorRects.length === 0) void loadMonitorRects();
       const p = pick(e.clientX, e.clientY);
       if (!p) return;
       winClickRef.current = { id: 0, sx: e.clientX, sy: e.clientY, moved: false };
     };
     const onMove = (e: PointerEvent) => {
+      pointerPosRef.current = { x: e.clientX, y: e.clientY };
       const wc = winClickRef.current;
       if (wc && !wc.moved && Math.hypot(e.clientX - wc.sx, e.clientY - wc.sy) > 5) {
         wc.moved = true;
@@ -2089,6 +2212,7 @@ export default function ShotPage() {
         return;
       }
       if (windowRects.length === 0) void loadWindowRects();
+      if (monitorRects.length === 0) void loadMonitorRects();
       const p = pick(e.clientX, e.clientY);
       setHoverPick((prev) => {
         if (!p) return prev == null ? prev : null;
@@ -2138,12 +2262,18 @@ export default function ShotPage() {
     window.addEventListener("pointerdown", onDown, true);
     window.addEventListener("pointermove", onMove, true);
     window.addEventListener("pointerup", onUp);
+    // 模式/桌面状态变化（如 Tab 切「含/不含任务栏」）后，用最近指针位置就地重算高亮，
+    // 免得用户必须再动一下鼠标才能看到切换结果。
+    if (!cropReadyRef.current && pointerPosRef.current) {
+      const p = pick(pointerPosRef.current.x, pointerPosRef.current.y);
+      setHoverPick(p);
+    }
     return () => {
       window.removeEventListener("pointerdown", onDown, true);
       window.removeEventListener("pointermove", onMove, true);
       window.removeEventListener("pointerup", onUp);
     };
-  }, [busy, windowRects, pickMode, loadWindowRects]);
+  }, [busy, windowRects, monitorRects, pickMode, loadWindowRects, loadMonitorRects]);
 
   // 冻结帧解码完成后再显示窗口，避免"先截屏再弹窗"的闪烁感
   const onImgLoad = () => {
@@ -3193,7 +3323,7 @@ export default function ShotPage() {
 
       {!cropReady && hoverPick && (
         <div
-          className={`shot-window-hl${hoverPick.mode === "content" ? " content" : ""}`}
+          className={`shot-window-hl${hoverPick.mode === "content" ? " content" : ""}${hoverPick.mode === "desktop" || hoverPick.mode === "work" || hoverPick.mode === "taskbar" ? " desktop" : ""}`}
           style={{
             left: hoverPick.left,
             top: hoverPick.top,
@@ -3204,9 +3334,15 @@ export default function ShotPage() {
           <span style={hoverPick.top < 28 ? { top: 2, bottom: "auto" } : undefined}>
             {hoverPick.title}
             <em className="shot-window-hl-mode">
-              {hoverPick.mode === "content"
-                ? "内容区"
-                : "整窗"}
+              {hoverPick.mode === "desktop"
+                ? "整屏 · 含任务栏"
+                : hoverPick.mode === "work"
+                  ? "桌面 · 不含任务栏"
+                  : hoverPick.mode === "taskbar"
+                    ? "只有任务栏"
+                    : hoverPick.mode === "content"
+                      ? "内容区"
+                      : "整窗"}
             </em>
           </span>
         </div>

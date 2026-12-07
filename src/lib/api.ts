@@ -15,6 +15,7 @@ import type {
   Settings,
   ShotInit,
   ShotWindowInfo,
+  ShotMonitorInfo,
   PinBounds,
   PinInfo,
   PinRect,
@@ -480,6 +481,7 @@ export const api = {
   longScrollEnd: () => invoke<void>("long_scroll_end").catch(() => {}),
   cancelShot: () => invoke<void>("cancel_shot"),
   listShotWindows: () => invoke<ShotWindowInfo[]>("list_shot_windows"),
+  listShotMonitors: () => invoke<ShotMonitorInfo[]>("list_shot_monitors"),
   listWatermarks: () => invoke<WatermarkAsset[]>("list_watermarks"),
   saveTextWatermark: (name: string, text: string) =>
     invoke<WatermarkAsset>("save_text_watermark", { name, text }),

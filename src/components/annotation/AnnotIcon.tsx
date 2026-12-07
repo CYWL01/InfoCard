@@ -24,6 +24,7 @@ export type AnnotIconName =
   | "grip"
   | "pin"
   | "long"
+  | "full"
   | "style";
 
 export default function AnnotIcon({
@@ -135,6 +136,12 @@ export default function AnnotIcon({
           <rect x="6" y="3" width="12" height="18" rx="1.5" />
           <path d="M12 7v10" />
           <path d="M9 14l3 3 3-3" />
+        </>
+      )}
+      {name === "full" && (
+        <>
+          <rect x="3" y="4.5" width="18" height="12.5" rx="1.5" />
+          <path d="M8 20h8M12 17v3" />
         </>
       )}
       {name === "style" && (

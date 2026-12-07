@@ -1319,6 +1319,7 @@ pub fn run() {
             shot::long_scroll_begin,
             shot::long_scroll_end,
             shot::list_shot_windows,
+            shot::list_shot_monitors,
             shot::capture_shot_window,
             ocr_common::ocr_open_result,
             ocr_common::ocr_take_result,

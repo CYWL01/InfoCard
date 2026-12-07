@@ -1,12 +1,13 @@
-﻿; InfoCard 安装包（Inno Setup）
+; InfoCard 安装包（Inno Setup）
 ;
-; 为什么不用 NSIS：单个 NSIS 安装包上限 2GB，而内置的 OCR 模型（~700MB）
-; 加智能整理模型（1.45GB）已经超过这个数。Inno Setup 没有这个限制。
+; 两种形态：
+;   完整版：内置 OCR 模型 + 运行时 + 翻译模型（约 2.2 GB，超出 GitHub Release 单文件 2 GiB 上限）
+;   轻量版（/DLite=1）：只内置 OCR 模型 + 运行时（约 760 MB），翻译模型由用户后补
 ;
 ; 构建：
 ;   1) node node_modules\@tauri-apps\cli\tauri.js build --no-bundle
-;   2) ISCC.exe installer\infocard.iss
-; 产物：dist-installer\InfoCard_2.0.0_x64_setup.exe
+;   2) ISCC.exe /DLite=1 installer\infocard.iss
+; 产物：dist-installer\InfoCard_2.0.0_x64_setup[_lite].exe
 
 #define AppName "InfoCard"
 #define AppVer "2.0.0"
@@ -14,6 +15,12 @@
 #define AppExe "infocard.exe"
 #define SrcExe "..\src-tauri\target\release\infocard.exe"
 #define SrcRes "..\src-tauri\resources"
+
+#ifdef LITE
+  #define OutBase "InfoCard_2.0.0_x64_setup_lite"
+#else
+  #define OutBase "InfoCard_2.0.0_x64_setup"
+#endif
 
 [Setup]
 AppId={{9F3C7E21-5D0B-4C8A-9F61-2B7E4D8A1C34}
@@ -25,7 +32,7 @@ DefaultDirName={code:GetDefaultDir}
 DefaultGroupName={#AppName}
 DisableProgramGroupPage=yes
 OutputDir=..\dist-installer
-OutputBaseFilename=InfoCard_2.0.0_x64_setup
+OutputBaseFilename={#OutBase}
 SetupIconFile=..\src-tauri\icons\icon.ico
 UninstallDisplayIcon={app}\{#AppExe}
 UninstallDisplayName={#AppName}
@@ -55,10 +62,15 @@ Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: 
 [Files]
 Source: "{#SrcExe}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SrcRes}\vlm\*"; DestDir: "{app}\vlm"; Flags: ignoreversion recursesubdirs createallsubdirs
+#ifndef LITE
+; 轻量版不含翻译模型（1.46 GB），装了也放不下 GitHub Release 的 2 GiB 单文件上限
 Source: "{#SrcRes}\textai\*"; DestDir: "{app}\textai"; Flags: ignoreversion recursesubdirs createallsubdirs
+#endif
 Source: "..\infocard-guide.html"; DestDir: "{app}"; Flags: ignoreversion
 ; 模型本身是不可压缩数据，单独关掉压缩，省掉十几分钟的 lzma 空转
+#ifndef LITE
 Source: "{#SrcRes}\textai\models\*.gguf"; DestDir: "{app}\textai\models"; Flags: ignoreversion nocompression
+#endif
 Source: "{#SrcRes}\vlm\models\*.gguf"; DestDir: "{app}\vlm\models"; Flags: ignoreversion nocompression
 
 [InstallDelete]
@@ -131,6 +143,14 @@ begin
   begin
     { 旧 NSIS 的卸载登记还挂在应用列表里，而 uninstall.exe 已被删掉，留着是条死链 }
     RegDeleteKeyIncludingSubkeys(HKLM, 'SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{#AppName}');
+#ifdef LITE
+    { 轻量版：告诉用户翻译模型怎么补，避免以为功能坏了 }
+    MsgBox('这是轻量版安装包，内置了文字识别所需的小模型，但没有内置 1.46 GB 的翻译模型。' + #13#10 + #13#10 +
+           '要用翻译和智能整理，两种办法任选其一：' + #13#10 +
+           '1) 打开「设置 → 模型」，点一下下载（联网，走国内镜像，可断点续传）；' + #13#10 +
+           '2) 下载 textai.zip，解压到安装目录，形成 textai\models\MiniCPM5-2B-Q4_K_M.gguf。',
+           mbInformation, MB_OK);
+#endif
   end;
 end;
 

@@ -5,7 +5,8 @@
  * 加起来已经超过。Inno Setup 没有这个限制，产物仍是单个 exe 安装包。
  *
  * 用法：
- *   npm run installer              # 构建 + 打包 + 复制到桌面
+ *   npm run installer                 # 完整版（含翻译模型，约 2.2 GB）
+ *   npm run installer -- --lite       # 轻量版（只含 OCR + 运行时，约 760 MB）
  *   npm run installer -- --out "D:\x"
  */
 import { spawnSync } from "node:child_process";
@@ -23,6 +24,9 @@ const DIST = path.join(root, "dist-installer");
 const offline = argv.includes("--offline");
 // 模型没放齐时默认拒绝出包：宁可报错，也不产出一个装完 OCR / 翻译不能用的安装包
 const allowNoModels = argv.includes("--allow-missing-models");
+// 轻量版：不带翻译模型（GitHub Release 单文件 2 GiB 上限）
+const lite = argv.includes("--lite");
+const OUT_NAME = lite ? "InfoCard_2.0.0_x64_setup_lite.exe" : "InfoCard_2.0.0_x64_setup.exe";
 
 const log = (m) => console.log(`\x1b[36m[installer]\x1b[0m ${m}`);
 const fail = (m) => {
@@ -34,11 +38,17 @@ const fail = (m) => {
 function checkModels() {
   const res = path.join(root, "src-tauri", "resources");
   const need = [
-    ["智能整理模型", path.join(res, "textai", "models", "MiniCPM5-2B-Q4_K_M.gguf"), "1489 MB"],
     ["OCR 主权重", path.join(res, "vlm", "models", "Xiaomi-OCR-0.Q4_K_M.gguf"), "504.8 MB"],
     ["OCR 视觉投影层", path.join(res, "vlm", "models", "Xiaomi-OCR-0.mmproj-bf16.gguf"), "197.7 MB"],
-    ["llama.cpp 运行时", path.join(res, "vlm", "bin", "llama-server.exe"), "63 MB 整套"],
+    ["llama.cpp 运行时", path.join(res, "vlm", "bin", "llama-server.exe"), "106 MB 整套"],
   ];
+  if (!lite) {
+    need.unshift([
+      "翻译 / 智能整理模型",
+      path.join(res, "textai", "models", "MiniCPM5-2B-Q4_K_M.gguf"),
+      "1489 MB",
+    ]);
+  }
   const missing = need.filter(([, p]) => !existsSync(p));
   if (!missing.length) return;
   const lines = missing.map(([name, p, size]) => `  · ${name}（${size}）→ ${p}`);
@@ -49,7 +59,10 @@ function checkModels() {
   }
   fail(
     `模型或运行时没放齐，拒绝打包：\n${lines.join("\n")}\n\n` +
-      "  按 README 第 8 步把 textai / vlm 两个目录放到 src-tauri\\resources\\；\n" +
+      (lite
+        ? "  轻量版只需要 vlm 目录（OCR 模型 + 运行时）就位。\n"
+        : "  按 README 第 8 步把 textai / vlm 两个目录放到 src-tauri\\resources\\；\n" +
+          "  只想要不带翻译模型的轻量包，加 --lite。\n") +
       "  只想验证构建链路、不在乎功能，可加 --allow-missing-models 跳过这项检查。",
   );
 }
@@ -82,18 +95,21 @@ const b = spawnSync(
 );
 if (b.status !== 0) fail(`tauri build 退出码 ${b.status}`);
 
-log("Inno Setup 打包…");
-const s = spawnSync(iscc, [path.join(root, "installer", "infocard.iss")], {
+log(`Inno Setup 打包${lite ? "（轻量版）" : ""}…`);
+const s = spawnSync(iscc, [...(lite ? ["/DLITE=1"] : []), path.join(root, "installer", "infocard.iss")], {
   cwd: path.join(root, "installer"),
   stdio: "inherit",
   shell: false,
 });
 if (s.status !== 0) fail(`ISCC 退出码 ${s.status}`);
 
-const setup = readdirSync(DIST).find((f) => f.endsWith(".exe"));
-if (!setup) fail(`${DIST} 里没有产物`);
+const built = path.join(DIST, OUT_NAME);
+if (!existsSync(built)) {
+  const avail = readdirSync(DIST).join(", ");
+  fail(`没找到 ${OUT_NAME}（dist-installer 里现有：${avail}）`);
+}
 
 mkdirSync(outDir, { recursive: true });
-const target = path.join(outDir, setup);
-copyFileSync(path.join(DIST, setup), target);
+const target = path.join(outDir, OUT_NAME);
+copyFileSync(built, target);
 log(`完成：${target}  (${(statSync(target).size / 1048576).toFixed(0)} MB)`);

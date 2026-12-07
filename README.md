@@ -264,15 +264,20 @@ npm run installer    # 构建 + Inno 打包 + 自动复制一份到桌面
 ```
 
 - 首次会编译 Rust（**5～15 分钟**，满屏编译日志正常），之后增量很快；
-- 产物：`dist-installer\InfoCard_2.0.0_x64_setup.exe`（约 2.2 GB，含模型），同时复制到桌面；
-- 想换输出目录：`npm run installer -- --out "D:\xxx"`；
+- 产物：`dist-installer\InfoCard_2.0.0_x64_setup.exe`（约 2.2 GB，含模型），同时复制到桌面；- 想换输出目录：`npm run installer -- --out "D:\xxx"`；
 - 只想开发调试、不打包：`npm run tauri:dev`。
 
-**构建链会检查的东西**：打包前会核对三个模型权重和 `llama-server.exe` 是否齐全，缺了**直接失败**并告诉你要放哪——这样不会产出一个「装完 OCR / 翻译用不了」的安装包。
+**构建链会检查的东西**：打包前会核对模型权重和 `llama-server.exe` 是否齐全，缺了**直接失败**并告诉你要放哪——这样不会产出一个「装完 OCR / 翻译用不了」的安装包（轻量版只核对 `vlm`，不要求翻译模型）。
 
-两个开关：
+两个产物形态：
 
-- `--allow-missing-models`：就是想验证构建链路、暂时不放模型时用（打出的包没有 OCR 和翻译）；
+- **完整版**（默认，`npm run installer`）：`InfoCard_2.0.0_x64_setup.exe`，约 2.2 GB，内置 OCR + 翻译两套模型，装完即全离线全功能。注意它**超过 GitHub Release 单文件 2 GiB 上限**，只能本地留存或另找渠道分发。
+- **轻量版**（`npm run installer -- --lite`）：`InfoCard_2.0.0_x64_setup_lite.exe`，约 760 MB，内置 OCR 与运行时、不含 1.5 GB 翻译模型。装完截图识别直接可用；翻译 / 智能整理在「设置 → 模型」点一下下载，或把 `textai.zip` 解压到安装目录。**发版到 GitHub 用这个。**
+
+三个开关：
+
+- `--lite`：出轻量版（如上）；
+- `--allow-missing-models`：只想验证构建链路、暂时不放模型时用（打出的包没有 OCR 和翻译）；
 - `--offline`：确实断网、且本机 cargo 缓存已经齐了，才加这个；默认是联网构建。
 
 ---
@@ -289,6 +294,7 @@ npm run check:all               # 两者一起
 npm run build                   # 只构建前端产物（含 KaTeX CSS 生成 + 导出回归）
 npm run installer               # 构建 + 打包 + 复制到桌面
 npm run installer -- --out "D:\xxx"
+npm run installer -- --lite                   # 轻量版：不内置翻译模型（约 760 MB）
 npm run installer -- --allow-missing-models   # 没放模型时只验证链路
 npm run installer -- --offline                # 已缓存 crates、断网构建
 

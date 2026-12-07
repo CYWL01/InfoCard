@@ -62,7 +62,7 @@ tools\环境自检.exe --no-pause   # 不等人按键，退出码 0 = 全绿
 
 ### 第 1 步：Git（用来克隆仓库）
 
-| | |
+| 下载方式 | 地址 / 命令 |
 | --- | --- |
 | 官方 | <https://git-scm.com/download/win> |
 | 国内镜像 | <https://mirrors.huaweicloud.com/git-for-windows/> |
@@ -82,7 +82,7 @@ git --version
 
 要求 **≥ 20**，推荐 22 LTS。
 
-| | |
+| 下载方式 | 地址 / 命令 |
 | --- | --- |
 | 官方 | <https://nodejs.org/> → 点绿色 LTS |
 | 国内镜像（推荐） | <https://npmmirror.com/mirrors/node/> → 选 `v22.x/node-v22.x-x64.msi` |
@@ -102,7 +102,7 @@ npm -v
 
 **3.1 Rust**（要求 ≥ 1.77，任意 stable，目标必须是 `x86_64-pc-windows-msvc`）
 
-| | |
+| 下载方式 | 地址 |
 | --- | --- |
 | 官方 | <https://rustup.rs/> → 下载 `rustup-init.exe` |
 | 国内镜像（推荐） | <https://rsproxy.cn/rustup-init.exe> |
@@ -118,7 +118,7 @@ setx RUSTUP_UPDATE_ROOT https://rsproxy.cn/rustup
 
 **3.2 MSVC + Windows SDK**
 
-| | |
+| 下载方式 | 地址 / 命令 |
 | --- | --- |
 | 官方 | <https://visualstudio.microsoft.com/visual-cpp-build-tools/> |
 | 命令行 | `winget install Microsoft.VisualStudio.2022.BuildTools` |
@@ -139,7 +139,7 @@ rustc -vV | findstr host     # 应包含 x86_64-pc-windows-msvc
 
 只用到标准库，不需要 pip 装任何东西。
 
-| | |
+| 下载方式 | 地址 / 命令 |
 | --- | --- |
 | 官方 | <https://www.python.org/downloads/> |
 | 国内镜像 | <https://mirrors.huaweicloud.com/python/> → 选 `3.12.x/python-3.12.x-amd64.exe` |
@@ -155,7 +155,7 @@ python --version
 
 ### 第 5 步：Inno Setup 6（打安装包）
 
-| | |
+| 下载方式 | 地址 / 命令 |
 | --- | --- |
 | 官方 | <https://jrsoftware.org/isdl.php> → `innosetup-6.x.exe` |
 | 命令行（推荐） | `winget install JRSoftware.InnoSetup` |
@@ -176,7 +176,7 @@ C:\Program Files\Inno Setup 6\ISCC.exe
 
 ### 第 6 步：WebView2 运行时（应用界面靠它）
 
-| | |
+| 下载方式 | 地址 |
 | --- | --- |
 | 官方（国内可直连） | <https://aka.ms/webview2> → Evergreen Bootstrapper |
 

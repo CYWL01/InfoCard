@@ -815,6 +815,11 @@ pub fn run() {
                                 let ts = chrono::Utc::now().timestamp_millis();
                                 let own_write = crate::clipboard::OWN_WRITE
                                     .swap(false, std::sync::atomic::Ordering::Relaxed);
+                                // 本次自身写入是「为了粘贴」：绝对不能改历史顺序，也不新增记录。
+                                // 老行为会 touch_entry 刷新 ts，列表按 ts 倒序，于是被粘贴的条目
+                                    // 被顶到第 1 位、Alt+1~0 的编号整体错位。
+                                let no_touch = crate::clipboard::NO_TOUCH
+                                    .swap(false, std::sync::atomic::Ordering::Relaxed);
                                 // 审计 B6：分类/序列化在 DB 锁外完成，缩短锁持有时间
                                 let files_json = entry.files.as_ref().map(|f| serde_json::to_string(f).unwrap_or_default());
                                 let tags_vec = crate::clipboard::classify_tags(
@@ -826,7 +831,11 @@ pub fn run() {
                                 let tags_json = serde_json::to_string(&tags_vec).unwrap_or_else(|_| "[]".into());
                                 let db_guard = st.db.lock().unwrap_or_else(|e| e.into_inner());
                                 // 若为本应用自己写入且条目已存在,仅刷新时间戳;不覆盖来源/类型
-                                let id = if own_write {
+                                let id = if own_write && no_touch {
+                                    // 粘贴写回的剪贴板：只做「按 hash 定位已有条目」，
+                                    // 存在就原样返回（不刷新 ts、不重排），不存在就完全不入库。
+                                    db_guard.ids_by_hash(&hash).ok().flatten()
+                                } else if own_write {
                                     db_guard
                                         .ids_by_hash(&hash)
                                         .ok()
@@ -875,7 +884,10 @@ pub fn run() {
                                     st.search.upsert(id, &entry.kind, entry.text.as_deref().unwrap_or(""), entry.html.as_deref().unwrap_or("")).ok();
                                     st.search.commit().ok();
                                 }
-                                let _ = app_handle.emit("clipboard", entry);
+                                // 粘贴写回不通知前端：库没变、列表没变，通知只会让列表白刷新一次
+                                if !(own_write && no_touch) {
+                                    let _ = app_handle.emit("clipboard", entry);
+                                }
                             }
                         }
                         std::thread::sleep(std::time::Duration::from_millis(200));
@@ -934,10 +946,15 @@ pub fn run() {
                     crate::log::log(&format!("[hotkey] 快速粘贴键位无效，回退默认: {e}"));
                     let _ = hotkey::set_alt_paste_keys(&crate::settings::default_alt_paste_keys());
                 }
+                // 隐藏/显示所有贴图（默认 Ctrl+O，一个键双向切换）
+                if let Err(e) = hotkey::set_pin_shortcut(&st.pin_shortcut, st.pin_shortcut_enabled) {
+                    crate::log::log(&format!("[hotkey] 贴图快捷键无效，回退默认: {e}"));
+                    let _ = hotkey::set_pin_shortcut("Ctrl+O", true);
+                }
             }
             hotkey::spawn_hook(running_hook.clone()).ok();
             // Alt+数字走独立热键线程（注册/注销由开关与全屏状态驱动）
-            hotkey::spawn_alt_paste_thread(running_hook.clone());
+            hotkey::spawn_alt_paste_thread(running_hook.clone(), Some(app.handle().clone()));
             // 审计 D11：覆盖层可能抢不到焦点，轮询全局 Esc 做取消兜底
             {
                 let app_handle = app.handle().clone();
@@ -1024,11 +1041,29 @@ pub fn run() {
                     move |idx: usize| {
                         // Alt+1~Alt+0：直接粘贴第 idx+1 条到前台窗口。
                         // 全程在后端完成，不依赖窗口是否打开；粘贴后若主窗可见则顺手收起。
-                        if commands::alt_paste_by_index(&st_alt, idx) {
-                            if let Some(w) = app_alt.get_webview_window("main") {
-                                if w.is_visible().unwrap_or(false) {
-                                    let _ = w.hide();
+                        match commands::alt_paste_by_index(&st_alt, idx) {
+                            Ok(()) => {
+                                if let Some(w) = app_alt.get_webview_window("main") {
+                                    if w.is_visible().unwrap_or(false) {
+                                        let _ = w.hide();
+                                    }
                                 }
+                            }
+                            Err(e) => {
+                                // 失败必须让用户看见：静默失败会被当成「快捷键没反应」
+                                let _ = app_alt.emit("alt-paste-failed", e.clone());
+                                let _ = commands::show_toast(app_alt.clone(), e, Some("err".into()));
+                            }
+                        }
+                    },
+                    move || {
+                        // Ctrl+O：全部隐藏 ↔ 全部显示，一个键双向切换
+                        match commands::toggle_all_pins(app_pin_toggle.clone()) {
+                            Ok(hidden) => {
+                                let _ = app_pin_toggle.emit("pins-visibility", hidden);
+                            }
+                            Err(e) => {
+                                let _ = commands::show_toast(app_pin_toggle.clone(), e, Some("err".into()));
                             }
                         }
                     },

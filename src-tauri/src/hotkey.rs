@@ -2,6 +2,7 @@ use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, AtomicU32, Ordering},
 };
+use tauri::Emitter;
 use windows::Win32::Foundation::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -160,7 +161,8 @@ fn is_fullscreen_foreground() -> bool {
 }
 
 /// Alt+1~Alt+0 热键线程：独占一个消息循环，按「开关 + 是否全屏」动态注册/注销。
-pub fn spawn_alt_paste_thread(running: Arc<AtomicBool>) {
+/// 注册失败（被别的软件占用）会通过 `app` 发事件给前端——只写日志的时候用户看到的现象就是「按了没反应」。
+pub fn spawn_alt_paste_thread(running: Arc<AtomicBool>, app: Option<tauri::AppHandle>) {
     std::thread::spawn(move || unsafe {
         const WM_HOTKEY_MSG: u32 = 0x0312;
         let mut registered = false;
@@ -177,8 +179,10 @@ pub fn spawn_alt_paste_thread(running: Arc<AtomicBool>) {
                     }
                 }
             }
-            // 约每 480ms 复查一次全屏状态（60ms × 8），开销可忽略
-            if tick % 8 == 0 {
+            // 约每 480ms 复查一次全屏状态（24 × 20ms），开销可忽略；
+            // 轮询间隔压到 20ms：WM_HOTKEY 已经入队，这里只负责尽快交给粘贴线程，
+            // 用户按住 Alt 连按时才能「按一下立刻出内容」。
+            if tick % 24 == 0 {
                 fullscreen = is_fullscreen_foreground();
             }
             tick = tick.wrapping_add(1);
@@ -190,6 +194,7 @@ pub fn spawn_alt_paste_thread(running: Arc<AtomicBool>) {
                     let _ = UnregisterHotKey(None, ALT_PASTE_BASE_ID + i);
                 }
                 if want {
+                    let mut failures: Vec<String> = Vec::new();
                     for i in 0..10usize {
                         let mods = ALT_PASTE_MODS[i].load(Ordering::SeqCst);
                         if mods == 0 {
@@ -203,6 +208,15 @@ pub fn spawn_alt_paste_thread(running: Arc<AtomicBool>) {
                                 "[hotkey] alt-paste 第 {} 条注册失败(mods={mods} vk={vk}): {e:?}",
                                 i + 1
                             ));
+                            failures.push(format!(
+                                "{} 已被其它程序占用",
+                                shortcut_string(mods, vk)
+                            ));
+                        }
+                    }
+                    if let Some(app) = app.as_ref() {
+                        for msg in failures {
+                            let _ = app.emit("alt-paste-register-error", msg);
                         }
                     }
                 }
@@ -212,7 +226,7 @@ pub fn spawn_alt_paste_thread(running: Arc<AtomicBool>) {
                     "[hotkey] alt-paste registered={want} fullscreen={fullscreen} rev={rev}"
                 ));
             }
-            std::thread::sleep(std::time::Duration::from_millis(60));
+            std::thread::sleep(std::time::Duration::from_millis(20));
         }
         if registered {
             for i in 0..10 {

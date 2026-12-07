@@ -18,6 +18,19 @@ use crate::models::CreateEntry;
 
 /// 标记最近一次剪贴板写入是否由本应用发起(复制/粘贴)
 pub static OWN_WRITE: AtomicBool = AtomicBool::new(false);
+/// 标记最近一次自身写入是「为了粘贴」（写系统剪贴板再注入 Ctrl+V）。
+/// 监听线程据此完全不改历史：不刷新 ts、不重排、不新增记录。
+pub static NO_TOUCH: AtomicBool = AtomicBool::new(false);
+
+/// 把最近一次自身写入标成「粘贴写回」：调用方在写入剪贴板之前设置。
+pub fn mark_no_touch() {
+    NO_TOUCH.store(true, Ordering::Relaxed);
+}
+
+/// 写入失败时立刻撤销标记，避免把用户随后的正常复制误当成粘贴写回而丢掉记录。
+pub fn clear_no_touch() {
+    NO_TOUCH.store(false, Ordering::Relaxed);
+}
 
 pub fn hash_text(text: &str) -> String {
     let hash = sha2::Sha256::digest(text.as_bytes());

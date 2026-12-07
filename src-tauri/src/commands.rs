@@ -357,6 +357,15 @@ pub fn set_alt_paste_keys(keys: Vec<String>, enabled: bool) -> Result<(), String
         s.alt_paste_keys = keys.clone();
         s.alt_paste_enabled = enabled;
     })?;
+    // 回读校验：落盘失败时界面会显示改过的键、实际注册的却是旧的，用户看到的现象是「改了键没反应」
+    let saved = crate::settings::load();
+    if saved.alt_paste_keys != keys || saved.alt_paste_enabled != enabled {
+        crate::log::log(&format!(
+            "[hotkey] alt-paste 保存校验失败 want={keys:?} got={:?}",
+            saved.alt_paste_keys
+        ));
+        return Err("快捷键设置没有保存成功，请重试".into());
+    }
     crate::hotkey::set_alt_paste_enabled(enabled);
     crate::log::log(&format!("[hotkey] alt-paste keys updated enabled={enabled}"));
     Ok(())
@@ -1055,9 +1064,11 @@ pub fn paste_entry_impl(state: &AppState, id: i64, mode: &str) -> Result<bool, S
         .ok_or_else(|| "条目不存在".to_string())?;
     let (kind, text, image_path, files_json) = row;
 
-    if kind == "image" {
-        if let Some(path) = image_path {
-            match mode {
+    // 粘贴写回剪贴板：监听线程只按 hash 定位已有条目，不改顺序、不新增记录
+    crate::clipboard::mark_no_touch();
+    let wrote = if kind == "image" {
+        match image_path {
+            Some(path) => match mode {
                 "path" => crate::clipboard::write_text_to_clipboard(&path),
                 "filename" => {
                     let name = std::path::Path::new(&path)
@@ -1067,18 +1078,23 @@ pub fn paste_entry_impl(state: &AppState, id: i64, mode: &str) -> Result<bool, S
                     crate::clipboard::write_text_to_clipboard(&name)
                 }
                 _ => crate::clipboard::write_image_to_clipboard(&path),
-            };
+            },
+            None => false,
         }
     } else if kind == "file" && mode == "file" {
-        if let Some(json) = files_json {
-            let files: Vec<String> = serde_json::from_str(&json).unwrap_or_default();
-            let refs: Vec<&str> = files.iter().map(|s| s.as_str()).collect();
-            crate::clipboard::write_file_drop_to_clipboard(&refs);
+        match files_json {
+            Some(json) => {
+                let files: Vec<String> = serde_json::from_str(&json).unwrap_or_default();
+                let refs: Vec<&str> = files.iter().map(|s| s.as_str()).collect();
+                crate::clipboard::write_file_drop_to_clipboard(&refs)
+            }
+            None => false,
         }
-    } else if mode == "path" || mode == "filename" {
-        crate::clipboard::write_text_to_clipboard(text.as_deref().unwrap_or(""));
     } else {
-        crate::clipboard::write_text_to_clipboard(text.as_deref().unwrap_or(""));
+        crate::clipboard::write_text_to_clipboard(text.as_deref().unwrap_or(""))
+    };
+    if !wrote {
+        crate::clipboard::clear_no_touch();
     }
 
     let target = state.target_hwnd.load(std::sync::atomic::Ordering::SeqCst);
@@ -1146,31 +1162,40 @@ fn foreground_target(state: &AppState) -> isize {
     }
 }
 
-/// Alt+数字：直接把第 idx+1 条粘贴到目标窗口，返回是否成功。
-pub fn alt_paste_by_index(state: &AppState, idx: usize) -> bool {
+/// Alt+数字：直接把第 idx+1 条粘贴到目标窗口。
+/// 返回 Err 时调用方要把原因告诉用户——静默失败正是之前「命中但不粘贴」的成因。
+pub fn alt_paste_by_index(state: &AppState, idx: usize) -> Result<(), String> {
     let Some(id) = entry_id_at(state, idx) else {
-        crate::log::log(&format!("[alt-paste] 第 {} 条不存在，已忽略", idx + 1));
-        return false;
+        let msg = format!("剪贴板第 {} 条不存在", idx + 1);
+        crate::log::log(&format!("[alt-paste] {msg}，已忽略"));
+        return Err(msg);
     };
     let target = foreground_target(state);
     if target == 0 {
         crate::log::log("[alt-paste] 没有可粘贴的目标窗口");
-        return false;
+        return Err("没有可粘贴的目标窗口".into());
     }
     state
         .target_hwnd
         .store(target, std::sync::atomic::Ordering::SeqCst);
     match paste_entry_impl(state, id, "paste") {
-        Ok(ok) => {
+        Ok(true) => {
             crate::log::log(&format!(
-                "[alt-paste] Alt+{} -> entry {id} ok={ok} target={target}",
+                "[alt-paste] Alt+{} -> entry {id} 已送达 target={target}",
                 if idx == 9 { 0 } else { idx + 1 }
             ));
-            ok
+            Ok(())
+        }
+        Ok(false) => {
+            crate::log::log(&format!(
+                "[alt-paste] Alt+{} -> entry {id} 未送达 target={target}",
+                if idx == 9 { 0 } else { idx + 1 }
+            ));
+            Err("内容已复制到剪贴板，但目标窗口没有接收粘贴".into())
         }
         Err(e) => {
             crate::log::log(&format!("[alt-paste] 失败: {e}"));
-            false
+            Err(e)
         }
     }
 }
@@ -1209,7 +1234,10 @@ pub fn record_target(state: State<AppState>) -> Result<(), String> {
 /// 把任意文本写入系统剪贴板并向目标窗口粘贴；不写入剪贴板历史
 #[tauri::command]
 pub fn paste_text(state: State<AppState>, text: String) -> Result<bool, String> {
+    // 同一条通路：粘贴写回不写历史、不动顺序
+    crate::clipboard::mark_no_touch();
     if !crate::clipboard::write_text_to_clipboard(&text) {
+        crate::clipboard::clear_no_touch();
         return Err("写入剪贴板失败".into());
     }
     let target = state.target_hwnd.load(std::sync::atomic::Ordering::SeqCst);

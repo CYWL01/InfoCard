@@ -6,14 +6,14 @@
 
 | 组件 | 当前依赖 | 许可 | 用途 |
 | --- | --- | --- | --- |
-| Monaco Editor | `monaco-editor` / `@monaco-editor/react` | MIT | 代码 Card 编辑内核 |
+| Monaco Editor | `monaco-editor` | MIT | 代码 Card 编辑内核 |
 | TipTap | `@tiptap/react`、`@tiptap/starter-kit` 及所用扩展 | MIT | 非代码、非图片 Card 富文本编辑 |
 | KaTeX | `katex` | MIT | 公式预览与 HTML/Markdown 导出渲染 |
-| MathJax | `mathjax` | Apache-2.0 | DOCX 公式 MathML→OMML 转换 |
-| mathml2omml | `mathml2omml` | MIT | Word 可编辑公式 OMML 生成 |
+| MathJax | `mathjax@3.2.2`（经 `@micromatrix.org/docx-math-converter` 传递依赖；构建时把 `es5/tex-mml-chtml.js` 复制到 `dist/mathjax/`，由 `index.html` 静态引入挂到 `window.MathJax`） | Apache-2.0 | LaTeX → MathML（DOCX 公式转换链路的前半段） |
+| mathml2omml | `mathml2omml@0.5.0` | **LGPL-3.0-or-later** | MathML → Word 可编辑公式 OMML 生成（未修改源码，保留许可声明） |
 | MathLive | `mathlive` | MIT | 所见即所得公式编辑（含内置字体） |
 | ink-on | `ink-on` | Apache-2.0 | 手写公式识别（浏览器端）；本地补丁见 `patches/ink-on+0.1.0.patch`：将 ONNX Runtime 线程数固定为 1 以适配无 crossOriginIsolated 的 WebView2 |
-| ONNX Runtime Web | `onnxruntime-web` | MIT | 手写识别模型推理（WASM 内核本地打包） |
+| ONNX Runtime Web | `onnxruntime-web@1.31.1`（由 `ink-on` 的 peer 依赖提供，`src/components/rich/HandwriteMath.tsx` 直接 import） | MIT | 手写识别模型推理（WASM 内核本地打包） |
 | CoMER 手写模型 | `encoder_int8.onnx` / `decoder_int8.onnx` / `vocab.json`（ink-on v0.1.0 release） | Apache-2.0 | 手写公式识别模型（int8 量化，本地打包，来源于 https://github.com/kimseungdae/ink-on/releases ） |
 | 原生图片预览 | 浏览器 DOM / Canvas，无新增预览依赖 | — | 图片 Card 缩放、适应窗口、实际尺寸与旋转 |
 
@@ -37,7 +37,7 @@
 | JetBrains Mono（拉丁字母、数字） | 代码 / 行号等等宽场景 | `JetBrainsMono-Regular.woff2`<br>`JetBrainsMono-SemiBold.woff2` | 400 / 600 | 21,168<br>21,860 | `@fontsource/jetbrains-mono@5.3.0`（npm，latin 子集）<br>上游：https://github.com/JetBrains/JetBrainsMono | `licenses/OFL-JetBrainsMono.txt` |
 | Sarasa Mono SC（更纱黑体 SC 等距版，中文/标点） | 代码 / 行号等等宽场景 | `ICSarasaMono-Regular.woff2`<br>`ICSarasaMono-SemiBold.woff2` | 400 / 600 | 1,537,064<br>1,561,056 | `@fontpkg/sarasa-mono-sc@0.36.0`（npm，经腾讯云 npm 镜像获取）<br>上游：https://github.com/be5invis/Sarasa-Gothic | `licenses/OFL-SarasaGothic.txt` |
 
-构建后全部由 Vite 作为静态资源随应用打包，总体积约 **5.4 MB**（其中 Noto Sans SC 中文字集约 5.1 MB）。
+构建后全部由 Vite 作为静态资源随应用打包，总体积约 **8.2 MB**（其中 Noto Sans SC 中文字集约 5.1 MB）。
 
 **版本变更（2026-12-03 第四轮）**：界面正文字体由等宽栈（JetBrains Mono + Sarasa Mono SC）改为
 **Inter + Noto Sans SC 的比例字宽栈**——等宽中文在 11–13px 下字形方正、字重少，静态实色皮肤上显得

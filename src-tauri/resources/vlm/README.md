@@ -1,6 +1,6 @@
 # vlm —— 整页/表格识别（视觉大模型 + 推理运行时）
 
-这个文件夹里是 InfoCard 的**高质量识别组件**，约 766 MB，分两部分：一个是干活的程序，一个是模型权重。
+这个文件夹里是 InfoCard 的**高质量识别组件**，约 808 MB，分两部分：一个是干活的程序，一个是模型权重。
 没有它，应用照常能开，只是「高质量识别 / 表格转 Markdown」会提示「OCR 模型组件未安装」。
 
 ## 放到哪里
@@ -22,6 +22,7 @@ vlm\
 │  ├─ mtmd.dll
 │  ├─ ggml.dll
 │  ├─ ggml-base.dll
+│  ├─ ggml-vulkan.dll        （显卡加速，有独显时自动走；删了就只剩 CPU）
 │  ├─ ggml-cpu-*.dll      （按 CPU 型号的一批，可保留全套）
 │  ├─ libomp.dll
 │  └─ LICENSE-LLVM-OpenMP
@@ -48,7 +49,7 @@ vlm\
 
 - 提示词和输出格式可能不同，识别结果的排版未必还能保持；
 - `mmproj` 必须和主模型是同一套的，不能混搭；
-- 应用里没有"模型路径"设置项，只认上面这两个文件名，所以换模型只能靠改名。
+- 不想改名也能用：在「设置 → 模型 → OCR 模型」里直接选主模型 + mmproj 两个文件（成对选择，缺一个不给确认），也可以点「恢复内置」随时退回 `models\` 里这两个文件。
 
 **2. 换推理运行时（升级 llama.cpp）**
 
@@ -60,9 +61,10 @@ vlm\
 
 **3. 精简体积**
 
-`bin\` 里有一批 `llama-*` 命令行工具（`llama-cli.exe`、`llama-bench.exe`、`llama-quantize.exe` 等），
-应用只用 `llama-server`，这些可以删掉，能省十几 MB。但 `llama-server.exe` 及其依赖的
-`*-impl.dll`、`llama-common.dll`、`llama.dll`、`mtmd.dll`、`ggml*.dll`、`libomp.dll` 不能删。
+`bin\` 里有一批 `llama-*` 命令行工具（`llama-cli.exe`、`llama-bench.exe`、`llama-quantize.exe`、
+`llama-connect.exe` 等 26 个），应用只用 `llama-server`，这些可以删掉，能省约 16 MB。但 `llama-server.exe`
+及其依赖的 `*-impl.dll`、`llama-common.dll`、`llama.dll`、`mtmd.dll`、`ggml*.dll`（**含 `ggml-vulkan.dll`**）、
+`libomp.dll` 不能删。
 
 ## 升级后怎么确认成功
 
@@ -79,4 +81,6 @@ vlm\
 - 建议内存 16 GB 以上；模型加载后常驻内存，识别时 CPU 占用会明显上升，属正常。
 - 不要同时手动再跑一个 `llama-server`，端口会冲突。
 - 这个模型未随源码仓库分发，升级/分发前请自行确认其许可条款。
-- 只想省体积、不需要高质量识别时，整个 `vlm` 文件夹都可以不放，应用其余功能不受影响。
+- 只想省体积、不需要高质量识别时，整个 `vlm` 文件夹都可以不放，应用其余功能不受影响；
+  但 `npm run installer` 打包前会核对模型与 `llama-server.exe`，缺了直接失败
+  （确实要出无模型包，加 `--allow-missing-models`）。

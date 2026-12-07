@@ -235,7 +235,7 @@ src-tauri\resources\
 
 | 内容 | 官方 | 国内镜像 / 加速 |
 | --- | --- | --- |
-| vlm 模型 + 运行时（打成一个包） | Release「模型包」页：<https://github.com/CYWL01/InfoCard/releases/tag/models-v2.0.0> 里的 `vlm.zip` | 同一页面用下载加速前缀，例如 `https://ghfast.top/https://github.com/.../vlm.zip` |
+| vlm 模型 + 运行时（打成一个包） | Release 页：<https://github.com/CYWL01/InfoCard/releases/tag/v2.1.0> 里的 `vlm.zip` | 同一页面用下载加速前缀，例如 `https://ghfast.top/https://github.com/.../vlm.zip` |
 | 智能整理 / 翻译模型 | 同一 Release 页的 `textai.zip` | 同上加速前缀 |
 | llama.cpp 运行时单独取（想换新版） | <https://github.com/ggml-org/llama.cpp/releases> 选 `*-bin-win-vulkan-x64.zip`（本机带 Vulkan 用这版）或 `*-bin-win-cpu-x64.zip` | `https://ghfast.top/` + 原始链接 |
 
@@ -357,8 +357,8 @@ git --no-pager log --oneline -5  # 看当前版本
 ## 六、打出来的安装包会做什么
 
 1. **安装目录沿用旧版**：读注册表 `HKLM\...\Uninstall\InfoCard` 的 `InstallLocation` 原样装回去（一般 `C:\InfoCard`），全新机器落在系统盘根目录 `InfoCard`，不进 `Program Files`。
-2. **卸载时问一次**是否连数据一起删；选「否」只卸载程序，`data\` 保留。
-3. **清理旧版残留**：旧 NSIS 的 `uninstall.exe`、已下线的 `ocr\` 目录。
+2. **卸载彻底清理、不留残留**：卸载时一并删除程序目录、`data\` 本地数据（剪贴板历史、资料夹、卡片、设置、日志、WebView 缓存）、自定义数据目录、开机自启注册表项，以及旧版本遗留在 AppData / LocalAppData 的目录。
+3. **清理旧版残留**：旧 NSIS 的 `uninstall.exe`、旧说明书、已下线的 `ocr\` 目录。
 4. **说明书随包安装**，开始菜单有「使用说明」入口；程序内「设置 → 关于 → 打开使用说明」是同一份文件。
 5. 检测 WebView2，缺失时提示先装。
 

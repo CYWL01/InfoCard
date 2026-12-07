@@ -231,7 +231,7 @@ export const api = {
   deleteCard: (id: number) => invoke<void>("delete_card", { id }),
 
   setMainSize: (w: number, h: number) => invoke<void>("set_main_size", { width: w, height: h }),
-  setNarrow: (w = 400, h = 808) => invoke<void>("set_narrow", { width: w, height: h }),
+  setNarrow: (w = 431, h = 808) => invoke<void>("set_narrow", { width: w, height: h }),
   setWide: (w = 1180, h = 800) => invoke<void>("set_wide", { width: w, height: h }),
   /** 主窗口拖动后实时把当前尺寸广播给设置窗（state: clipboard / infocard_narrow / infocard_wide） */
   reportWinSize: (state: string, w: number, h: number) =>

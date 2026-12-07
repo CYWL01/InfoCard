@@ -15,8 +15,8 @@ import {
 
 describe("window-size-config", () => {
   it("三态默认值与 setNarrow/setWide 默认一致", () => {
-    expect(DEFAULT_SIZE.clipboard).toEqual({ w: 400, h: 808 });
-    expect(DEFAULT_SIZE.infocard_narrow).toEqual({ w: 400, h: 808 });
+    expect(DEFAULT_SIZE.clipboard).toEqual({ w: 431, h: 808 });
+    expect(DEFAULT_SIZE.infocard_narrow).toEqual({ w: 431, h: 808 });
     expect(DEFAULT_SIZE.infocard_wide).toEqual({ w: 1180, h: 800 });
     expect(ALL_SIZE_STATES).toEqual(["clipboard", "infocard_narrow", "infocard_wide"]);
   });

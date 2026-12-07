@@ -2742,7 +2742,7 @@ export default function SettingsPage() {
             </button>
           </SettingRow>
           <SettingRow label="版本" sub="InfoCard · 本地优先的剪贴板与信息卡片工具">
-            <span className="st-about-version">v2.0.0</span>
+            <span className="st-about-version">v2.1.0</span>
           </SettingRow>
         </SettingSection>
             </div>

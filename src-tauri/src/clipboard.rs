@@ -136,6 +136,51 @@ unsafe fn read_all_formats() -> Result<Option<CreateEntry>, &'static str> {
     Ok(None)
 }
 
+/// 剥离被错误塞进纯文本通道的 CF_HTML 文件头。
+/// 某些复制源会把 HTML 剪贴板的偏移元数据（Version / StartHTML / EndHTML /
+/// StartFragment / EndFragment / SourceURL）一并写进 Unicode 文本通道；这些
+/// 头字段不是正文，入库前要去掉（兼容换行或空格分隔两种写法）。
+fn strip_cf_html_header(text: &str) -> String {
+    if let Some(start) = text.find("<!--StartFragment-->") {
+        let after = &text[start + "<!--StartFragment-->".len()..];
+        let end = after.find("<!--EndFragment-->").unwrap_or(after.len());
+        return after[..end].trim().to_string();
+    }
+    const KEYS: [&str; 6] = [
+        "Version:",
+        "StartHTML:",
+        "EndHTML:",
+        "StartFragment:",
+        "EndFragment:",
+        "SourceURL:",
+    ];
+    let bytes = text.as_bytes();
+    let mut i = 0usize;
+    let mut keys_hit = 0usize;
+    while i < bytes.len() {
+        while i < bytes.len() && (bytes[i] as char).is_whitespace() {
+            i += 1;
+        }
+        let rest = &text[i..];
+        if let Some(key) = KEYS.iter().find(|k| rest.starts_with(*k)) {
+            keys_hit += 1;
+            // 跳过字段名与值（到下一个空白为止）
+            let mut j = i + key.len();
+            while j < bytes.len() && !(bytes[j] as char).is_whitespace() {
+                j += 1;
+            }
+            i = j;
+        } else {
+            break;
+        }
+    }
+    // 头字段是成套出现的；只命中单个字段（如普通文本以 "Version:" 开头）时不当作头剥离
+    if keys_hit < 2 {
+        return text.trim_start().to_string();
+    }
+    text[i..].trim_start().to_string()
+}
+
 unsafe fn read_unicode_text() -> Option<String> {
     unsafe {
         let h = GetClipboardData(CF_UNICODETEXT.0 as u32).ok()?;
@@ -148,7 +193,7 @@ unsafe fn read_unicode_text() -> Option<String> {
         while end > 0 && slice[end - 1] == 0 { end -= 1; }
         let s = String::from_utf16_lossy(&slice[..end]);
         let _ = GlobalUnlock(hg);
-        Some(s)
+        Some(strip_cf_html_header(&s))
     }
 }
 
@@ -1793,6 +1838,39 @@ mod tests {
             expected_hash("image", None, Some(missing.to_str().unwrap())),
             Some(hash_text("image"))
         );
+    }
+
+    #[test]
+    fn strip_inline_cf_html_header_from_text() {
+        // 回归：头字段被压在同一行混进纯文本通道（截图形态）
+        let raw = "Version:0.9 StartHTML:000000105 EndHTML:000000264 StartFragment:000000141 EndFragment:000000228 轻量包构建成功（759 MB）。";
+        assert_eq!(strip_cf_html_header(raw), "轻量包构建成功（759 MB）。");
+    }
+
+    #[test]
+    fn strip_multiline_cf_html_header_from_text() {
+        // 标准 CF_HTML 分行头
+        let raw = "Version:0.9\r\nStartHTML:0000000100\r\nEndHTML:0000000200\r\nStartFragment:0000000150\r\nEndFragment:0000000170\r\n20150821-20170118";
+        assert_eq!(strip_cf_html_header(raw), "20150821-20170118");
+    }
+
+    #[test]
+    fn plain_text_without_header_is_kept() {
+        let raw = "今天天气不错，我们去公园散步吧。";
+        assert_eq!(strip_cf_html_header(raw), raw);
+    }
+
+    #[test]
+    fn single_version_prefix_is_not_stripped() {
+        // 普通文本只以单个 "Version:" 开头，不应被当成 CF_HTML 头剥掉
+        let raw = "Version: 2.1 版本发布说明";
+        assert_eq!(strip_cf_html_header(raw), raw);
+    }
+
+    #[test]
+    fn strip_fragment_comment_text() {
+        let raw = "<html><body><!--StartFragment-->只取这段正文<!--EndFragment--></body></html>";
+        assert_eq!(strip_cf_html_header(raw), "只取这段正文");
     }
 
     #[test]

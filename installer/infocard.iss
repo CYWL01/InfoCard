@@ -56,9 +56,6 @@ WizardSmallImageFile=wizard-small.bmp
 ; 只有简体中文，安装向导不再询问语言
 Name: "zh"; MessagesFile: "compiler:Languages\ChineseSimplified.isl"
 
-[Tasks]
-Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: "附加任务："; Flags: unchecked
-
 [Files]
 Source: "{#SrcExe}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SrcRes}\vlm\*"; DestDir: "{app}\vlm"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -89,18 +86,28 @@ Type: files; Name: "{commonprograms}\InfoCard 2.0.lnk"
 Name: "{group}\{#AppName}"; Filename: "{app}\{#AppExe}"
 Name: "{group}\使用说明"; Filename: "{app}\infocard-guide.html"
 Name: "{group}\卸载 {#AppName}"; Filename: "{uninstallexe}"
-; 桌面快捷方式：已存在就不再重建。Inno 每次安装都会把 .lnk 删掉重写，
-; 而 Windows 的桌面图标位置是按「文件路径」存在 shell bag 里的，文件一删一建
-; 位置就丢了 —— 覆盖安装后图标会跳到第一个空位。这里直接跳过，位置原样保留。
-Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: desktopicon; Check: DesktopIconMissing
 
 [Run]
-; 完成页默认勾选「打开使用说明」，再启动主程序
+; 完成页三个复选框默认全部勾选：打开使用说明 / 立即启动 / 创建桌面快捷方式
 Filename: "{app}\infocard-guide.html"; Description: "打开使用说明"; Flags: shellexec nowait postinstall skipifsilent
 Filename: "{app}\{#AppExe}"; Description: "立即启动 {#AppName}"; Flags: nowait postinstall skipifsilent
+; 勾选时由 Code 函数创建桌面快捷方式；占位命令静默退出，不启动程序
+Filename: "{code:MakeDesktopLink}"; Parameters: "/c exit"; Description: "创建桌面快捷方式"; Flags: postinstall nowait runhidden skipifsilent skipifdoesntexist
 
 [UninstallDelete]
+; 程序文件与说明书
 Type: files; Name: "{app}\infocard-guide.html"
+; 运行时在安装目录内生成的数据 / 缓存 / 日志 / WebView 配置（不在安装清单里，需递归清掉）
+Type: filesandordirs; Name: "{app}\data"
+Type: filesandordirs; Name: "{app}\vlm"
+Type: filesandordirs; Name: "{app}\textai"
+; 更早版本遗留在 AppData / LocalAppData 的目录（新 release 不写这里，仅清历史残留）
+Type: filesandordirs; Name: "{userappdata}\com.infocard.desktop"
+Type: filesandordirs; Name: "{localappdata}\com.infocard.desktop"
+; 旧 NSIS 卸载器、旧说明书、已下线的 ocr 目录（对称 [InstallDelete]）
+Type: files; Name: "{app}\uninstall.exe"
+Type: files; Name: "{app}\InfoCard-使用说明书.html"
+Type: filesandordirs; Name: "{app}\ocr"
 
 [Code]
 { 沿用旧版安装目录：数据就在安装目录下的 data\，换目录等于换数据目录 }
@@ -122,10 +129,24 @@ begin
   Result := ExpandConstant('{sd}') + '\{#AppName}';
 end;
 
-{ 桌面快捷方式只在不存在时创建：覆盖安装不重建，桌面图标位置才不会变 }
-function DesktopIconMissing: Boolean;
+{ 完成页「创建桌面快捷方式」复选框勾选时调用：只在 lnk 不存在时创建，
+  覆盖安装不重建，桌面图标位置才不会变。返回静默退出的占位命令路径。 }
+function MakeDesktopLink(Param: String): String;
+var
+  Lnk: String;
 begin
-  Result := not FileExists(ExpandConstant('{autodesktop}\{#AppName}.lnk'));
+  Lnk := ExpandConstant('{autodesktop}\{#AppName}.lnk');
+  if not FileExists(Lnk) then
+    CreateShellLink(
+      Lnk,
+      '{#AppName}',
+      ExpandConstant('{app}\{#AppExe}'),
+      '',
+      ExpandConstant('{app}'),
+      ExpandConstant('{app}\{#AppExe}'),
+      0,
+      SW_SHOWNORMAL);
+  Result := ExpandConstant('{sys}\cmd.exe');
 end;
 
 function WebView2Installed: Boolean;
@@ -169,9 +190,33 @@ begin
   end;
 end;
 
+{ 读取安装目录 data\custom-root.txt 里记录的自定义数据目录绝对路径；没有则返回空串 }
+function ReadCustomDataRoot(): String;
+var
+  ptrFile: String;
+  content: AnsiString;
+begin
+  Result := '';
+  ptrFile := ExpandConstant('{app}\data\custom-root.txt');
+  if not FileExists(ptrFile) then Exit;
+  if LoadStringFromFile(ptrFile, content) then
+    Result := Trim(String(content));
+end;
+
+{ 安全校验：必须是本地盘符绝对路径，且不是盘符根目录，避免误删 }
+function IsSafeAbsDir(const p: String): Boolean;
+begin
+  Result := False;
+  if Length(p) < 3 then Exit;
+  if not ((p[2] = ':') and (p[3] = '\')) then Exit;
+  if (UpperCase(Copy(p, 1, 2)) + ':\') = p then Exit;
+  Result := True;
+end;
+
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   DataDir: String;
+  CustomRoot: String;
   DesktopLnk: String;
 begin
   if CurUninstallStep = usUninstall then
@@ -181,17 +226,21 @@ begin
     DesktopLnk := ExpandConstant('{autodesktop}\{#AppName}.lnk');
     if FileExists(DesktopLnk) then
       DeleteFile(DesktopLnk);
+
+    { 移除开机自启注册表值（HKCU Run\InfoCard）；值不存在也不报错 }
+    RegDeleteValue(HKEY_CURRENT_USER,
+      'Software\Microsoft\Windows\CurrentVersion\Run', 'InfoCard');
+
+    // 清理用户在设置里改到其它盘/目录的自定义数据目录（此时安装目录 data 还在，能读到指针）
+    CustomRoot := ReadCustomDataRoot();
+    if IsSafeAbsDir(CustomRoot) and DirExists(CustomRoot) then
+      DelTree(CustomRoot, True, True, True);
   end;
   if CurUninstallStep = usPostUninstall then
   begin
+    { 彻底卸载：连本地数据一并清掉，不留残留（剪贴板历史、资料夹、卡片、设置、日志、WebView 缓存） }
     DataDir := ExpandConstant('{app}\data');
     if DirExists(DataDir) then
-    begin
-      if MsgBox('是否同时删除本地数据？' + #13#10 + #13#10 +
-                '包括剪贴板历史、资料夹内容、信息卡片、设置和日志，删除后无法恢复。' + #13#10 +
-                '选择「否」只卸载程序，数据保留在原目录。',
-                mbConfirmation, MB_YESNO or MB_DEFBUTTON1) = IDYES then
-        DelTree(DataDir, True, True, True);
-    end;
+      DelTree(DataDir, True, True, True);
   end;
 end;

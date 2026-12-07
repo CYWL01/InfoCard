@@ -113,13 +113,13 @@ fn default_true() -> bool {
 // 窗口尺寸默认值：与前端 window-size-config.ts 的 DEFAULT_SIZE 保持一致。
 // 首次安装就落盘成具体数字，用户不用再去设置页点一遍「保存」。
 fn default_clipboard_w() -> Option<i64> {
-    Some(400)
+    Some(431)
 }
 fn default_clipboard_h() -> Option<i64> {
     Some(808)
 }
 fn default_narrow_w() -> Option<i64> {
-    Some(400)
+    Some(431)
 }
 fn default_narrow_h() -> Option<i64> {
     Some(808)
@@ -301,8 +301,8 @@ pub fn normalize_sizes(s: &mut Settings) -> bool {
             }
         };
     }
-    fill!(clipboard_w, clipboard_h, 400, 808);
-    fill!(infocard_narrow_w, infocard_narrow_h, 400, 808);
+    fill!(clipboard_w, clipboard_h, 431, 808);
+    fill!(infocard_narrow_w, infocard_narrow_h, 431, 808);
     fill!(infocard_wide_w, infocard_wide_h, 1180, 800);
     changed
 }

@@ -797,7 +797,7 @@ fn main() {
         "      {}",
         paint(
             DIM,
-            "安装包：dist-installer\\InfoCard_2.0.0_x64_setup.exe，并会复制一份到桌面"
+            "安装包：dist-installer\\InfoCard_2.1.0_x64_setup.exe，并会复制一份到桌面"
         )
     );
     println!();

@@ -10,8 +10,8 @@ export interface WinSize {
 
 /** 各状态写死默认值（与 api.setNarrow / setWide 默认一致） */
 export const DEFAULT_SIZE: Record<SizeState, WinSize> = {
-  clipboard: { w: 400, h: 808 },
-  infocard_narrow: { w: 400, h: 808 },
+  clipboard: { w: 431, h: 808 },
+  infocard_narrow: { w: 431, h: 808 },
   infocard_wide: { w: 1180, h: 800 },
 };
 

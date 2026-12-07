@@ -1,6 +1,6 @@
 {
   "name": "infocard",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "企业信息卡片 + 剪贴板管理器 (Tauri 2)",
   "type": "module",
   "private": true,

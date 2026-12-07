@@ -7,19 +7,19 @@
 ; 构建：
 ;   1) node node_modules\@tauri-apps\cli\tauri.js build --no-bundle
 ;   2) ISCC.exe /DLite=1 installer\infocard.iss
-; 产物：dist-installer\InfoCard_2.0.0_x64_setup[_lite].exe
+; 产物：dist-installer\InfoCard_2.1.0_x64_setup[_lite].exe
 
 #define AppName "InfoCard"
-#define AppVer "2.0.0"
+#define AppVer "2.1.0"
 #define AppPublisher "InfoCard"
 #define AppExe "infocard.exe"
 #define SrcExe "..\src-tauri\target\release\infocard.exe"
 #define SrcRes "..\src-tauri\resources"
 
 #ifdef LITE
-  #define OutBase "InfoCard_2.0.0_x64_setup_lite"
+  #define OutBase "InfoCard_2.1.0_x64_setup_lite"
 #else
-  #define OutBase "InfoCard_2.0.0_x64_setup"
+  #define OutBase "InfoCard_2.1.0_x64_setup"
 #endif
 
 [Setup]
@@ -78,12 +78,21 @@ Source: "{#SrcRes}\vlm\models\*.gguf"; DestDir: "{app}\vlm\models"; Flags: ignor
 Type: files; Name: "{app}\uninstall.exe"
 Type: files; Name: "{app}\InfoCard-使用说明书.html"
 Type: filesandordirs; Name: "{app}\ocr"
+; 开始菜单大扫除：历史版本在开始菜单里留过「InfoCard」文件夹 + 零散的 InfoCard.lnk，
+; 重复安装后会出现好几个入口。这里先整组清掉，再由 [Icons] 重建下面这三项，保证只有一份：
+;   启动程序 / 卸载 / 使用说明
+Type: filesandordirs; Name: "{group}"
+Type: files; Name: "{commonprograms}\InfoCard.lnk"
+Type: files; Name: "{commonprograms}\InfoCard 2.0.lnk"
 
 [Icons]
 Name: "{group}\{#AppName}"; Filename: "{app}\{#AppExe}"
 Name: "{group}\使用说明"; Filename: "{app}\infocard-guide.html"
 Name: "{group}\卸载 {#AppName}"; Filename: "{uninstallexe}"
-Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: desktopicon
+; 桌面快捷方式：已存在就不再重建。Inno 每次安装都会把 .lnk 删掉重写，
+; 而 Windows 的桌面图标位置是按「文件路径」存在 shell bag 里的，文件一删一建
+; 位置就丢了 —— 覆盖安装后图标会跳到第一个空位。这里直接跳过，位置原样保留。
+Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: desktopicon; Check: DesktopIconMissing
 
 [Run]
 ; 完成页默认勾选「打开使用说明」，再启动主程序
@@ -111,6 +120,12 @@ begin
     end;
   end;
   Result := ExpandConstant('{sd}') + '\{#AppName}';
+end;
+
+{ 桌面快捷方式只在不存在时创建：覆盖安装不重建，桌面图标位置才不会变 }
+function DesktopIconMissing: Boolean;
+begin
+  Result := not FileExists(ExpandConstant('{autodesktop}\{#AppName}.lnk'));
 end;
 
 function WebView2Installed: Boolean;
@@ -157,7 +172,16 @@ end;
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   DataDir: String;
+  DesktopLnk: String;
 begin
+  if CurUninstallStep = usUninstall then
+  begin
+    { 桌面快捷方式在覆盖安装时被跳过创建，这次安装的日志里没有它，
+      卸载时要自己收掉，否则会留下一个指向已删除程序的死链 }
+    DesktopLnk := ExpandConstant('{autodesktop}\{#AppName}.lnk');
+    if FileExists(DesktopLnk) then
+      DeleteFile(DesktopLnk);
+  end;
   if CurUninstallStep = usPostUninstall then
   begin
     DataDir := ExpandConstant('{app}\data');

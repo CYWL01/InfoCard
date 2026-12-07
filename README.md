@@ -2,7 +2,7 @@
 
 **Windows 上的剪贴板管理器 + 截图标注 + 贴图 + 企业信息卡片，一个窗口全搞定。**
 
-按 `Win+V` 弹剪贴板历史，`Win+W` 打开资料夹，`Alt+Q` 截图标注，`Alt+W` / `Alt+E` 开信息卡片（窄版 / 宽版）。
+按 `Win+V` 弹剪贴板历史，`Win+W` 打开资料夹，`Alt+Q` 截图标注，`Alt+W` / `Alt+E` 开信息卡片（窄版 / 宽版），`Ctrl+O` 收起或放回全部贴图。
 所有数据只留在本机，不联网、不上传。
 
 ![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue) ![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-lightgrey) ![Tauri](https://img.shields.io/badge/Tauri-2.x-24C8D8)
@@ -24,7 +24,7 @@
   ↓ 7. git clone → npm ci
   ↓ 8. 把模型与 llama.cpp 运行时放进 src-tauri\resources\
   ↓ 9. npm run installer
-桌面得到 InfoCard_2.0.0_x64_setup.exe
+桌面得到 InfoCard_2.1.0_x64_setup.exe
 ```
 
 全程约 40～90 分钟，绝大部分时间在下载和首次编译。
@@ -264,7 +264,7 @@ npm run installer    # 构建 + Inno 打包 + 自动复制一份到桌面
 ```
 
 - 首次会编译 Rust（**5～15 分钟**，满屏编译日志正常），之后增量很快；
-- 产物：`dist-installer\InfoCard_2.0.0_x64_setup.exe`（约 2.2 GB，含模型），同时复制到桌面；
+- 产物：`dist-installer\InfoCard_2.1.0_x64_setup.exe`（约 2.2 GB，含模型），同时复制到桌面；
 - 想换输出目录：`npm run installer -- --out "D:\xxx"`；
 - 只想开发调试、不打包：`npm run tauri:dev`。
 
@@ -272,8 +272,8 @@ npm run installer    # 构建 + Inno 打包 + 自动复制一份到桌面
 
 两个产物形态：
 
-- **完整版**（默认，`npm run installer`）：`InfoCard_2.0.0_x64_setup.exe`，约 2.2 GB，内置 OCR + 翻译两套模型，装完即全离线全功能。注意它**超过 GitHub Release 单文件 2 GiB 上限**，只能本地留存或另找渠道分发。
-- **轻量版**（`npm run installer -- --lite`）：`InfoCard_2.0.0_x64_setup_lite.exe`，约 760 MB，内置 OCR 与运行时、不含 1.5 GB 翻译模型。装完截图识别直接可用；翻译 / 智能整理在「设置 → 模型」点一下下载，或把 `textai.zip` 解压到安装目录。**发版到 GitHub 用这个。**
+- **完整版**（默认，`npm run installer`）：`InfoCard_2.1.0_x64_setup.exe`，约 2.2 GB，内置 OCR + 翻译两套模型，装完即全离线全功能。注意它**超过 GitHub Release 单文件 2 GiB 上限**，只能本地留存或另找渠道分发。
+- **轻量版**（`npm run installer -- --lite`）：`InfoCard_2.1.0_x64_setup_lite.exe`，约 760 MB，内置 OCR 与运行时、不含 1.5 GB 翻译模型。装完截图识别直接可用；翻译 / 智能整理在「设置 → 模型」点一下下载，或把 `textai.zip` 解压到安装目录。**发版到 GitHub 用这个。**
 
 三个开关：
 

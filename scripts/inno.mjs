@@ -26,7 +26,7 @@ const offline = argv.includes("--offline");
 const allowNoModels = argv.includes("--allow-missing-models");
 // 轻量版：不带翻译模型（GitHub Release 单文件 2 GiB 上限）
 const lite = argv.includes("--lite");
-const OUT_NAME = lite ? "InfoCard_2.0.0_x64_setup_lite.exe" : "InfoCard_2.0.0_x64_setup.exe";
+const OUT_NAME = lite ? "InfoCard_2.1.0_x64_setup_lite.exe" : "InfoCard_2.1.0_x64_setup.exe";
 
 const log = (m) => console.log(`\x1b[36m[installer]\x1b[0m ${m}`);
 const fail = (m) => {

@@ -74,6 +74,14 @@ pub struct Settings {
     /// 老配置没有这个字段时走默认 Alt+1…Alt+9、Alt+0。
     #[serde(default = "default_alt_paste_keys")]
     pub alt_paste_keys: Vec<String>,
+    /// 隐藏 / 显示所有贴图的热键（一个键双向切换），默认 Ctrl+O
+    #[serde(default = "default_pin_shortcut")]
+    pub pin_shortcut: String,
+    #[serde(default = "default_true")]
+    pub pin_shortcut_enabled: bool,
+    /// 贴图拖到屏幕/窗口边缘时自动吸附
+    #[serde(default = "default_true")]
+    pub pin_snap_enabled: bool,
     /// 截图水印默认资源 id（空字符串 = 内置 InfoCard 文字水印）
     #[serde(default)]
     pub default_watermark_id: String,
@@ -151,6 +159,10 @@ fn default_card_wide_shortcut() -> String {
     "Alt+E".to_string()
 }
 
+fn default_pin_shortcut() -> String {
+    "Ctrl+O".to_string()
+}
+
 /// 快速粘贴默认键位：Alt+1 … Alt+9、Alt+0（第 1~10 条）。
 pub fn default_alt_paste_keys() -> Vec<String> {
     (1..=9)
@@ -185,6 +197,9 @@ impl Default for Settings {
             card_wide_shortcut_enabled: true,
             alt_paste_enabled: false,
             alt_paste_keys: default_alt_paste_keys(),
+            pin_shortcut: default_pin_shortcut(),
+            pin_shortcut_enabled: true,
+            pin_snap_enabled: true,
             default_watermark_id: String::new(),
             default_watermark_mode: default_watermark_mode(),
             clipboard_w: default_clipboard_w(),

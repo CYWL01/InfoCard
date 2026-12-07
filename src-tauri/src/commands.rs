@@ -526,6 +526,43 @@ pub fn get_shortcuts() -> Result<(String, String), String> {
     Ok((crate::hotkey::shot_shortcut(), crate::hotkey::show_shortcut()))
 }
 
+#[tauri::command]
+pub fn get_pin_shortcut() -> Result<String, String> {
+    Ok(crate::hotkey::pin_shortcut())
+}
+
+/// 贴图吸附开关（默认开）。写入后立即生效：PinPage 每次拖动开始时读取。
+#[tauri::command]
+pub fn set_pin_snap_enabled(enable: bool) -> Result<(), String> {
+    crate::settings::update(|s| s.pin_snap_enabled = enable)?;
+    crate::log::log(&format!("[pin] snap enabled={enable}"));
+    Ok(())
+}
+
+#[tauri::command]
+pub fn get_pin_snap_enabled() -> Result<bool, String> {
+    Ok(crate::settings::load().pin_snap_enabled)
+}
+
+/// 写入「隐藏/显示所有贴图」的快捷键并回读校验（与快速粘贴改键同一套做法）
+#[tauri::command]
+pub fn set_pin_shortcut(shortcut: String, enabled: bool) -> Result<(), String> {
+    crate::hotkey::set_pin_shortcut(&shortcut, enabled)?;
+    crate::settings::update(|s| {
+        s.pin_shortcut = shortcut.clone();
+        s.pin_shortcut_enabled = enabled;
+    })?;
+    let s = crate::settings::load();
+    if s.pin_shortcut != shortcut || s.pin_shortcut_enabled != enabled {
+        return Err("贴图快捷键未能写入设置文件".into());
+    }
+    crate::log::log(&format!(
+        "[hotkey] pin toggle shortcut={} enabled={enabled}",
+        crate::hotkey::pin_shortcut()
+    ));
+    Ok(())
+}
+
 /// 五个全局热键的开关状态（设置页初始化用）
 #[derive(serde::Serialize)]
 pub struct HotkeyStates {
@@ -535,6 +572,7 @@ pub struct HotkeyStates {
     pub card: bool,
     pub card_wide: bool,
     pub alt_paste: bool,
+    pub pin: bool,
 }
 
 #[tauri::command]
@@ -547,6 +585,7 @@ pub fn get_hotkey_states() -> Result<HotkeyStates, String> {
         card: s.card_shortcut_enabled,
         card_wide: s.card_wide_shortcut_enabled,
         alt_paste: s.alt_paste_enabled,
+        pin: s.pin_shortcut_enabled,
     })
 }
 
@@ -583,6 +622,11 @@ pub fn set_hotkey_enabled(kind: String, enabled: bool) -> Result<(), String> {
         "altpaste" => {
             crate::settings::update(|s| s.alt_paste_enabled = enabled)?;
             crate::hotkey::set_alt_paste_enabled(enabled);
+        }
+        "pin" => {
+            let s = crate::settings::load();
+            crate::hotkey::set_pin_shortcut(&s.pin_shortcut, enabled)?;
+            crate::settings::update(|x| x.pin_shortcut_enabled = enabled)?;
         }
         other => return Err(format!("未知快捷键: {other}")),
     }
@@ -3717,6 +3761,11 @@ pub async fn show_pin(
     height: Option<f64>,
 ) -> Result<String, String> {
     let (path, owned, img_w, img_h) = materialize_pin_image(&image)?;
+    // 处于「隐藏所有贴图」状态时又贴了一张：先把之前的贴图恢复出来，
+    // 否则用户只看到新贴的一张，其余像凭空消失。
+    if pins_hidden() {
+        show_all_pins(app.clone());
+    }
     let cleanup = |owned: bool, path: &std::path::Path| {
         if owned {
             let _ = std::fs::remove_file(path);
@@ -4042,7 +4091,11 @@ pub fn set_pin_bounds(
     let w = width.max(min).round() as u32;
     let h = height.max(min).round() as u32;
     let _ = win.set_size(tauri::PhysicalSize::new(w, h));
-    let _ = win.set_position(tauri::PhysicalPosition::new(x, y));
+    // 位置四舍五入到整数物理像素：吸附算出来的边对齐值若被截断，每次拖动会累积 1px 偏差
+    let _ = win.set_position(tauri::PhysicalPosition::new(
+        x.round() as i32,
+        y.round() as i32,
+    ));
     Ok(())
 }
 
@@ -4071,16 +4124,69 @@ pub fn close_pin(app: tauri::AppHandle, label: String) -> Result<(), String> {
     Ok(())
 }
 
+/// 全部贴图当前是否处于「隐藏」状态（Ctrl+O 双向切换的依据）。
+/// 隐藏只是 hide()，窗口、位置、缩放、标注都在，再按一次原样回来。
+static PINS_HIDDEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn pins_hidden() -> bool {
+    PINS_HIDDEN.load(std::sync::atomic::Ordering::SeqCst)
+}
+
 /// 隐藏所有贴图（保留窗口与图片，可再次显示）。
 #[tauri::command]
 pub fn hide_all_pins(app: tauri::AppHandle) {
     use tauri::Manager;
+    hide_pin_menu(&app);
+    let mut n = 0;
     for (label, win) in app.webview_windows() {
-        if is_pin_label(&label) {
+        // 只动真正承载图片的贴图；预热池里空闲的隐藏窗口不能算，否则会闪出空白贴图
+        if is_pin_label(&label) && pin_store().lock().map(|s| s.contains_key(&label)).unwrap_or(false) {
             let _ = win.hide();
+            n += 1;
         }
     }
-    crate::log::log("[pin] hide_all");
+    PINS_HIDDEN.store(true, std::sync::atomic::Ordering::SeqCst);
+    crate::log::log(&format!("[pin] hide_all n={n}"));
+}
+
+/// 显示所有贴图：按隐藏前的位置/尺寸原样回来（不抢焦点、保持置顶）。
+#[tauri::command]
+pub fn show_all_pins(app: tauri::AppHandle) {
+    use tauri::Manager;
+    hide_pin_menu(&app);
+    let mut n = 0;
+    for (label, win) in app.webview_windows() {
+        if !is_pin_label(&label) || !pin_store().lock().map(|s| s.contains_key(&label)).unwrap_or(false) {
+            continue;
+        }
+        // 与 pin_ready 一致：先标工具窗口，再置顶、再 show，最后强制重绘，
+        // 顺序反了会让 WebView2 合成层失效（窗口可见但完全不绘制）。
+        crate::mark_tool_window(&win);
+        let _ = win.set_always_on_top(true);
+        let _ = win.show();
+        let _ = win.set_always_on_top(true);
+        crate::nudge_repaint(&win);
+        n += 1;
+    }
+    PINS_HIDDEN.store(false, std::sync::atomic::Ordering::SeqCst);
+    crate::log::log(&format!("[pin] show_all n={n}"));
+}
+
+/// Ctrl+O 的落点：有隐藏的就显示，否则全部隐藏。返回切换后是否处于隐藏状态。
+#[tauri::command]
+pub fn toggle_all_pins(app: tauri::AppHandle) -> Result<bool, String> {
+    // 一张贴图都没有时不做任何事：否则会平白把「隐藏」状态翻一次，之后再贴图反而被吞
+    let count = pin_store().lock().map(|s| s.len()).unwrap_or(0);
+    if count == 0 {
+        crate::log::log("[pin] toggle ignored: no pins");
+        return Ok(false);
+    }
+    if pins_hidden() {
+        show_all_pins(app);
+    } else {
+        hide_all_pins(app);
+    }
+    Ok(pins_hidden())
 }
 
 /// 关闭所有贴图并清理临时文件。
@@ -4107,6 +4213,7 @@ pub fn close_all_pins(app: tauri::AppHandle) {
         }
     }
     crate::log::log(&format!("[pin] close_all n={}", labels.len()));
+    PINS_HIDDEN.store(false, std::sync::atomic::Ordering::SeqCst);
     // 会话内补池（非常驻）；会话已结束时 schedule 内部会直接跳过
     schedule_pin_pool_refill(&app);
 }

@@ -58,6 +58,13 @@ static CARD_MODS: [AtomicU32; 2] = [AtomicU32::new(1), AtomicU32::new(1)];
 static CARD_TRIGGERED: [AtomicBool; 2] = [AtomicBool::new(false), AtomicBool::new(false)];
 static CARD_WIN_FIRED: [AtomicBool; 2] = [AtomicBool::new(false), AtomicBool::new(false)];
 
+/// 隐藏 / 显示所有贴图（默认 Ctrl+O）：一个键双向切换。
+/// 与截图热键一样走低层钩子、匹配即吞键，否则会被前台程序（浏览器 Ctrl+O 打开文件）先吃掉。
+static PIN_ENABLED: AtomicBool = AtomicBool::new(true);
+static PIN_VK: AtomicU32 = AtomicU32::new(b'O' as u32);
+static PIN_MODS: AtomicU32 = AtomicU32::new(2);
+static PIN_TRIGGERED: AtomicBool = AtomicBool::new(false);
+
 /// Alt+1 ~ Alt+0 快速粘贴：直接粘贴剪贴板历史第 1~10 条。
 /// 走 RegisterHotKey 而不是低层钩子——系统负责吞键与修饰键状态，
 /// 不会把 Alt 卡在目标窗口里；关闭时整体注销，其他软件即可拿回该组合。
@@ -390,6 +397,23 @@ pub fn card_enabled(kind: usize) -> bool {
     CARD_ENABLED[kind].load(Ordering::SeqCst)
 }
 
+/// 隐藏/显示所有贴图的快捷键（默认 Ctrl+O，可改键、可关闭）
+pub fn set_pin_shortcut(s: &str, enabled: bool) -> Result<(), String> {
+    let (m, v) = parse_shortcut(s).ok_or_else(|| format!("无效贴图快捷键: {s}"))?;
+    if m == 0 {
+        return Err("贴图快捷键需要至少一个修饰键（Ctrl / Alt / Shift / Win）".into());
+    }
+    PIN_MODS.store(m, Ordering::SeqCst);
+    PIN_VK.store(v, Ordering::SeqCst);
+    PIN_ENABLED.store(enabled, Ordering::SeqCst);
+    PIN_TRIGGERED.store(false, Ordering::SeqCst);
+    Ok(())
+}
+
+pub fn pin_shortcut() -> String {
+    shortcut_string(PIN_MODS.load(Ordering::SeqCst), PIN_VK.load(Ordering::SeqCst))
+}
+
 fn mods_match(required: u32) -> bool {
     let alt = unsafe { GetKeyState(VK_MENU.0 as i32) & 0x8000u16 as i16 != 0 };
     let ctrl = unsafe { GetKeyState(VK_CONTROL.0 as i32) & 0x8000u16 as i16 != 0 };
@@ -489,6 +513,17 @@ unsafe extern "system" fn hook_proc(n_code: i32, w_param: WPARAM, l_param: LPARA
                     && mods_match(SHOT_MODS.load(Ordering::SeqCst)) && vk == SHOT_VK.load(Ordering::SeqCst)
                 {
                     ALT_Q.store(true, Ordering::SeqCst);
+                    return LRESULT(1);
+                }
+
+                // 隐藏/显示所有贴图（默认 Ctrl+O）：匹配即吞键，否则被前台程序先吃掉
+                if PIN_ENABLED.load(Ordering::Relaxed)
+                    && mods_match(PIN_MODS.load(Ordering::SeqCst))
+                    && vk == PIN_VK.load(Ordering::SeqCst)
+                {
+                    if !PIN_TRIGGERED.swap(true, Ordering::SeqCst) {
+                        crate::log::log("[hotkey] pin toggle triggered");
+                    }
                     return LRESULT(1);
                 }
 
@@ -661,6 +696,7 @@ pub fn start_polling(
     on_card_narrow: impl Fn() + Send + Sync + 'static,
     on_card_wide: impl Fn() + Send + Sync + 'static,
     on_alt_paste: impl Fn(usize) + Send + Sync + 'static,
+    on_pin_toggle: impl Fn() + Send + Sync + 'static,
 ) {
     // 诊断：启动 8 秒后打印一次 hook 状态（按键计数），避免刷屏
     {
@@ -698,6 +734,9 @@ pub fn start_polling(
             }
             if let Some(idx) = take_alt_paste() {
                 on_alt_paste(idx);
+            }
+            if PIN_TRIGGERED.swap(false, Ordering::SeqCst) {
+                on_pin_toggle();
             }
             // 兜底：万一 Win up 丢失，两个键都物理松开后清掉组合锁，避免后续按键被永久吞掉
             if WIN_V_FIRED.load(Ordering::SeqCst) && !win_phys_down() && !phys_down(VK_V) {

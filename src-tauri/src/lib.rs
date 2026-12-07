@@ -304,6 +304,7 @@ pub(crate) fn tray_labels(lang: &str) -> TrayLabels {
         TrayLabels {
             show: "Open InfoCard",
             shot: "Screenshot",
+            pin_toggle: "Hide / Show Pins",
             card: "Info Cards",
             stash: "Stash",
             settings: "Settings",
@@ -313,6 +314,7 @@ pub(crate) fn tray_labels(lang: &str) -> TrayLabels {
         TrayLabels {
             show: "打开剪贴板",
             shot: "截图",
+            pin_toggle: "隐藏 / 显示贴图",
             card: "信息卡片",
             stash: "资料夹",
             settings: "设置",
@@ -324,6 +326,7 @@ pub(crate) fn tray_labels(lang: &str) -> TrayLabels {
 pub(crate) struct TrayLabels {
     show: &'static str,
     shot: &'static str,
+    pin_toggle: &'static str,
     card: &'static str,
     stash: &'static str,
     settings: &'static str,
@@ -345,6 +348,7 @@ pub(crate) fn build_tray_menu(
             &MenuItem::with_id(app, "show", l.show, true, None::<&str>)?,
             &sep1,
             &MenuItem::with_id(app, "shot", l.shot, true, None::<&str>)?,
+            &MenuItem::with_id(app, "pin-toggle", l.pin_toggle, true, None::<&str>)?,
             &MenuItem::with_id(app, "card", l.card, true, None::<&str>)?,
             &MenuItem::with_id(app, "stash", l.stash, true, None::<&str>)?,
             &MenuItem::with_id(app, "settings", l.settings, true, None::<&str>)?,
@@ -986,6 +990,7 @@ pub fn run() {
                 let app_card_w = app.handle().clone();
                 let st_alt = app_state.clone();
                 let app_alt = app.handle().clone();
+                let app_pin_toggle = app.handle().clone();
                 hotkey::start_polling(
                     running_hook.clone(),
                     move || {
@@ -1055,6 +1060,16 @@ pub fn run() {
                     "shot" => {
                         // 托盘截图：与 Alt+Q 同一条路径（热键关掉后仍有入口）
                         crate::shot::start_region_from_hotkey(app.clone());
+                    }
+                    "pin-toggle" => {
+                        match commands::toggle_all_pins(app.clone()) {
+                            Ok(hidden) => {
+                                let _ = app.emit("pins-visibility", hidden);
+                            }
+                            Err(e) => {
+                                let _ = commands::show_toast(app.clone(), e, Some("err".into()));
+                            }
+                        }
                     }
                     "card" => {
                         bring_main_at_cursor(app);
@@ -1166,6 +1181,10 @@ pub fn run() {
             commands::set_stash_hotkey,
             commands::get_hotkey_states,
             commands::set_hotkey_enabled,
+            commands::get_pin_shortcut,
+            commands::set_pin_shortcut,
+            commands::get_pin_snap_enabled,
+            commands::set_pin_snap_enabled,
             commands::get_card_hotkey,
             commands::set_card_hotkey,
             commands::record_target,
@@ -1247,6 +1266,8 @@ pub fn run() {
             commands::set_pin_bounds,
             commands::close_pin,
             commands::hide_all_pins,
+            commands::show_all_pins,
+            commands::toggle_all_pins,
             commands::close_all_pins,
             commands::copy_pin_image,
             commands::save_pin_image,

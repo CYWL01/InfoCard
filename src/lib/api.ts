@@ -220,6 +220,9 @@ export const api = {
     }),
 
   setAutostart: (enable: boolean) => invoke<boolean>("set_autostart", { enable }),
+  /** 贴图吸附窗口边缘开关（默认开） */
+  setPinSnapEnabled: (enable: boolean) => invoke<void>("set_pin_snap_enabled", { enable }),
+  getPinSnapEnabled: () => invoke<boolean>("get_pin_snap_enabled"),
 
   listCards: () => invoke<CardList>("list_cards"),
   getCard: (id: number) => invoke<CompanyCard | null>("get_card", { id }),
@@ -247,11 +250,16 @@ export const api = {
       card: boolean;
       card_wide: boolean;
       alt_paste: boolean;
+      pin: boolean;
     }>("get_hotkey_states"),
   setHotkeyEnabled: (
-    kind: "shot" | "show" | "stash" | "card" | "cardwide" | "altpaste",
+    kind: "shot" | "show" | "stash" | "card" | "cardwide" | "altpaste" | "pin",
     enabled: boolean
   ) => invoke<void>("set_hotkey_enabled", { kind, enabled }),
+  /** 隐藏/显示所有贴图的快捷键（默认 Ctrl+O，一个键双向切换） */
+  getPinShortcut: () => invoke<string>("get_pin_shortcut"),
+  setPinShortcut: (shortcut: string, enabled: boolean) =>
+    invoke<void>("set_pin_shortcut", { shortcut, enabled }),
   /** 写入 Alt+数字快速粘贴的 10 个键位（空字符串 = 该位停用） */
   setAltPasteKeys: (keys: string[], enabled: boolean) =>
     invoke<void>("set_alt_paste_keys", { keys, enabled }),
@@ -515,6 +523,10 @@ export const api = {
     invoke<void>("set_pin_bounds", { label, x: b.x, y: b.y, width: b.width, height: b.height }),
   closePin: (label: string) => invoke<void>("close_pin", { label }),
   hideAllPins: () => invoke<void>("hide_all_pins"),
+  /** 恢复显示所有贴图（按隐藏前的位置与尺寸，不抢焦点） */
+  showAllPins: () => invoke<void>("show_all_pins"),
+  /** Ctrl+O 的落点：全部隐藏 ↔ 全部显示，返回切换后是否隐藏 */
+  toggleAllPins: () => invoke<boolean>("toggle_all_pins"),
   closeAllPins: () => invoke<void>("close_all_pins"),
   copyPinImage: (label: string) => invoke<boolean>("copy_pin_image", { label }),
   /** 保存到 图片\InfoCard\InfoCard_<时间>.png，返回完整路径 */

@@ -43,7 +43,7 @@ const MAX_WIDTH_LOGICAL = 6000;
 /** 鼠标靠近图片边框多少逻辑像素内开始命中等比缩放 */
 const EDGE_HIT_LOGICAL = 6;
 /** R5 软磁吸阈值（逻辑像素） */
-const SNAP_LOGICAL = 8;
+const SNAP_LOGICAL = 12;
 
 /** 标注工具集（与截图覆盖层保持一致，另加 OCR） */
 type Tool =
@@ -165,11 +165,14 @@ interface WmGesture {
 }
 
 /** 工具按钮图标（内联 SVG，避免为小窗口再拉一套图标依赖） */
-/** 最近吸附线：返回使窗口图像边缘对齐所需的位移（物理像素） */
+/** 最近吸附线：返回使窗口图像边缘对齐所需的位移（物理像素）。
+ *  `pad` 是同款贴图窗口四周的透明留白（阴影/描边）：别的贴图给的是**窗口**矩形，
+ *  不扣掉这层留白就会两两各留 3px，看起来就是「中间有缝、也对不齐」。 */
 function snapDelta(
   rect: { x: number; y: number; w: number; h: number },
   targets: SnapTargets,
   threshold: number,
+  pad = 0,
 ): { dx: number; dy: number } {
   const srcX = [rect.x, rect.x + rect.w / 2, rect.x + rect.w];
   const srcY = [rect.y, rect.y + rect.h / 2, rect.y + rect.h];
@@ -183,11 +186,17 @@ function snapDelta(
     targets.work_area.y + targets.work_area.h / 2,
     targets.work_area.y + targets.work_area.h,
   ];
-  const pushRect = (r: SnapRect) => {
-    tgtX.push(r.x, r.x + r.w / 2, r.x + r.w);
-    tgtY.push(r.y, r.y + r.h / 2, r.y + r.h);
+  const pushRect = (r: SnapRect, inset = 0) => {
+    const x = r.x + inset;
+    const y = r.y + inset;
+    const w = Math.max(1, r.w - inset * 2);
+    const h = Math.max(1, r.h - inset * 2);
+    tgtX.push(x, x + w / 2, x + w);
+    tgtY.push(y, y + h / 2, y + h);
   };
-  for (const r of targets.pins) pushRect(r);
+  // 其他贴图：窗口矩形扣掉留白 → 与自己的图像边缘同一基准
+  for (const r of targets.pins) pushRect(r, pad);
+  // 其他窗口/工作区：可见边缘就是图像该贴的线，不再内缩
   for (const r of targets.windows) pushRect(r);
   let dx = 0;
   let dy = 0;
@@ -320,6 +329,8 @@ export default function PinPage() {
   const [bitmapTick, setBitmapTick] = useState(0);
   const boundsRef = useRef<PinBounds | null>(null);
   const gestureRef = useRef<Gesture | null>(null);
+  /** 贴图吸附开关（设置 → 快捷键 → 贴图）；缺省视为开启 */
+  const snapEnabledRef = useRef(true);
   /** 中键拖动手势的 pointerId（仅标注态启用），用于原生捕获阶段事件分流 */
   const middlePointerRef = useRef<number | null>(null);
   const moveRef = useRef<MoveGesture | null>(null);
@@ -591,6 +602,16 @@ export default function PinPage() {
   const autoVlmPathRef = useRef<string>("");
   const runVlmRef = useRef(runVlm);
   runVlmRef.current = runVlm;
+  /** 贴图吸附开关：从设置读一次（缺省开启）。拖动开始时按此判断是否取磁吸目标。 */
+  useEffect(() => {
+    void api
+      .getSettings()
+      .then((s) => {
+        snapEnabledRef.current = s.pin_snap_enabled !== false;
+      })
+      .catch(() => {});
+  }, []);
+
   useEffect(() => {
     const path = info?.path ?? "";
     if (!path || path === autoVlmPathRef.current) return;
@@ -1244,8 +1265,8 @@ export default function PinPage() {
         snap: null,
         moved: false,
       };
-      if (kind === "drag") {
-        // R5：拖动开始后异步取磁吸目标；取不到就不吸附，不影响拖动
+      if (kind === "drag" && snapEnabledRef.current) {
+        // 拖动开始后异步取磁吸目标；取不到就不吸附，不影响拖动
         void api
           .listSnapTargets(label)
           .then((t) => {
@@ -1655,7 +1676,7 @@ export default function PinPage() {
       if (g.kind === "drag") {
         let next: PinBounds = { x: start.x + dx, y: start.y + dy, width: start.width, height: start.height };
         // R5：Alt 全程关闭吸附；否则按图像边缘（而非阴影留白）做 8 逻辑像素软吸附
-        if (!e.altKey && g.snap) {
+        if (!e.altKey && g.snap && snapEnabledRef.current) {
           const pad = (info?.pad ?? 3) * scale;
           const dockH = annotatingRef.current ? dockHeightRef.current : 0;
           const dockW = annotatingRef.current ? dockWidthRef.current : 0;
@@ -1665,7 +1686,7 @@ export default function PinPage() {
             w: Math.max(1, next.width - pad * 2 - dockW),
             h: Math.max(1, next.height - pad * 2 - dockH),
           };
-          const d = snapDelta(visual, g.snap, SNAP_LOGICAL * scale);
+          const d = snapDelta(visual, g.snap, SNAP_LOGICAL * scale, pad);
           next = { ...next, x: next.x + d.dx, y: next.y + d.dy };
         }
         scheduleBounds(next);

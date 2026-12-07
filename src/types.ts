@@ -101,6 +101,11 @@ export interface Settings {
   /** Alt+数字快速粘贴：10 个键位（第 1~10 条），空字符串 = 该位停用 */
   alt_paste_keys?: string[];
   alt_paste_enabled?: boolean;
+  /** 隐藏/显示所有贴图的热键（默认 Ctrl+O）与启用开关 */
+  pin_shortcut?: string;
+  pin_shortcut_enabled?: boolean;
+  /** 贴图拖到屏幕/窗口边缘时自动吸附 */
+  pin_snap_enabled?: boolean;
 }
 
 export interface ShotInit {

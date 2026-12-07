@@ -1,7 +1,7 @@
 @echo off
+chcp 65001 >nul
 setlocal
 cd /d "%~dp0env-check"
-set CARGO_NET_OFFLINE=true
 cargo build --release
 if errorlevel 1 (
   echo.

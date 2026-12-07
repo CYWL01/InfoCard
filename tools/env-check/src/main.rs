@@ -283,7 +283,7 @@ fn main() {
 
     println!();
     println!(
-        " {}  v1.0   {}",
+        " {}  v1.1   {}",
         paint(BOLD, "InfoCard 环境自检"),
         paint(DIM, "检查这台电脑能否构建并运行本项目")
     );
@@ -334,22 +334,27 @@ fn main() {
             let s = out.trim().to_string();
             let major = v.first().copied().unwrap_or(0);
             if major >= 20 {
-                items.push(Item::new(Lv::Ok, "Node.js", format!("{s}  需要 ≥ 18")));
+                items.push(Item::new(Lv::Ok, "Node.js", format!("{s}  需要 ≥ 20")));
             } else if major >= 18 {
                 items.push(
-                    Item::new(Lv::Warn, "Node.js", format!("{s}  偏低（建议 20 或 22 LTS）"))
-                        .hint("https://nodejs.org 下载 LTS 覆盖安装即可"),
+                    Item::new(Lv::Warn, "Node.js", format!("{s}  偏低（建议 22 LTS）"))
+                        .hint("官方：https://nodejs.org 下载 LTS 覆盖安装\n\
+                               国内：https://npmmirror.com/mirrors/node/ 或 https://mirrors.huaweicloud.com/nodejs/"),
                 );
             } else {
                 items.push(
                     Item::new(Lv::Fail, "Node.js", format!("{s}  版本过低，需要 ≥ 18"))
-                        .hint("https://nodejs.org 点绿色 LTS 下载安装，装完重开终端"),
+                        .hint("官方：https://nodejs.org 点绿色 LTS\n\
+                               国内：https://npmmirror.com/mirrors/node/v22.20.0/node-v22.20.0-x64.msi\n\
+                               （版本号可换最新的 v22.x；装完重开终端）"),
                 );
             }
         }
         _ => items.push(
             Item::new(Lv::Fail, "Node.js", "未安装或不在 PATH")
-                .hint("https://nodejs.org 点绿色 LTS 下载安装；装完必须重开终端/重启资源管理器才生效"),
+                .hint("官方：https://nodejs.org 点绿色 LTS\n\
+                       国内镜像：https://npmmirror.com/mirrors/node/ （选 v22.x 的 -x64.msi）\n\
+                       装完必须重开终端才生效"),
         ),
     }
 
@@ -363,7 +368,7 @@ fn main() {
             } else {
                 items.push(
                     Item::new(Lv::Warn, "npm", format!("{s}  偏低"))
-                        .hint("npm install -g npm@latest"),
+                        .hint("npm install -g npm@latest --registry=https://registry.npmmirror.com"),
                 );
             }
         }
@@ -393,7 +398,11 @@ fn main() {
         }
         _ => items.push(
             Item::new(Lv::Fail, "Rust rustc", "未安装或不在 PATH")
-                .hint("https://rustup.rs 下载 rustup-init.exe；安装时的默认选项直接回车就行"),
+                .hint("官方：https://rustup.rs 下载 rustup-init.exe，默认选项一路回车\n\
+                       国内（推荐）：https://rsproxy.cn/rustup-init.exe\n\
+                       装完重开终端；国内建议同时设镜像：\n\
+                       setx RUSTUP_DIST_SERVER https://rsproxy.cn\n\
+                       setx RUSTUP_UPDATE_ROOT https://rsproxy.cn/rustup"),
         ),
     }
 
@@ -477,7 +486,9 @@ fn main() {
     } else if items.iter().all(|i| i.name != "C++ 编译工具") {
         items.push(
             Item::new(Lv::Fail, "C++ 编译工具", "未找到 MSVC（Visual Studio / Build Tools）")
-                .hint("https://visualstudio.microsoft.com/visual-cpp-build-tools/ 下载 Build Tools\n安装时勾选「使用 C++ 的桌面开发」（含 MSVC + Windows SDK）"),
+                .hint("官方：https://visualstudio.microsoft.com/visual-cpp-build-tools/ 下载 Build Tools\n\
+                       命令：winget install Microsoft.VisualStudio.2022.BuildTools\n\
+                       安装时勾选「使用 C++ 的桌面开发」（含 MSVC + Windows SDK）"),
         );
     }
 
@@ -515,8 +526,30 @@ fn main() {
     if !py {
         items.push(
             Item::new(Lv::Fail, "Python 3", "未安装或不在 PATH（npm run build 会在这里中断）")
-                .hint("https://www.python.org/downloads/ 安装时务必勾选「Add python.exe to PATH」\n装完重开终端，另需 pip？不用，只用到标准库"),
+                .hint("官方：https://www.python.org/downloads/ 安装时务必勾选「Add python.exe to PATH」\n\
+                       国内：https://mirrors.huaweicloud.com/python/ （选 3.12.x 的 -amd64.exe）\n\
+                       装完重开终端；只用到标准库，不需要 pip 装东西"),
         );
+    }
+
+    // Inno Setup 6（打包工具，缺它 npm run installer 直接退出）
+    let iscc = find_iscc();
+    match iscc {
+        Some(p) => items.push(Item::new(
+            Lv::Ok,
+            "Inno Setup 6",
+            format!("ISCC 就绪（{}）", p.display()),
+        )),
+        None => items.push(
+            Item::new(
+                Lv::Fail,
+                "Inno Setup 6",
+                "没找到 ISCC.exe（打不出安装包）",
+            )
+            .hint("官方：https://jrsoftware.org/isdl.php 下载 innosetup-6.x.exe\n\
+                   命令（推荐，国内可用）：winget install JRSoftware.InnoSetup\n\
+                   装完重开终端；默认装在 %LOCALAPPDATA%\\Programs\\Inno Setup 6"),
+        ),
     }
 
     // WebView2
@@ -525,13 +558,14 @@ fn main() {
             let ver = v.replace("（仅 Edge）", "");
             items.push(
                 Item::new(Lv::Warn, "WebView2 运行时", format!("只看到 Edge {ver}，未确认独立运行时"))
-                    .hint("一般 Win10/11 已自带；若应用白屏，到 https://aka.ms/webview2 装 Evergreen Runtime"),
+                    .hint("官方：https://aka.ms/webview2 装 Evergreen Runtime（国内可直连）\n\
+                           一般 Win10 21H2 / Win11 已自带，应用白屏时才需要补"),
             );
         }
         Some(v) => items.push(Item::new(Lv::Ok, "WebView2 运行时", v)),
         None => items.push(
             Item::new(Lv::Fail, "WebView2 运行时", "未检测到（应用会白屏/起不来）")
-                .hint("https://aka.ms/webview2 下载 Evergreen Bootstrapper 安装"),
+                .hint("官方：https://aka.ms/webview2 下载 Evergreen Bootstrapper 安装（国内可直连）"),
         ),
     }
 
@@ -568,16 +602,16 @@ fn main() {
     let disk_target = project.clone().unwrap_or_else(|| cwd.clone());
     match avail_gb(&disk_target) {
         Some(gb) => {
-            let need = 20;
-            if gb < 8 {
+            let need = 25;
+            if gb < 12 {
                 items.push(
                     Item::new(Lv::Fail, "磁盘可用空间", format!("{gb} GB，编译会中途写满"))
-                        .hint("首次编译产物约 15~20 GB，请至少留 20 GB（换到有空间的盘再构建）"),
+                        .hint("模型约 2.2 GB + 编译产物约 15 GB + 安装包 2.3 GB，请至少留 25 GB"),
                 );
             } else if gb < need {
                 items.push(
                     Item::new(Lv::Warn, "磁盘可用空间", format!("{gb} GB，偏紧（建议 ≥ {need} GB）"))
-                        .hint("编译产物 + node_modules 大约占 20 GB，中途满了会构建失败"),
+                        .hint("模型 2.2 GB + 编译中间产物 + 2.3 GB 安装包，中途满了会构建失败"),
                 );
             } else {
                 items.push(Item::new(Lv::Ok, "磁盘可用空间", format!("{gb} GB")));
@@ -590,11 +624,14 @@ fn main() {
 
     // ── 3. 网络 ────────────────────────────────────────────────
     println!();
-    println!("{}", paint(CYAN, "3  网络（首次安装依赖和编译必须联网）"));
+    println!("{}", paint(CYAN, "3  网络（首次装依赖和编译必须联网，国内镜像可兜底）"));
     let hosts = [
-        ("npm 镜像 npmmirror", "registry.npmmirror.com", 443),
-        ("Rust crates.io", "index.crates.io", 443),
+        ("npm 官方源", "registry.npmjs.org", 443),
+        ("npm 国内镜像", "registry.npmmirror.com", 443),
+        ("crates.io 官方", "index.crates.io", 443),
+        ("Rust 国内镜像", "rsproxy.cn", 443),
         ("GitHub", "github.com", 443),
+        ("模型镜像 ModelScope", "modelscope.cn", 443),
     ];
     let mut net_bad = 0;
     for (label, host, port) in hosts {
@@ -609,17 +646,21 @@ fn main() {
             print_item(&Item::new(Lv::Ok, label, "可访问"));
         } else {
             net_bad += 1;
-            let mut it = Item::new(
-                Lv::Warn,
-                label,
-                "连接超时/失败（可能被代理或防火墙拦了）",
-            );
+            let mut it = Item::new(Lv::Warn, label, "连接超时/失败（代理或防火墙可能拦了）");
             if label.contains("npm") {
-                it = it.hint("若 npm install 卡住，可执行 npm config set registry https://registry.npmmirror.com");
-            } else if label.contains("crates") {
-                it = it.hint("cargo 拉包失败时，先换个网络或手机热点再试");
+                it = it.hint("卡住时切国内源：npm config set registry https://registry.npmmirror.com");
+            } else if label.contains("crates") || label.contains("Rust") {
+                it = it.hint(
+                    "cargo 拉包慢时，在 %USERPROFILE%\\.cargo\\config.toml 写：\n\
+                     [source.crates-io]\n\
+                     replace-with = 'rsproxy-sparse'\n\
+                     [source.rsproxy-sparse]\n\
+                     registry = \"sparse+https://rsproxy.cn/index/\"",
+                );
+            } else if label.contains("模型") {
+                it = it.hint("模型走魔搭直链；连不上可换手机热点，或改用 GitHub Release 分卷");
             } else {
-                it = it.hint("真打包用本机 Inno Setup 6，不走这里的下载；这一项只影响 tauri 自带的 NSIS 组件");
+                it = it.hint("GitHub 慢时可换镜像加速站，或直接下 Release 里的模型分卷");
             }
             print_item(&it);
         }
@@ -627,7 +668,7 @@ fn main() {
 
     // ── 4. 项目与模型 ──────────────────────────────────────────
     println!();
-    println!("{}", paint(CYAN, "4  项目文件"));
+    println!("{}", paint(CYAN, "4  项目文件（模型与运行时不在仓库里，需手工放置）"));
     match &project {
         Some(root) => {
             print_item(&Item::new(
@@ -637,13 +678,15 @@ fn main() {
             ));
             let nm = root.join("node_modules");
             if nm.exists() {
-                print_item(&Item::new(Lv::Info, "node_modules", "已存在（可跳过 npm install 或先删掉重装）"));
+                print_item(&Item::new(Lv::Info, "node_modules", "已存在（要清干净可删掉再 npm ci）"));
             } else {
-                print_item(&Item::new(Lv::Info, "node_modules", "尚未安装，需要先跑 npm install"));
+                print_item(&Item::new(Lv::Info, "node_modules", "尚未安装，需要先跑 npm ci"));
             }
             let res = root.join("src-tauri").join("resources");
-            let ocr_det = res.join("ocr").join("det.onnx");
-            let ocr_rec = res.join("ocr").join("rec_ch.onnx");
+            let text_model = res
+                .join("textai")
+                .join("models")
+                .join("MiniCPM5-2B-Q4_K_M.gguf");
             let vlm_bin = res.join("vlm").join("bin").join("llama-server.exe");
             let vlm_m1 = res.join("vlm").join("models").join("Xiaomi-OCR-0.Q4_K_M.gguf");
             let vlm_m2 = res
@@ -651,24 +694,37 @@ fn main() {
                 .join("models")
                 .join("Xiaomi-OCR-0.mmproj-bf16.gguf");
 
-            if ocr_det.exists() && ocr_rec.exists() {
-                print_item(&Item::new(Lv::Ok, "OCR 模型", "已就位"));
+            if text_model.exists() {
+                print_item(&Item::new(Lv::Ok, "智能整理模型", "已就位（MiniCPM5-2B）"));
             } else {
                 print_item(
-                    &Item::new(Lv::Warn, "OCR 模型", "未放（文字识别不可用，其余功能正常）")
-                        .hint("把 ocr 文件夹放进 src-tauri\\resources\\ocr（须含 det.onnx、cls.onnx）"),
+                    &Item::new(Lv::Warn, "智能整理模型", "未放（翻译、智能整理不可用）")
+                        .hint("放到 src-tauri\\resources\\textai\\models\\MiniCPM5-2B-Q4_K_M.gguf"),
                 );
             }
             if vlm_bin.exists() && vlm_m1.exists() && vlm_m2.exists() {
-                print_item(&Item::new(Lv::Ok, "VLM 模型", "已就位"));
+                print_item(&Item::new(Lv::Ok, "OCR 模型与运行时", "已就位（Xiaomi-OCR-0 + llama.cpp）"));
             } else {
+                let mut miss = Vec::new();
+                if !vlm_bin.exists() {
+                    miss.push("vlm\\bin\\llama-server.exe");
+                }
+                if !vlm_m1.exists() {
+                    miss.push("vlm\\models\\Xiaomi-OCR-0.Q4_K_M.gguf");
+                }
+                if !vlm_m2.exists() {
+                    miss.push("vlm\\models\\Xiaomi-OCR-0.mmproj-bf16.gguf");
+                }
                 print_item(
                     &Item::new(
                         Lv::Warn,
-                        "VLM 模型",
-                        "未放齐（整页/表格识别不可用，其余功能正常）",
+                        "OCR 模型与运行时",
+                        format!("缺 {} 项（截图识别不可用，其余功能正常）", miss.len()),
                     )
-                    .hint("把 vlm 文件夹放进 src-tauri\\resources\\vlm（bin 与 models 两个子目录）"),
+                    .hint(format!(
+                        "缺：{}\n整个 vlm 目录（bin + models）放到 src-tauri\\resources\\vlm",
+                        miss.join("、")
+                    )),
                 );
             }
         }
@@ -685,8 +741,10 @@ fn main() {
     match run_first(&["git.exe", "git"], &["--version"]) {
         Some((true, out)) => print_item(&Item::new(Lv::Ok, "Git", out.trim().to_string())),
         _ => print_item(
-            &Item::new(Lv::Warn, "Git", "未安装（用 ZIP 下载源码则不需要）")
-                .hint("https://git-scm.com/download/win 安装后可用于 git clone 与后续更新"),
+            &Item::new(Lv::Warn, "Git", "未安装（用 ZIP 下源码也能构建，但没法 git clone / 更新）")
+                .hint("官方：https://git-scm.com/download/win\n\
+                       国内镜像：https://mirrors.huaweicloud.com/git-for-windows/\n\
+                       或命令：winget install Git.Git"),
         ),
     }
 
@@ -706,39 +764,40 @@ fn main() {
 
     if fails == 0 {
         println!("  {} 环境齐了，可以开始构建。", paint(GREEN, "结论"));
-        println!(
-            "      {} 对照 README：第 1～3 步（装 Node / Rust / Python）已经达标，可跳过，直接从第 4 步「把代码下载到本地」开始。",
-            paint(GREEN, "→")
-        );
-        if warns > 0 || net_bad > 0 {
-            println!(
-                "      {} 项提示、{} 项网络异常，多半不影响安装包产出，遇到问题再对照上面修。",
-                paint(YELLOW, &warns.to_string()),
-                paint(YELLOW, &net_bad.to_string())
-            );
-        }
     } else {
         println!(
             "  {} 还差 {} 项必需环境，先按上面的提示装完，然后重跑本工具。",
             paint(RED, "结论"),
             paint(RED, &fails.to_string())
         );
+    }
+    if warns > 0 || net_bad > 0 {
         println!(
-            "      {} 缺的正是 README 第 1～3 步要装的东西；全部变绿后再从第 4 步往下做。",
-            paint(DIM, "→")
+            "      {} 项提示、{} 项网络异常；模型没放只影响 OCR/翻译，不影响把安装包打出来。",
+            paint(YELLOW, &warns.to_string()),
+            paint(YELLOW, &net_bad.to_string())
         );
     }
 
     println!();
-    println!("{}", paint(BOLD, "  装完环境后，在项目目录依次执行："));
-    println!("      npm install");
-    println!("      npm run tauri:dev      开发模式直接看效果");
-    println!("      npm run installer      生成安装包（Inno Setup）");
+    println!("{}", paint(BOLD, "  环境齐了之后，在项目目录依次执行："));
+    println!("      git clone https://github.com/CYWL01/InfoCard.git");
+    println!("      cd InfoCard");
+    println!("      npm ci                                   安装前端依赖");
+    println!("      npm run check                            类型检查 + 导出回归 + 单测");
+    println!("      npm run installer                        构建并打包，产物在桌面");
     println!(
         "      {}",
         paint(
             DIM,
-            "安装包在 dist-installer\\InfoCard_2.0.0_x64_setup.exe，并会复制一份到桌面"
+            "跑得慢时先切镜像：npm config set registry https://registry.npmmirror.com"
+        )
+    );
+    println!(
+        "      {}",
+        paint(
+            DIM,
+            "安装包：dist-installer\\InfoCard_2.0.0_x64_setup.exe，并会复制一份到桌面"
         )
     );
     println!();
@@ -764,4 +823,20 @@ fn vswhere_path() -> Option<PathBuf> {
         }
     }
     None
+}
+
+/// 找 ISCC.exe：winget 装在用户目录，也兼容手工装的 Program Files
+fn find_iscc() -> Option<PathBuf> {
+    let mut v: Vec<PathBuf> = Vec::new();
+    if let Ok(local) = std::env::var("LOCALAPPDATA") {
+        v.push(
+            Path::new(&local)
+                .join("Programs")
+                .join("Inno Setup 6")
+                .join("ISCC.exe"),
+        );
+    }
+    v.push(PathBuf::from(r"C:\Program Files (x86)\Inno Setup 6\ISCC.exe"));
+    v.push(PathBuf::from(r"C:\Program Files\Inno Setup 6\ISCC.exe"));
+    v.into_iter().find(|p| p.exists())
 }

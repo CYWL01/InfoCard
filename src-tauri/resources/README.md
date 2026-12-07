@@ -2,8 +2,8 @@
 
 模型权重与推理运行时**不随仓库分发**（单个 GGUF 就超过 GitHub 100 MB 单文件上限），
 这里只用 `.gitkeep` 保留目录结构。从源码构建前按下面的清单自己放入文件，
-不放也能正常构建和运行，只是「截图文字识别」「图片转文字」「资料夹 → 智能整理」
-这三项会提示组件未安装。
+不放也能编译前端和调试应用，只是「截图文字识别」「图片转文字」「资料夹 → 智能整理」
+这三项会提示组件未安装，且 `npm run installer` 打包会被拦下。
 
 总占用约 2.2 GB，分三个目录。
 
@@ -41,9 +41,14 @@ OCR 与智能整理共用同一套运行时，以 `llama-server.exe` 作为独�
 ## 注意
 
 `tauri.conf.json` 把 `resources/vlm` 映射为安装目录下的 `vlm`，`resources/textai` 映射为 `textai`。
-`installer/infocard.iss` 再从 `src-tauri\target\release` 里取这两个目录打进安装包，`.gguf` 单独标了
-`nocompression`（压缩收益极小、耗时很长）。三个目录缺任何一个，Inno 编译都会直接失败，
-所以目录里必须至少留一个 `.gitkeep`。
+`installer/infocard.iss` 用 `{#SrcRes}` = `..\src-tauri\resources` **直接从本目录**取 `vlm\*`、`textai\*`
+打进安装包，与 `target\release` 无关；`.gguf` 单独标了 `nocompression`（压缩收益极小、耗时很长）。
+
+目录里必须至少留一个 `.gitkeep`，否则 Inno 的 `[Files]` 找不到源目录会报错。
+
+打包前 `scripts/inno.mjs` 会核对三个权重与 `llama-server.exe` 是否齐全，缺了直接失败并列出路径
+（`--allow-missing-models` 可跳过，用于只验证构建链路）。只跑 `npm run tauri:dev` 或 `npm run build`
+不受影响。
 
 ## 升级 / 替换
 

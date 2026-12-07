@@ -19,12 +19,40 @@ const argv = process.argv.slice(2);
 const outIdx = argv.indexOf("--out");
 const outDir = outIdx >= 0 ? argv[outIdx + 1] : path.join(homedir(), "Desktop");
 const DIST = path.join(root, "dist-installer");
+// 默认联网构建（干净机器第一次编译必须拉 crates.io）；确实要离线再加 --offline
+const offline = argv.includes("--offline");
+// 模型没放齐时默认拒绝出包：宁可报错，也不产出一个装完 OCR / 翻译不能用的安装包
+const allowNoModels = argv.includes("--allow-missing-models");
 
 const log = (m) => console.log(`\x1b[36m[installer]\x1b[0m ${m}`);
 const fail = (m) => {
   console.error(`\x1b[31m[installer] 失败：${m}\x1b[0m`);
   process.exit(1);
 };
+
+/** 打包前核对模型与运行时：缺了明确报错，而不是静默出个残包 */
+function checkModels() {
+  const res = path.join(root, "src-tauri", "resources");
+  const need = [
+    ["智能整理模型", path.join(res, "textai", "models", "MiniCPM5-2B-Q4_K_M.gguf"), "1489 MB"],
+    ["OCR 主权重", path.join(res, "vlm", "models", "Xiaomi-OCR-0.Q4_K_M.gguf"), "504.8 MB"],
+    ["OCR 视觉投影层", path.join(res, "vlm", "models", "Xiaomi-OCR-0.mmproj-bf16.gguf"), "197.7 MB"],
+    ["llama.cpp 运行时", path.join(res, "vlm", "bin", "llama-server.exe"), "63 MB 整套"],
+  ];
+  const missing = need.filter(([, p]) => !existsSync(p));
+  if (!missing.length) return;
+  const lines = missing.map(([name, p, size]) => `  · ${name}（${size}）→ ${p}`);
+  if (allowNoModels) {
+    log("以下文件缺失，按 --allow-missing-models 继续（打出的包将没有 OCR / 翻译）：");
+    lines.forEach((l) => console.log(l));
+    return;
+  }
+  fail(
+    `模型或运行时没放齐，拒绝打包：\n${lines.join("\n")}\n\n` +
+      "  按 README 第 8 步把 textai / vlm 两个目录放到 src-tauri\\resources\\；\n" +
+      "  只想验证构建链路、不在乎功能，可加 --allow-missing-models 跳过这项检查。",
+  );
+}
 
 /** 找到 ISCC.exe：winget 默认装在用户目录 */
 function findIscc() {
@@ -39,11 +67,18 @@ function findIscc() {
 const iscc = findIscc();
 if (!iscc) fail("没找到 ISCC.exe，先装 Inno Setup 6（winget install JRSoftware.InnoSetup）");
 
-log("构建应用（--no-bundle）…");
+checkModels();
+
+log(`构建应用（--no-bundle）${offline ? "，离线模式" : ""}…`);
 const b = spawnSync(
   process.execPath,
   [path.join(root, "node_modules", "@tauri-apps", "cli", "tauri.js"), "build", "--no-bundle"],
-  { cwd: root, stdio: "inherit", shell: false, env: { ...process.env, CARGO_NET_OFFLINE: "true" } },
+  {
+    cwd: root,
+    stdio: "inherit",
+    shell: false,
+    env: offline ? { ...process.env, CARGO_NET_OFFLINE: "true" } : process.env,
+  },
 );
 if (b.status !== 0) fail(`tauri build 退出码 ${b.status}`);
 

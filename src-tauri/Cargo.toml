@@ -53,8 +53,6 @@ windows = { version = "0.62", features = [
   "Win32_System_WinRT_Direct3D11",
   "Win32_System_WinRT_Graphics_Capture",
 ] }
-window-vibrancy = "0.6"
-urlencoding = "2"
 tauri-plugin-dialog = "2.8.4"
 
 [features]

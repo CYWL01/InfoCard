@@ -306,12 +306,12 @@ git --no-pager log --oneline -5  # 看当前版本
 ```
 .
 ├─ src/                     前端（React 18 + TypeScript + Vite 6）
-│  ├─ pages/                各窗口：clipboard / stash / editor / infocard / shot / pin / settings
-│  ├─ components/           通用组件（含 rich/ 富文本节点）
-│  ├─ lib/                  API 封装、导出（docx/xlsx/pdf…）、结构化翻译 docTranslate
-│  ├─ store/                Zustand 状态
+│  ├─ pages/                各窗口，按目录分：clipboard / stash / editor / infocard / shot / pin / settings，另有 ToastWindow
+│  ├─ components/           通用组件（含 rich/ 富文本节点、annotation/ 标注）
+│  ├─ lib/                  API 封装（api.ts）、导出（export/ 下 docx/xlsx/pdf…）、结构化翻译（docTranslate.ts）、OCR 富文本
+│  ├─ store/                Zustand 状态（clipboard / window / theme / i18n …）
 │  ├─ styles/               CSS 变量与页面样式
-│  └─ assets/               字体、品牌图形（SVG 为真源）
+│  └─ assets/               字体、品牌图形（brand/*.svg 为真源）
 ├─ src-tauri/               后端（Rust）
 │  ├─ src/                  clipboard / shot / ocr_vlm / text_ai / engine / db / search / hotkey …
 │  ├─ resources/            模型与运行时占位（不随仓库分发，见其 README）
@@ -319,8 +319,8 @@ git --no-pager log --oneline -5  # 看当前版本
 │  ├─ icons/                应用图标（由 src/assets/brand 生成）
 │  └─ tauri.conf.json       窗口、CSP、打包配置
 ├─ public/                  静态资源：壁纸、手写公式模型（COMER）、favicon
-├─ scripts/                 inno.mjs（打包）、gen-brand-icons、gen-katex-css、导出回归、fixtures
-├─ installer/               infocard.iss + 向导图
+├─ scripts/                 inno.mjs（打包）、gen-brand-icons、gen-katex-css、verify_export.py + verify-export.mjs（导出回归）、make-wizard-images.ps1（向导图）、fixtures/（回归素材）
+├─ installer/               infocard.iss + wizard-*.bmp 向导图
 ├─ tools/                   环境自检（源码 + 单文件 exe + 编译脚本）
 ├─ patches/                 patch-package 补丁
 ├─ infocard-guide.html      给最终用户的使用说明（随安装包分发，不是开发文档）
@@ -366,8 +366,8 @@ git --no-pager log --oneline -5  # 看当前版本
 
 数据只在这两处，不写 `%APPDATA%`，不写临时目录：
 
-1. **程序目录下的 `data\`**（默认）：`db\infocard.db`、`index\`、`images\`、`clips\`、`editor\`、`stash\`、`wallpapers\`、`cache\`、`logs\`、`local\`（WebView2 profile）。
-2. 设置里指定的自定义绝对路径，记录在 `data\custom-root.txt`，重启生效。
+1. **程序目录下的 `data\`**（默认）：`db\infocard.db`、`index\`、`images\`、`clips\`、`editor\`、`stash\`、`wallpapers\`、`brand-icons\`、`cache\`、`logs\`、`local\InfoCardWebView`（WebView2 profile）。
+2. 设置里指定的自定义绝对路径，记录在 `data\custom-root.txt`，重启生效（切换时做一次迁移，旧目录留作回滚备份，不主动删）。
 
 - 仅支持 Windows，未对 4K 以上分辨率做专项验证。
 - 长截图依赖滚动内容的重叠特征，动画/全屏视频场景可能拼接失败。

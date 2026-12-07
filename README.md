@@ -224,7 +224,7 @@ registry = "sparse+https://rsproxy.cn/index/"
 ```
 src-tauri\resources\
 ├─ vlm\
-│  ├─ bin\      llama.cpp Windows x64 运行时（约 53 个文件 / 63 MB，务必整套）
+│  ├─ bin\      llama.cpp Windows x64 运行时（53 个文件 / 106 MB，务必整套）
 │  └─ models\   Xiaomi-OCR-0.Q4_K_M.gguf        504.8 MB
 │               Xiaomi-OCR-0.mmproj-bf16.gguf   197.7 MB
 └─ textai\
@@ -236,7 +236,7 @@ src-tauri\resources\
 | 内容 | 官方 | 国内镜像 / 加速 |
 | --- | --- | --- |
 | vlm 模型 + 运行时（打成一个包） | Release「模型包」页：<https://github.com/CYWL01/InfoCard/releases/tag/models-v2.0.0> 里的 `vlm.zip` | 同一页面用下载加速前缀，例如 `https://ghfast.top/https://github.com/.../vlm.zip` |
-| 智能整理 / 翻译模型 | 同一 Release 页的 `textai.zip`；若页面暂无此文件，见下方说明 | 同上加速前缀 |
+| 智能整理 / 翻译模型 | 同一 Release 页的 `textai.zip` | 同上加速前缀 |
 | llama.cpp 运行时单独取（想换新版） | <https://github.com/ggml-org/llama.cpp/releases> 选 `*-bin-win-vulkan-x64.zip`（本机带 Vulkan 用这版）或 `*-bin-win-cpu-x64.zip` | `https://ghfast.top/` + 原始链接 |
 
 解压后要求：
@@ -264,7 +264,8 @@ npm run installer    # 构建 + Inno 打包 + 自动复制一份到桌面
 ```
 
 - 首次会编译 Rust（**5～15 分钟**，满屏编译日志正常），之后增量很快；
-- 产物：`dist-installer\InfoCard_2.0.0_x64_setup.exe`（约 2.2 GB，含模型），同时复制到桌面；- 想换输出目录：`npm run installer -- --out "D:\xxx"`；
+- 产物：`dist-installer\InfoCard_2.0.0_x64_setup.exe`（约 2.2 GB，含模型），同时复制到桌面；
+- 想换输出目录：`npm run installer -- --out "D:\xxx"`；
 - 只想开发调试、不打包：`npm run tauri:dev`。
 
 **构建链会检查的东西**：打包前会核对模型权重和 `llama-server.exe` 是否齐全，缺了**直接失败**并告诉你要放哪——这样不会产出一个「装完 OCR / 翻译用不了」的安装包（轻量版只核对 `vlm`，不要求翻译模型）。

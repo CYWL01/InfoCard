@@ -27,6 +27,7 @@ import {
   Command as PCommand,
   Copy as PCopy,
   CornersOut as PCornersOut,
+  Cube as PCube,
   DotsThreeVertical as PDotsThreeVertical,
   DownloadSimple as PDownloadSimple,
   Envelope as PEnvelope,
@@ -124,6 +125,7 @@ export const Code = PCode;
 export const Code2 = PCodeBlock;
 export const Command = PCommand;
 export const Copy = PCopy;
+export const Cube = PCube;
 export const Download = PDownloadSimple;
 export const EllipsisVertical = PDotsThreeVertical;
 export const Envelope = PEnvelope;

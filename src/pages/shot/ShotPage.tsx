@@ -1312,7 +1312,7 @@ export default function ShotPage() {
    * - 优先复用 ensureBitmap 缓存的位图，避免 finish 时再 fetch 一次整帧；
    * - 分段计时 + 8s 看门狗：任何一段卡住都会打日志并强制复位 busy，避免一直转圈。
    */
-  const finish = useCallback(async (action: "copy" | "pin" | "ocr" = "copy") => {
+  const finish = useCallback(async (action: "copy" | "pin" | "ocr" | "translate" = "copy") => {
     if (busy || cancelingRef.current) return;
     commitText();
     const current = initRef.current;
@@ -1430,6 +1430,24 @@ export default function ShotPage() {
         // 不再串行等待 cancelShot（原先这段也计入贴图耗时）。
         if (initRef.current === current) resetLocal();
         void api.cancelShot().catch(() => {});
+      } else if (action === "translate") {
+        /* 截图翻译：只出译文，不写剪贴板、不落剪贴板记录（产品口径：只翻译不替换、不写回） */
+        const sourceRef = { kind: "dataUrl" as const, value: dataUrl };
+        const cacheKey = await vlmCacheKey(sourceRef, "faithful");
+        const cached = await readCache(cacheKey);
+        let text = cached && isUsableDoc(cached) ? (cached.doc?.text ?? "") : "";
+        if (!text.trim()) {
+          if (initRef.current === current) resetLocal();
+          const doc = await api.ocrVlmRecognize(dataUrl, "faithful", crypto.randomUUID());
+          mark("vlm");
+          text = doc.text ?? "";
+        }
+        if (!text.trim()) {
+          setError("未识别到文字，无法翻译");
+          return;
+        }
+        await api.editorTranslateText(text);
+        mark("api");
       } else if (action === "ocr") {
         // finishShotImage 只写剪贴板、不落盘（旧注释"入库"不实）。
         // 先写剪贴板，再把原图落盘到缓存目录拿可持久化路径（必须在 resetLocal 前，之后 dataUrl 失效）。
@@ -3429,6 +3447,15 @@ export default function ShotPage() {
                 onClick={() => void finish("ocr")}
               >
                 <AnnotIcon name="ocr" size={18} />
+              </button>
+              <button
+                type="button"
+                className="shot-icon-btn shot-translate"
+                title={"翻译：识别选区文字并翻译（本地模型，中英互译，仅供参考；不写入剪贴板）"}
+                aria-label={"翻译"}
+                onClick={() => void finish("translate")}
+              >
+                <AnnotIcon name="translate" size={18} />
               </button>
               <button
                 type="button"

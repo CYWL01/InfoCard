@@ -3,6 +3,7 @@ import { motion } from "framer-motion";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { listen } from "@tauri-apps/api/event";
 import { api, toLocalUrl, type StashItem } from "../lib/api";
+import { isUsableDoc, readCache, vlmCacheKey } from "../lib/ocr-cache";
 import { maskSensitive } from "../lib/format";
 import { useClipboardStore } from "../store/clipboard";
 import { useToastStore } from "../store/toast";
@@ -13,6 +14,8 @@ import {
   Trash2,
   Upload,
   X,
+  Languages,
+  Copy,
 } from "../lib/phosphor-icons";
 
 /** 分组浮层宽度，用于贴边时收进窗口内 */
@@ -71,6 +74,8 @@ export default function StashView({ scrollRef }: { scrollRef?: { current: HTMLDi
   const [gpop, setGpop] = useState<{ kind: "create" | "delete"; x: number; y: number } | null>(null);
   const [gname, setGname] = useState("");
   const [gdel, setGdel] = useState<number[]>([]);
+  // 卡片右键菜单（翻译等操作入口）
+  const [ctxMenu, setCtxMenu] = useState<{ id: number; x: number; y: number } | null>(null);
 
   // 拖拽
   const dragRef = useRef<DragState | null>(null);
@@ -347,6 +352,41 @@ export default function StashView({ scrollRef }: { scrollRef?: { current: HTMLDi
     }
   };
 
+  /** 右键「翻译」：文本类直送编辑器；图片类先吃 OCR 缓存，没有则现场识别。只出译文，不改卡片。 */
+  const doTranslate = async (it: StashItem) => {
+    try {
+      let text = "";
+      if (it.kind === "image") {
+        if (!it.image_path) {
+          push("图片路径缺失，无法翻译", "err");
+          return;
+        }
+        const sourceRef = { kind: "path" as const, value: it.image_path };
+        const cacheKey = await vlmCacheKey(sourceRef, "faithful");
+        const cached = await readCache(cacheKey);
+        if (cached && isUsableDoc(cached)) text = cached.doc?.text ?? "";
+        if (!text.trim()) {
+          const doc = await api.ocrVlmRecognize(it.image_path, "faithful", crypto.randomUUID());
+          text = doc.text ?? "";
+        }
+        if (!text.trim()) {
+          push("未识别到文字，无法翻译", "err");
+          return;
+        }
+      } else {
+        const c = await api.stashGetContent(it.id);
+        text = c.text ?? "";
+      }
+      if (!text.trim()) {
+        push("没有可翻译的内容", "err");
+        return;
+      }
+      await api.editorTranslateText(text);
+    } catch (e) {
+      push(String(e).replace(/^Error:\s*/, ""), "err");
+    }
+  };
+
   const batchDelete = async () => {
     const ids = [...selected];
     if (!ids.length) return;
@@ -492,6 +532,10 @@ export default function StashView({ scrollRef }: { scrollRef?: { current: HTMLDi
           .join(" ")}
         onClick={() => onCardClick(it)}
         onDoubleClick={() => onCardDoubleClick(it)}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          setCtxMenu({ id: it.id, x: e.clientX, y: e.clientY });
+        }}
         onPointerDown={(e) => onCardPointerDown(e, it)}
         title={rawText || files.join("\n") || ""}
       >
@@ -623,6 +667,80 @@ export default function StashView({ scrollRef }: { scrollRef?: { current: HTMLDi
             未分组
           </button>
         </div>
+      )}
+
+      {ctxMenu && (
+        <>
+          <div
+            className="stash-pop-catch"
+            onClick={() => setCtxMenu(null)}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              setCtxMenu(null);
+            }}
+          />
+          <div
+            className="stash-pop stash-ctx"
+            style={{
+              left: Math.max(8, Math.min(ctxMenu.x, (window.innerWidth || 400) - 168)),
+              top: ctxMenu.y,
+            }}
+          >
+            {(() => {
+              const it = items.find((x) => x.id === ctxMenu.id);
+              if (!it) return null;
+              return (
+                <>
+                  <button
+                    className="stash-ctx-item"
+                    onClick={() => {
+                      setCtxMenu(null);
+                      void doTranslate(it);
+                    }}
+                  >
+                    <Languages size={14} />
+                    翻译
+                  </button>
+                  <button
+                    className="stash-ctx-item"
+                    onClick={() => {
+                      setCtxMenu(null);
+                      void api
+                        .stashCopyMany([it.id])
+                        .then(() => push("已复制到剪贴板"))
+                        .catch((e) => push(String(e), "err"));
+                    }}
+                  >
+                    <Copy size={14} />
+                    复制
+                  </button>
+                  <button
+                    className="stash-ctx-item"
+                    onClick={() => {
+                      setCtxMenu(null);
+                      void api
+                        .openStashEditor(it.id)
+                        .catch((e) => push(String(e), "err"));
+                    }}
+                  >
+                    <Pencil size={14} />
+                    编辑
+                  </button>
+                  <button
+                    className="stash-ctx-item danger"
+                    onClick={() => {
+                      setCtxMenu(null);
+                      void remove(it.id);
+                    }}
+                  >
+                    <Trash2 size={14} />
+                    删除
+                  </button>
+                </>
+              );
+            })()}
+          </div>
+        </>
       )}
 
       {gpop && (

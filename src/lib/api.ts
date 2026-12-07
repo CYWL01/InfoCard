@@ -1,5 +1,6 @@
 import { invoke, convertFileSrc } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import type { TransSegment } from "../types";
 import type {
   CardList,
   ClipboardEntry,
@@ -288,6 +289,27 @@ export const api = {
   /** 截图原图落盘到缓存目录，返回可持久化路径（供刷新源图使用） */
   saveOcrSourceImage: (dataUrl: string) => invoke<string>("save_ocr_source_image", { data_url: dataUrl }),
   ocrVlmStatus: () => invoke<boolean>("ocr_vlm_status"),
+  /** OCR 组件是否装齐（运行时 + 选定的一套模型），用于设置页区分「未加载」与「未安装」 */
+  ocrVlmFilesReady: () => invoke<boolean>("ocr_vlm_files_ready"),
+  /** 「模型」分区用的完整 OCR 模型状态 */
+  ocrVlmInfo: () =>
+    invoke<{
+      runtime_ready: boolean;
+      files_ready: boolean;
+      running: boolean;
+      builtin: boolean;
+      model: string;
+      model_path: string;
+      mmproj: string;
+      mmproj_path: string;
+      model_mb: number;
+      fallback: boolean;
+    }>("ocr_vlm_info"),
+  /** 指定自定义 OCR 模型（主权重 + mmproj 必须成对） */
+  ocrVlmSetModel: (model: string, mmproj: string) =>
+    invoke<void>("ocr_vlm_set_model", { model, mmproj }),
+  ocrVlmClearModel: () => invoke<void>("ocr_vlm_clear_model"),
+  ocrVlmUnload: () => invoke<void>("ocr_vlm_unload").catch(() => {}),
   ocrVlmCancel: () => invoke<void>("ocr_vlm_cancel").catch(() => {}),
   /** 智能整理组件状态（是否已选模型 / 引擎是否在跑） */
   textAiStatus: () =>
@@ -301,6 +323,127 @@ export const api = {
   textAiStructurize: (text: string) =>
     invoke<string>("text_ai_structurize", { text }),
   textAiUnload: () => invoke<void>("text_ai_unload").catch(() => {}),
+  /** 翻译（本地模型，中英双向；target 不传 = 自动判向）
+   *  返回按段结构：原文与译文逐段对应，前端据此切换与重翻，不再靠整段字符串对齐 */
+  translateText: (text: string, target?: "auto" | "zh" | "en") =>
+    invoke<{
+      text: string;
+      chunks: number;
+      target: string;
+      failed: number[];
+      segments: TransSegment[];
+    }>("translate_text", {
+      text,
+      target: target && target !== "auto" ? target : null,
+    }),
+  /** 结构化翻译：只翻文字单元，文档结构（表格行列/合并/列宽/样式）原样保留 */
+  translateUnits: (units: { id: string; text: string; ctx?: string }[], target?: "auto" | "zh" | "en") =>
+    invoke<{
+      units: { id: string; text: string; status: string }[];
+      target: string;
+      failed: string[];
+    }>("translate_units", {
+      units,
+      target: target && target !== "auto" ? target : null,
+    }),
+  /** 术语表（数据目录下的 glossary.txt） */
+  translateGlossaryInfo: () =>
+    invoke<{ path: string; lines: number; mtime: number; exists: boolean }>(
+      "translate_glossary_info",
+    ),
+  translateGlossaryOpen: () => invoke<void>("translate_glossary_open"),
+  translateGlossaryReload: () =>
+    invoke<{ path: string; lines: number; mtime: number; exists: boolean }>(
+      "translate_glossary_reload",
+    ),
+  translateGlossaryReset: () =>
+    invoke<{ path: string; lines: number; mtime: number; exists: boolean }>(
+      "translate_glossary_reset",
+    ),
+  /** 导入本地 GGUF 当翻译模型（结构校验 + 三句试译；force=true 强制启用） */
+  textAiImportModel: (path: string, force = false) =>
+    invoke<{
+      ok: boolean;
+      chat_template: boolean;
+      name: string;
+      size_mb: number;
+      items: { src: string; out: string; ok: boolean; note: string }[];
+      reason: string;
+      applied: boolean;
+    }>("text_ai_import_model", { path, force }),
+  /** 只重翻指定的文档单元 */
+  translateRetryUnits: (
+    units: { id: string; text: string }[],
+    ids: string[],
+    target?: "zh" | "en",
+  ) =>
+    invoke<{
+      units: { id: string; text: string; status: string }[];
+      target: string;
+      failed: string[];
+    }>("translate_retry_units", { units, ids, target: target ?? null }),
+  /** 只重翻指定的段号（1 起） */  translateRetrySegments: (
+    segments: TransSegment[],
+    indices: number[],
+    target?: "zh" | "en",
+  ) =>
+    invoke<{
+      text: string;
+      chunks: number;
+      target: string;
+      failed: number[];
+      segments: TransSegment[];
+    }>("translate_retry_segments", { segments, indices, target: target ?? null }),
+  /** 预热：打开编辑器时后台加载模型，点翻译不用再等冷启动 */
+  translatePrewarm: () => invoke<void>("translate_prewarm").catch(() => {}),
+  /** 推理后端：现在用显卡还是 CPU、为什么这么选 */
+  engineInfo: () =>
+    invoke<{
+      backend: "vulkan" | "cpu";
+      device: string;
+      reason: string;
+      runtime_gpu: boolean;
+      force_cpu: boolean;
+      devices: { id: string; name: string; free_mb: number; discrete: boolean }[];
+    }>("engine_info"),
+  engineSetForceCpu: (force: boolean) => invoke<void>("engine_set_force_cpu", { force }),
+  engineRedetect: () => invoke<void>("engine_redetect"),
+  /** 可选模型清单（内置 / 可下载） */
+  modelCatalog: () =>
+    invoke<
+      {
+        id: string;
+        name: string;
+        params: string;
+        quant: string;
+        file: string;
+        size_mb: number;
+        note: string;
+        source: string;
+        mirror: string;
+        downloaded: boolean;
+        active: boolean;
+        bundled: boolean;
+        path: string;
+      }[]
+    >("model_catalog"),
+  /** 下载（魔搭镜像，断点续传）；返回本地路径 */
+  modelDownload: (id: string) => invoke<string>("model_download", { id }),
+  modelDownloadCancel: () => invoke<void>("model_download_cancel").catch(() => {}),
+  modelDownloadState: () => invoke<string | null>("model_download_state").catch(() => null),
+  /** 切换到某个模型（会自动卸载旧引擎） */
+  modelUse: (id: string) => invoke<void>("model_use", { id }),
+  modelRemove: (id: string) => invoke<void>("model_remove", { id }),
+  /** 取消正在排队/进行的翻译（当前块结束后生效） */
+  translateCancel: () => invoke<void>("translate_cancel").catch(() => {}),
+  /** 把一段文本送进编辑器并立即翻译（图片/截图需先 OCR 拿到文本） */
+  editorTranslateText: (text: string, target?: "auto" | "zh" | "en") =>
+    invoke<void>("editor_translate_text", {
+      text,
+      target: target && target !== "auto" ? target : null,
+    }),
+  /** 编辑器取走待翻译文本（读取即清空） */
+  editorTakeTranslate: () => invoke<string | null>("editor_take_translate"),
   ocrCopyText: (text: string) => invoke<void>("ocr_copy_text", { text }),
   /** 按格式写剪贴板：plain 纯文本 / html 富文本（表格自动分列） */
   ocrCopyRich: (plain: string, html: string) =>

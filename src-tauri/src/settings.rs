@@ -28,6 +28,18 @@ pub struct Settings {
     /// 智能整理所用本地小模型（GGUF 绝对路径，空 = 未安装组件）
     #[serde(default)]
     pub text_ai_model: String,
+    /// OCR 自定义主模型（GGUF 绝对路径，空 = 用随包内置）
+    #[serde(default)]
+    pub ocr_vlm_model: String,
+    /// OCR 自定义视觉投影 mmproj（GGUF 绝对路径，必须与主模型成对）
+    #[serde(default)]
+    pub ocr_vlm_mmproj: String,
+    /// 强制只用 CPU 推理（默认关闭：有独显就自动上显卡）
+    #[serde(default)]
+    pub engine_force_cpu: bool,
+    /// 自定义术语表：每行 `原文=译法`，翻译时作为强约束下发
+    #[serde(default)]
+    pub translate_glossary: String,
     #[serde(default)]
     pub data_migrated: bool,
     /// 截图热键，如 Alt+Q
@@ -157,6 +169,10 @@ impl Default for Settings {
             winv_prev: None,
             ocr_lang: default_ocr_lang(),
             text_ai_model: String::new(),
+            ocr_vlm_model: String::new(),
+            ocr_vlm_mmproj: String::new(),
+            engine_force_cpu: false,
+            translate_glossary: String::new(),
             data_migrated: false,
             shot_shortcut: default_shot_shortcut(),
             shot_shortcut_enabled: true,
@@ -194,6 +210,14 @@ fn path() -> PathBuf {
 /// setup 中调用：指定 settings.json 位置
 pub fn init_path(p: PathBuf) {
     let _ = PATH.set(p);
+}
+
+/// 数据目录（settings.json 所在目录）：术语表等外置文件都放这里
+pub fn dir() -> PathBuf {
+    path()
+        .parent()
+        .map(|p| p.to_path_buf())
+        .unwrap_or_else(std::env::temp_dir)
 }
 
 /// 读取设置（文件缺失/损坏 → 默认值）

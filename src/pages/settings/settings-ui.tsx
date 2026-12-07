@@ -13,6 +13,8 @@ export type SectionId =
   | "st-clipboard"
   | "st-stash"
   | "st-ocr"
+  | "st-translate"
+  | "st-model"
   | "st-watermark"
   | "st-shortcuts"
   | "st-data"
@@ -25,7 +27,9 @@ export const SECTION_NAV: ReadonlyArray<readonly [SectionId, string]> = [
   ["st-bg", "背景"],
   ["st-clipboard", "剪贴板"],
   ["st-stash", "资料区"],
-  ["st-ocr", "文字识别"],
+  ["st-ocr", "OCR识别"],
+  ["st-translate", "翻译"],
+  ["st-model", "模型"],
   ["st-watermark", "水印资源"],
   ["st-shortcuts", "快捷键"],
   ["st-data", "数据目录"],
@@ -52,7 +56,9 @@ export const SECTION_GROUPS: ReadonlyArray<{
   {
     title: "功能",
     items: [
-      ["st-ocr", "文字识别"],
+      ["st-ocr", "OCR识别"],
+  ["st-translate", "翻译"],
+  ["st-model", "模型"],
       ["st-watermark", "水印资源"],
       ["st-shortcuts", "快捷键"],
     ],
@@ -69,16 +75,27 @@ export const SECTION_GROUPS: ReadonlyArray<{
 
 export function SettingSection({
   id,
+  title,
+  desc,
+  active = false,
   children,
 }: {
   id: SectionId;
   /** 保留参数供后续需要时使用；内容区不再渲染任何标题 */
   title?: string;
   desc?: string;
+  /** 当前选中的分区：由设置页按 activeSection 传入，CSS 据此只显示一个分区 */
+  active?: boolean;
   children: ReactNode;
 }) {
   return (
-    <section className="st-section" id={id}>
+    <section className={`st-section${active ? " is-active" : ""}`} id={id}>
+      {title && (
+        <div className="st-section-head">
+          <div className="st-section-title">{title}</div>
+          {desc && <div className="st-section-desc">{desc}</div>}
+        </div>
+      )}
       {children}
     </section>
   );
@@ -409,3 +426,5 @@ export function DangerRow({
     </Row>
   );
 }
+
+

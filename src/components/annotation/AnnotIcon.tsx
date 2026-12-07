@@ -15,6 +15,7 @@ export type AnnotIconName =
   | "mosaic"
   | "watermark"
   | "ocr"
+  | "translate"
   | "undo"
   | "redo"
   | "check"
@@ -84,6 +85,14 @@ export default function AnnotIcon({
         <>
           <path d="M5 4h11l3 3v13H5z" />
           <path d="M8 10h8M8 13h8M8 16h5" />
+        </>
+      )}
+      {name === "translate" && (
+        <>
+          <path d="M4 5h8M8 5v1.5c0 3-1.8 5.5-4 7" />
+          <path d="M6.5 9.5c.9 2 2.6 3.6 4.5 4.5" />
+          <path d="M13 20l4-10 4 10" />
+          <path d="M14.4 17h5.2" />
         </>
       )}
       {name === "undo" && (

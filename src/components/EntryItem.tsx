@@ -19,6 +19,7 @@ import {
   Eye,
   EyeOff,
   ScanText,
+  Languages,
   Envelope,
   Phone,
   X,
@@ -441,6 +442,41 @@ function EntryItemInner({ entry, q }: Props) {
     }
   };
 
+  /** 翻译：文本类直送编辑器；图片类先 OCR（优先吃缓存）再送 */
+  const doTranslate = async () => {
+    try {
+      let text = "";
+      if (entry.kind === "image") {
+        if (!entry.image_path) {
+          push("图片路径缺失，无法翻译", "err");
+          return;
+        }
+        const sourceRef = { kind: "path" as const, value: entry.image_path };
+        const cacheKey = await vlmCacheKey(sourceRef, "faithful");
+        const cached = await readCache(cacheKey);
+        if (cached && isUsableDoc(cached)) text = cached.doc?.text ?? "";
+        if (!text.trim()) {
+          push(t("ocrRunning"));
+          const doc = await api.ocrVlmRecognize(entry.image_path, "faithful", crypto.randomUUID());
+          text = doc.text ?? "";
+        }
+        if (!text.trim()) {
+          push("未识别到文字，无法翻译", "err");
+          return;
+        }
+      } else {
+        text = (await api.getEntryText(entry.id)) ?? "";
+      }
+      if (!text.trim()) {
+        push("没有可翻译的内容", "err");
+        return;
+      }
+      await api.editorTranslateText(text);
+    } catch (e) {
+      push(String(e).replace(/^Error:\s*/, ""), "err");
+    }
+  };
+
   const onDropMenu = () => {
     if (entry.kind === "file") return; // use menu
     void doPaste("paste");
@@ -603,6 +639,15 @@ function EntryItemInner({ entry, q }: Props) {
             >
               <Folder size={16} />
             </button>
+            {entry.kind !== "file" && (
+              <button
+                className="icon-btn"
+                title="翻译（本地模型，中英互译，仅供参考）"
+                onClick={() => void doTranslate()}
+              >
+                <Languages size={16} />
+              </button>
+            )}
             <button className="icon-btn del" title={t("delete")} onClick={() => void doDelete()}>
               <Trash2 size={16} />
             </button>

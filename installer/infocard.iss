@@ -32,6 +32,8 @@ UninstallDisplayName={#AppName}
 Compression=lzma2/max
 SolidCompression=no
 WizardStyle=modern
+; 单语言安装包，不弹语言选择页
+ShowLanguageDialog=no
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 PrivilegesRequired=admin
@@ -39,10 +41,13 @@ UsePreviousAppDir=yes
 CloseApplications=yes
 RestartApplications=no
 AllowNoIcons=yes
+; 安装向导左栏 / 右上角换成 InfoCard 品牌图（由 scripts/make-wizard-images.ps1 生成）
+WizardImageFile=wizard-large.bmp
+WizardSmallImageFile=wizard-small.bmp
 
 [Languages]
+; 只有简体中文，安装向导不再询问语言
 Name: "zh"; MessagesFile: "compiler:Languages\ChineseSimplified.isl"
-Name: "en"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
 Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: "附加任务："; Flags: unchecked
@@ -69,6 +74,8 @@ Name: "{group}\卸载 {#AppName}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: desktopicon
 
 [Run]
+; 完成页默认勾选「打开使用说明」，再启动主程序
+Filename: "{app}\infocard-guide.html"; Description: "打开使用说明"; Flags: shellexec nowait postinstall skipifsilent
 Filename: "{app}\{#AppExe}"; Description: "立即启动 {#AppName}"; Flags: nowait postinstall skipifsilent
 
 [UninstallDelete]

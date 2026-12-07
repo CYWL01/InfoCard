@@ -13,6 +13,9 @@ export type Surface = "glass" | "solid";
 
 const KEY = "ic_surface_mode";
 
+/** 全新安装标记：安装后第一次启动时写入，用于「首次切到玻璃才换成藕荷」这类一次性引导 */
+export const FRESH_INSTALL_KEY = "ic_fresh_install";
+
 /** 全新安装默认实色 solid；已保存过的值原样尊重（老用户玻璃偏好不丢失）。 */
 export function resolveInitialSurface(): Surface {
   try {
@@ -20,6 +23,7 @@ export function resolveInitialSurface(): Surface {
     if (saved === "solid" || saved === "glass") return saved;
     // 无历史值 → 新安装，落库为实色
     localStorage.setItem(KEY, "solid");
+    localStorage.setItem(FRESH_INSTALL_KEY, "1");
     return "solid";
   } catch {
     return "solid";

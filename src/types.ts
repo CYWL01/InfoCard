@@ -75,6 +75,9 @@ export interface Settings {
   ocr_lang: string;
   /** 智能整理所用本地 GGUF 模型路径（空 = 未安装组件） */
   text_ai_model?: string;
+  /** OCR 自定义主模型 / 视觉投影（空 = 用随包内置） */
+  ocr_vlm_model?: string;
+  ocr_vlm_mmproj?: string;
   autostart: boolean;
   /** 默认水印资源 id（截图与贴图共用；空字符串 = 内置 InfoCard） */
   default_watermark_id: string;
@@ -414,3 +417,12 @@ export interface OcrPayload {
 
 /** 投递载荷联合类型：旧 OcrDoc / 新包装结构 */
 export type OcrDelivery = OcrDoc | OcrPayload;
+/** 一段原文对应的译文。`cont` = 该段是上一段的续写（长段被切开），拼接时用空行还是换行 */
+export interface TransSegment {
+  i: number;
+  src: string;
+  trans: string;
+  /** ok 正常 / echo 模型原样返回 / failed 失败 / cancelled 用户取消 */
+  status: "ok" | "echo" | "failed" | "cancelled";
+  cont: boolean;
+}

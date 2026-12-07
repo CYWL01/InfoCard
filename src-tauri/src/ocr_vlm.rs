@@ -32,6 +32,12 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 static SERVER: OnceLock<Mutex<Option<Child>>> = OnceLock::new();
 static IN_FLIGHT: AtomicBool = AtomicBool::new(false);
 static CANCEL: AtomicBool = AtomicBool::new(false);
+/// 自定义模型启动失败后已回退内置（设置页据此提示「已回退内置」）
+static CUSTOM_FALLBACK: AtomicBool = AtomicBool::new(false);
+
+/// 内置模型文件名（随包分发）
+const BUNDLED_MODEL: &str = "Xiaomi-OCR-0.Q4_K_M.gguf";
+const BUNDLED_MMPROJ: &str = "Xiaomi-OCR-0.mmproj-bf16.gguf";
 
 fn server_slot() -> &'static Mutex<Option<Child>> {
     SERVER.get_or_init(|| Mutex::new(None))
@@ -88,9 +94,8 @@ fn emit(
     );
 }
 
-/// 定位 vlm 资源目录：优先随包资源目录，其次 exe 同目录，最后开发期部署目录。
-fn locate_vlm(app: &tauri::AppHandle) -> Result<PathBuf, String> {
-    let model_rel = PathBuf::from("models").join("Xiaomi-OCR-0.Q4_K_M.gguf");
+/// 定位 vlm 运行时目录：只要含 `bin/llama-server.exe` 即可（模型可以是自定义的）。
+fn locate_vlm_runtime(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     let mut candidates = Vec::new();
     if let Ok(dir) = app.path().resource_dir() {
         candidates.push(dir.join("vlm"));
@@ -103,11 +108,41 @@ fn locate_vlm(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     }
     candidates.push(PathBuf::from(r"C:\InfoCard\vlm"));
     for c in candidates {
-        if c.join(&model_rel).exists() {
+        if c.join("bin").join("llama-server.exe").is_file() {
             return Ok(c);
         }
     }
-    Err("OCR 模型组件未安装，请重新运行安装包并勾选 OCR 组件".to_string())
+    Err("OCR 推理运行时缺失，请重新运行安装包安装完整版".to_string())
+}
+
+/// 用户自定义的 OCR 模型对：(主权重, 视觉投影)。两项都必须是存在的文件才算数。
+fn custom_model_pair() -> Option<(PathBuf, PathBuf)> {
+    let s = crate::settings::load();
+    let m = s.ocr_vlm_model.trim();
+    let p = s.ocr_vlm_mmproj.trim();
+    if m.is_empty() || p.is_empty() {
+        return None;
+    }
+    let mp = PathBuf::from(m);
+    let pp = PathBuf::from(p);
+    if mp.is_file() && pp.is_file() {
+        Some((mp, pp))
+    } else {
+        None
+    }
+}
+
+/// 选定本次要启动的模型：自定义优先，否则内置。
+/// （`app` 保留参数位：内置模型的定位将来可能从资源目录扩展到其它位置）
+fn resolve_models(_app: &tauri::AppHandle, root: &PathBuf) -> (PathBuf, PathBuf, bool) {
+    if let Some((m, p)) = custom_model_pair() {
+        return (m, p, false);
+    }
+    (
+        root.join("models").join(BUNDLED_MODEL),
+        root.join("models").join(BUNDLED_MMPROJ),
+        true,
+    )
 }
 
 fn health() -> bool {
@@ -122,18 +157,42 @@ fn health() -> bool {
 }
 
 /// 确保 server 就绪：健康则复用，否则（重）启动并轮询端口。
+/// 自定义模型启动失败时自动回退内置模型，保证功能始终可用。
 fn ensure_server(app: &tauri::AppHandle) -> Result<(), String> {
     if health() {
         return Ok(());
     }
-    let root = locate_vlm(app)?;
+    let root = locate_vlm_runtime(app)?;
     let bin = root.join("bin").join("llama-server.exe");
-    let model = root.join("models").join("Xiaomi-OCR-0.Q4_K_M.gguf");
-    let mmproj = root.join("models").join("Xiaomi-OCR-0.mmproj-bf16.gguf");
-    if !bin.exists() || !model.exists() || !mmproj.exists() {
-        return Err("OCR 组件文件不完整，请重新安装".to_string());
+    let (model, mmproj, builtin) = resolve_models(app, &root);
+    if !model.is_file() || !mmproj.is_file() {
+        return Err("OCR 模型文件缺失：请在「设置 → 模型」里更换模型或重新安装".to_string());
     }
+    match spawn_and_wait(app, &root, &bin, &model, &mmproj) {
+        Ok(()) => Ok(()),
+        Err(e) if !builtin => {
+            // 自定义模型起不来：回退内置，并把原因留在日志里
+            crate::log::log(&format!("[vlm] custom model failed: {e}; fallback to bundled"));
+            CUSTOM_FALLBACK.store(true, Ordering::SeqCst);
+            let m = root.join("models").join(BUNDLED_MODEL);
+            let p = root.join("models").join(BUNDLED_MMPROJ);
+            if !m.is_file() || !p.is_file() {
+                return Err(format!("{e}（内置模型也不完整，请重新安装）"));
+            }
+            spawn_and_wait(app, &root, &bin, &m, &p)
+                .map_err(|e2| format!("自定义模型启动失败（{e}），回退内置也失败：{e2}"))
+        }
+        Err(e) => Err(e),
+    }
+}
 
+fn spawn_and_wait(
+    _app: &tauri::AppHandle,
+    root: &PathBuf,
+    bin: &PathBuf,
+    model: &PathBuf,
+    mmproj: &PathBuf,
+) -> Result<(), String> {
     let mut slot = server_slot()
         .lock()
         .map_err(|e| format!("OCR 引擎状态异常: {e}"))?;
@@ -144,21 +203,30 @@ fn ensure_server(app: &tauri::AppHandle) -> Result<(), String> {
     }
     *slot = None;
 
-    let mut cmd = Command::new(&bin);
+    let mut cmd = Command::new(bin);
     cmd.arg("-m")
-        .arg(&model)
+        .arg(model)
         .arg("--mmproj")
-        .arg(&mmproj)
+        .arg(mmproj)
         .arg("-t")
         .arg("8")
         .arg("-c")
-        .arg("4096")
-        .arg("--no-mmproj-offload")
-        .arg("--port")
+        .arg("4096");
+    // 有独显就走 Vulkan 加速（视觉塔一起上卡）；纯 CPU 时保持原来的 mmproj 不上卡
+    let force_cpu = crate::settings::load().engine_force_cpu;
+    let accel = crate::engine::launch_args(bin, force_cpu);
+    let on_gpu = accel.iter().any(|a| a == "99");
+    if !on_gpu {
+        cmd.arg("--no-mmproj-offload");
+    }
+    for a in &accel {
+        cmd.arg(a);
+    }
+    cmd.arg("--port")
         .arg(PORT.to_string())
         .arg("--host")
         .arg(HOST)
-        .current_dir(bin.parent().unwrap_or(&root))
+        .current_dir(bin.parent().unwrap_or(root))
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
@@ -172,6 +240,7 @@ fn ensure_server(app: &tauri::AppHandle) -> Result<(), String> {
 
     let started = Instant::now();
     while started.elapsed() < STARTUP_TIMEOUT {
+        // 启动等待期间用户可能已经取消，别把取消当成启动失败
         if check_cancel().is_err() {
             return Err("OCR 识别已取消".to_string());
         }
@@ -184,7 +253,13 @@ fn ensure_server(app: &tauri::AppHandle) -> Result<(), String> {
         }
         std::thread::sleep(Duration::from_millis(250));
     }
-    Err("OCR 引擎启动超时，请稍后重试".to_string())
+    // 超时：杀掉这次起的进程，交给上层决定回退还是报错
+    if let Some(child) = slot.as_mut() {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+    *slot = None;
+    Err("OCR 引擎启动超时（模型可能与该运行时版本不匹配）".to_string())
 }
 
 /// 去掉近白边并按 2 倍放大（小图/公式截图专用），降低小字号与抗锯齿导致的 VLM 误识别。
@@ -435,6 +510,128 @@ pub fn shutdown() {
 #[tauri::command]
 pub fn ocr_vlm_status() -> bool {
     health()
+}
+
+/// OCR 组件是否「已就位」：运行时 + 选定的一套模型都在，才算装齐。
+/// `ocr_vlm_status` 只回答「进程在不在跑」，模型缺失时它也是 false，
+/// 设置页要区分「未加载」和「未安装」，必须看文件。
+#[tauri::command]
+pub fn ocr_vlm_files_ready(app: tauri::AppHandle) -> bool {
+    let Ok(root) = locate_vlm_runtime(&app) else {
+        return false;
+    };
+    let (m, p, _) = resolve_models(&app, &root);
+    m.is_file() && p.is_file()
+}
+
+/// 设置页「模型」分区用的完整状态。
+#[derive(serde::Serialize)]
+pub struct OcrModelInfo {
+    /// 运行时是否完整（bin/llama-server.exe）
+    pub runtime_ready: bool,
+    /// 模型文件是否就位
+    pub files_ready: bool,
+    /// 引擎进程是否在跑（= 已载入内存）
+    pub running: bool,
+    /// true = 用随包内置模型；false = 用户自定义
+    pub builtin: bool,
+    /// 当前生效的主模型（文件名，自定义时为绝对路径的文件名）
+    pub model: String,
+    /// 主模型绝对路径（自定义时前端需要回显）
+    pub model_path: String,
+    /// 视觉投影文件名
+    pub mmproj: String,
+    pub mmproj_path: String,
+    /// 主模型大小（MB）
+    pub model_mb: u64,
+    /// 自定义模型启动失败后已回退内置
+    pub fallback: bool,
+}
+
+#[tauri::command]
+pub fn ocr_vlm_info(app: tauri::AppHandle) -> OcrModelInfo {
+    let root = locate_vlm_runtime(&app).ok();
+    let runtime_ready = root.is_some();
+    let (m, p, builtin) = match &root {
+        Some(r) => resolve_models(&app, r),
+        None => (PathBuf::new(), PathBuf::new(), true),
+    };
+    let name_of = |x: &PathBuf| {
+        x.file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    };
+    OcrModelInfo {
+        runtime_ready,
+        files_ready: m.is_file() && p.is_file(),
+        running: health(),
+        builtin,
+        model: name_of(&m),
+        model_path: if builtin { String::new() } else { m.to_string_lossy().into_owned() },
+        mmproj: name_of(&p),
+        mmproj_path: if builtin { String::new() } else { p.to_string_lossy().into_owned() },
+        model_mb: std::fs::metadata(&m).map(|x| x.len() / (1024 * 1024)).unwrap_or(0),
+        fallback: CUSTOM_FALLBACK.load(Ordering::SeqCst),
+    }
+}
+
+/// 指定自定义 OCR 模型（主权重 + 视觉投影，必须两个都给）。
+#[tauri::command]
+pub fn ocr_vlm_set_model(model: String, mmproj: String) -> Result<(), String> {
+    let m = model.trim().to_string();
+    let p = mmproj.trim().to_string();
+    if m.is_empty() || p.is_empty() {
+        return Err("需要同时选择主模型与视觉投影（mmproj）两个文件".to_string());
+    }
+    for (path, label) in [(&m, "主模型"), (&p, "视觉投影")] {
+        let pb = PathBuf::from(path);
+        if !pb.is_file() {
+            return Err(format!("{label}文件不存在：{path}"));
+        }
+        let ext = pb
+            .extension()
+            .map(|e| e.to_string_lossy().to_lowercase())
+            .unwrap_or_default();
+        if ext != "gguf" {
+            return Err(format!("{label}必须是 .gguf 文件"));
+        }
+    }
+    let mut s = crate::settings::load();
+    s.ocr_vlm_model = m;
+    s.ocr_vlm_mmproj = p;
+    crate::settings::save(&s)?;
+    CUSTOM_FALLBACK.store(false, Ordering::SeqCst);
+    let _ = shutdown_server();
+    Ok(())
+}
+
+/// 恢复内置 OCR 模型。
+#[tauri::command]
+pub fn ocr_vlm_clear_model() -> Result<(), String> {
+    let mut s = crate::settings::load();
+    s.ocr_vlm_model.clear();
+    s.ocr_vlm_mmproj.clear();
+    crate::settings::save(&s)?;
+    CUSTOM_FALLBACK.store(false, Ordering::SeqCst);
+    let _ = shutdown_server();
+    Ok(())
+}
+
+/// 卸载 OCR 引擎（释放内存），设置页手动触发。
+#[tauri::command]
+pub fn ocr_vlm_unload() -> Result<(), String> {
+    shutdown_server()
+}
+
+fn shutdown_server() -> Result<(), String> {
+    if let Ok(mut slot) = server_slot().lock() {
+        if let Some(child) = slot.as_mut() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        *slot = None;
+    }
+    Ok(())
 }
 
 /// 把文本写入系统剪贴板（结果窗口「复制」用，避开前端 clipboard 插件依赖）。

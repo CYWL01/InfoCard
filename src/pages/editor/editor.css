@@ -239,8 +239,24 @@ html[data-theme] .ee-export-menu {
   background: color-mix(in srgb, var(--accent) 18%, transparent);
   transition: width 0.3s ease;
 }
-.ee-progress-label {
-  position: relative;
+.ee-progress-cancel {
+  position: absolute;
+  top: 3px;
+  right: 6px;
+  height: 20px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text-2);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+.ee-progress-cancel:hover {
+  color: var(--text-1);
+  border-color: var(--accent);
+}
+.ee-progress-label {  position: relative;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -820,3 +836,89 @@ html[data-theme] .ee-export-menu {
   transition: transform .12s ease-out; user-select: none; -webkit-user-drag: none;
   box-shadow: 0 8px 28px -12px rgba(0,0,0,.7); border-radius: 4px;
 }
+
+/* ---------- 翻译（2026-12）：标题栏原文/译文切换 + 底栏免责提示 ---------- */
+.ee-trans-switch {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+  border-radius: var(--ds-radius-control);
+  background: transparent;
+}
+.ee-trans-switch button {
+  min-width: 40px;
+  height: 24px;
+  font-size: 12px;
+}
+.ee-trans-btn.on { color: var(--accent); }
+.ee-kind-trans {
+  color: var(--accent-text, #fff);
+  background: var(--accent);
+}
+.ee-trans-progress .ee-progress-bar {
+  background: color-mix(in srgb, var(--accent) 26%, transparent);
+}
+.ee-trans-hint {
+  color: var(--text-3);
+  font-size: 11.5px;
+  padding: 1px 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+/* 翻译方向：自动 / 中→英 / 英→中，常驻在标题栏，判错时一点就能纠正 */
+.ee-trans-dir {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: var(--ds-radius-control);
+}
+.ee-trans-dir button {
+  min-width: 34px;
+  height: 24px;
+  padding: 0 7px;
+  font-size: 12px;
+  color: var(--text-2);
+  background: transparent;
+  border: 0;
+  border-radius: calc(var(--ds-radius-control) - 2px);
+  cursor: pointer;
+}
+.ee-trans-dir button:hover { background: var(--hover); }
+.ee-trans-dir button.on {
+  color: var(--accent-text, #fff);
+  background: var(--accent);
+}
+/* 未译出的段落：给段号，点一下只重翻这一段 */
+.ee-trans-bad {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 6px 12px;
+  font-size: 12px;
+  color: var(--text-2);
+  border-bottom: 1px solid var(--border);
+  background: color-mix(in srgb, var(--warn, #d97706) 8%, transparent);
+}
+.ee-trans-bad button {
+  height: 22px;
+  padding: 0 8px;
+  font-size: 12px;
+  color: var(--text-1);
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  cursor: pointer;
+}
+.ee-trans-bad button:hover { border-color: var(--accent); color: var(--accent); }
+.ee-trans-bad-all { color: var(--accent) !important; }

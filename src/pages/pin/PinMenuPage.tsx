@@ -135,6 +135,9 @@ export default function PinMenuPage() {
         <button type="button" role="menuitem" onClick={() => dispatch("ocr-open")}>
           OCR 识别
         </button>
+        <button type="button" role="menuitem" onClick={() => dispatch("translate")}>
+          翻译
+        </button>
         <div className="pin-menu-sep" />
         <div className="pin-menu-head">
           透明度

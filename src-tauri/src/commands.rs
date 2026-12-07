@@ -2450,6 +2450,50 @@ pub fn editor_take_target() -> Option<i64> {
     if id != 0 { Some(id) } else { None }
 }
 
+/// 待翻译文本（跨窗口投递）：JSON { text, target }
+static EDITOR_TRANSLATE: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+/// 把一段文本送进编辑器窗口，并让编辑器立即开始翻译。
+/// 图片 / 截图 / OCR 结果的路径都先用各自的方式取到文本，再统一走这里。
+#[tauri::command]
+pub fn editor_translate_text(
+    state: State<AppState>,
+    text: String,
+    target: Option<String>,
+) -> Result<(), String> {
+    if text.trim().is_empty() {
+        return Err("没有可翻译的内容".to_string());
+    }
+    let payload =
+        serde_json::json!({ "text": text, "target": target.unwrap_or_default() }).to_string();
+    {
+        let mut slot = EDITOR_TRANSLATE.lock().map_err(|e| e.to_string())?;
+        *slot = Some(payload);
+    }
+    // 翻译载荷自带正文，不再按条目 id 加载，避免旧目标把内容覆盖掉
+    EDITOR_TARGET.store(0, std::sync::atomic::Ordering::SeqCst);
+    OVERLAY_VISIBLE.store(true, std::sync::atomic::Ordering::SeqCst);
+    let app = state.app_handle.lock().map_err(|e| e.to_string())?;
+    if let Some(h) = app.as_ref() {
+        use tauri::Manager;
+        if let Some(win) = h.get_webview_window("entry-editor") {
+            let _ = win.unminimize();
+            let _ = win.show();
+            let _ = win.set_focus();
+            let _ = h.emit_to("entry-editor", "editor-translate", ());
+        } else {
+            crate::log::log("[editor] entry-editor 窗口不存在（翻译投递失败）");
+        }
+    }
+    Ok(())
+}
+
+/// 编辑器取走待翻译文本（取走即清空）。
+#[tauri::command]
+pub fn editor_take_translate() -> Option<String> {
+    EDITOR_TRANSLATE.lock().ok().and_then(|mut g| g.take())
+}
+
 /// 资料夹「新建」：独立窗口（单实例，重复点只重新聚焦并重置草稿）
 #[tauri::command]
 pub fn open_stash_new(state: State<AppState>) -> Result<(), String> {

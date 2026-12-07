@@ -1,5 +1,7 @@
 mod commands;
 mod db;
+mod engine;
+mod model_store;
 mod models;
 mod autostart;
 mod clipboard;
@@ -492,6 +494,8 @@ pub fn run() {
                 let db_guard = db.lock().unwrap_or_else(|e| e.into_inner());
                 settings::init(&db_guard);
             }
+            // 术语表外置文件：缺了就生成一份（同时把旧设置里的自定义术语迁进来）
+            text_ai::glossary_ensure();
 
             // 图片重定位：幂等，每次启动执行（不依赖迁移标记 → 首启中断也能自愈）
             {
@@ -1108,6 +1112,26 @@ pub fn run() {
             text_ai::text_ai_set_model,
             text_ai::text_ai_structurize,
             text_ai::text_ai_unload,
+            text_ai::translate_text,
+            text_ai::translate_cancel,
+            text_ai::translate_retry_segments,
+            text_ai::translate_units,
+            text_ai::translate_retry_units,
+            text_ai::translate_glossary_info,
+            text_ai::translate_glossary_open,
+            text_ai::translate_glossary_reload,
+            text_ai::translate_glossary_reset,
+            text_ai::text_ai_import_model,
+            text_ai::translate_prewarm,
+            engine::engine_info,
+            engine::engine_set_force_cpu,
+            engine::engine_redetect,
+            model_store::model_catalog,
+            model_store::model_download,
+            model_store::model_download_cancel,
+            model_store::model_download_state,
+            model_store::model_use,
+            model_store::model_remove,
             commands::get_entries,
             commands::delete_entry,
             commands::favorite_entry,
@@ -1173,6 +1197,8 @@ pub fn run() {
             commands::open_stash_new,
             commands::close_stash_new,
             commands::editor_take_target,
+            commands::editor_translate_text,
+            commands::editor_take_translate,
             commands::close_entry_editor,
             commands::seed_test_entries,
             commands::show_main_window,
@@ -1243,6 +1269,11 @@ pub fn run() {
             ocr_common::save_export_file,
             ocr_vlm::ocr_vlm_recognize,
             ocr_vlm::ocr_vlm_status,
+            ocr_vlm::ocr_vlm_files_ready,
+            ocr_vlm::ocr_vlm_info,
+            ocr_vlm::ocr_vlm_set_model,
+            ocr_vlm::ocr_vlm_clear_model,
+            ocr_vlm::ocr_vlm_unload,
             ocr_vlm::ocr_vlm_cancel,
             ocr_vlm::ocr_copy_text,
             ocr_vlm::ocr_copy_rich,

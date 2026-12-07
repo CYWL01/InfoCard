@@ -586,6 +586,285 @@
   color: var(--accent, #2f8f6b);
   font-weight: 600;
 }
+/* 「模型」分区：卡片 = 上半信息 / 下半独立状态条 */
+.st-model-card {
+  border: 1px solid var(--border, #e2e8e4);
+  border-radius: var(--ds-radius-card, 12px);
+  background: var(--surface, #fff);
+  overflow: hidden;
+}
+.st-model-body {
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.st-model-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text-1, #222b26);
+}
+.st-model-quant {
+  font-size: 10.5px;
+  font-weight: 500;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--text-3, #91a29a) 16%, transparent);
+  color: var(--text-2, #52605a);
+}
+.st-model-scope {
+  font-size: 10.5px;
+  font-weight: 500;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--accent, #007aff) 14%, transparent);
+  color: var(--accent, #007aff);
+}
+.st-model-meta {
+  font-size: 12px;
+  line-height: 1.65;
+  color: var(--text-2, #52605a);
+}
+.st-model-links {
+  display: flex;
+  gap: 6px;
+  margin: 2px 0;
+}
+.st-model-links button {
+  padding: 3px 9px;
+  border: 1px solid var(--border, #e2e8e4);
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-2, #52605a);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+.st-model-links button:hover {
+  color: var(--accent, #007aff);
+  border-color: color-mix(in srgb, var(--accent, #007aff) 40%, transparent);
+}
+
+/* 状态条：与信息区视觉分离，颜色区分四态 */
+.st-model-status {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 9px 14px;
+  font-size: 12px;
+  border-top: 1px solid var(--border, #e2e8e4);
+  background: color-mix(in srgb, var(--text-3, #91a29a) 7%, transparent);
+}
+.st-model-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: 0 0 auto;
+  background: var(--text-3, #91a29a);
+}
+.st-model-status-text {
+  font-weight: 600;
+  color: var(--text-2, #52605a);
+}
+.st-model-status.is-running {
+  background: color-mix(in srgb, #22a06b 12%, transparent);
+}
+.st-model-status.is-running .st-model-dot { background: #22a06b; }
+.st-model-status.is-running .st-model-status-text { color: #1b7f54; }
+.st-model-status.is-idle {
+  background: color-mix(in srgb, #007aff 10%, transparent);
+}
+.st-model-status.is-idle .st-model-dot { background: #007aff; }
+.st-model-status.is-idle .st-model-status-text { color: #0060c8; }
+.st-model-status.is-missing .st-model-dot { background: #8e9a93; }
+.st-model-status.is-error {
+  background: color-mix(in srgb, #e5484d 12%, transparent);
+}
+.st-model-status.is-error .st-model-dot { background: #e5484d; }
+.st-model-status.is-error .st-model-status-text { color: #c0343a; }
+.st-model-actions {
+  margin-left: auto;
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.st-model-actions button {
+  padding: 4px 10px;
+  border: 1px solid var(--border, #e2e8e4);
+  border-radius: 7px;
+  background: var(--surface, #fff);
+  color: var(--text-1, #222b26);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+.st-model-actions button:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--accent, #007aff) 45%, transparent);
+  color: var(--accent, #007aff);
+}
+.st-model-actions button.ghost {
+  background: transparent;
+  color: var(--text-2, #52605a);
+}
+.st-model-actions button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.st-model-tag {
+  font-size: 11.5px;
+  padding: 2px 8px;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--accent, #007aff) 12%, transparent);
+  color: var(--accent, #007aff);
+}
+/* 分区里的「功能说明」块（只讲能干什么，不搬模型状态） */
+.st-func-notes {
+  padding: 10px 14px;
+  font-size: 12.5px;
+  line-height: 1.7;
+  color: var(--text-2, #52605a);
+}
+.st-func-notes p {
+  margin: 0 0 4px;
+}
+.st-func-notes .st-func-hint {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--text-3, #91a29a);
+}
+
+/* 翻译：能力与边界说明 */
+.st-trans-notes {
+  padding: 12px 14px;
+  border-radius: var(--ds-radius-card, 12px);
+  background: var(--surface, #fff);
+  border: 1px solid var(--border, #e2e8e4);
+  font-size: 12.5px;
+  line-height: 1.7;
+  color: var(--text-2, #52605a);
+}
+.st-trans-notes p {
+  margin: 0 0 4px;
+}
+.st-trans-notes p b {
+  color: var(--text-1, #222b26);
+  font-weight: 600;
+}
+.st-trans-notes ul {
+  margin: 0 0 10px;
+  padding-left: 18px;
+}
+.st-trans-notes li {
+  margin: 2px 0;
+}
+/* 翻译：术语表（数据目录下的 glossary.txt） */
+.st-glossary {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  padding: 12px 14px;
+  border-radius: var(--ds-radius-card, 12px);
+  background: var(--surface, #fff);
+  border: 1px solid var(--border, #e2e8e4);
+}
+.st-glossary-body {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.st-glossary-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.st-glossary-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-1, #222b26);
+}
+.st-glossary-badge {
+  padding: 0 8px;
+  height: 18px;
+  line-height: 18px;
+  border-radius: 999px;
+  background: var(--fill-2, #f2f5f3);
+  color: var(--text-3, #91a29a);
+  font-size: 11px;
+}
+.st-glossary-path {
+  margin-top: 4px;
+  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  font-size: 11.5px;
+  color: var(--text-3, #91a29a);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.st-glossary-tip {
+  margin: 8px 0 0;
+  font-size: 12.5px;
+  line-height: 1.7;
+  color: var(--text-2, #52605a);
+}
+.st-glossary-tip code {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--fill-2, #f2f5f3);
+  font-size: 12px;
+}
+.st-glossary-meta {
+  margin-top: 6px;
+  font-size: 11.5px;
+  color: var(--text-3, #91a29a);
+}
+.st-glossary-dot {
+  margin: 0 6px;
+}
+.st-glossary-actions {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+/* 术语表 / 模型导入 / 试译风险区的按钮：与模型版本行同一套视觉 */
+.st-glossary-actions button,
+.st-model-import-actions button,
+.st-model-probe-risk button {
+  padding: 4px 10px;
+  border: 1px solid var(--border, #e2e8e4);
+  border-radius: 7px;
+  background: var(--surface, #fff);
+  color: var(--text-1, #222b26);
+  font-size: 11.5px;
+  line-height: 1.5;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.st-glossary-actions button:hover:not(:disabled),
+.st-model-import-actions button:hover:not(:disabled),
+.st-model-probe-risk button:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--accent, #007aff) 45%, transparent);
+  color: var(--accent, #007aff);
+}
+.st-glossary-actions button.ghost,
+.st-model-import-actions button.ghost {
+  color: var(--text-2, #52605a);
+}
+.st-model-import-actions button.primary {
+  border-color: color-mix(in srgb, var(--accent, #007aff) 45%, transparent);
+  color: var(--accent, #007aff);
+}
+.st-glossary-actions button:disabled,
+.st-model-import-actions button:disabled,
+.st-model-probe-risk button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.st-trans-notes .st-trans-privacy {
+  margin: 0;
+  color: var(--text-3, #91a29a);
+}
 .st-ocr-links {
   display: flex;
   gap: 6px;
@@ -1291,19 +1570,11 @@ html[data-surface="solid"] .settings-window .st-titlebar {
    2026-12-02 设置页：分区独立显示 + 水印资源改版
    ========================================================= */
 
-/* 左侧点哪个分区，右侧只显示哪个（不再整页连续滚动） */
+/* 左侧点哪个分区，右侧只显示哪个（不再整页连续滚动）
+   2026-12 改为「按当前分区加 is-active 类」，不再维护 id 白名单——
+   以前漏一个 id 就会出现「点了分区但右边空白」（翻译/资料区就是这样漏掉的）。 */
 .settings-window .st-pane-inner > .st-section { display: none; }
-.settings-window .st-pane-inner[data-active="st-appearance"] > #st-appearance,
-.settings-window .st-pane-inner[data-active="st-bg"] > #st-bg,
-.settings-window .st-pane-inner[data-active="st-clipboard"] > #st-clipboard,
-.settings-window .st-pane-inner[data-active="st-ocr"] > #st-ocr,
-.settings-window .st-pane-inner[data-active="st-watermark"] > #st-watermark,
-.settings-window .st-pane-inner[data-active="st-shortcuts"] > #st-shortcuts,
-.settings-window .st-pane-inner[data-active="st-data"] > #st-data,
-.settings-window .st-pane-inner[data-active="st-maintenance"] > #st-maintenance,
-.settings-window .st-pane-inner[data-active="st-about"] > #st-about {
-  display: block;
-}
+.settings-window .st-pane-inner > .st-section.is-active { display: block; }
 .settings-window .st-pane-inner > .st-section { margin-bottom: 0; }
 
 /* 水印资源：添加区并入「资源列表」，列表改为卡片网格 */
@@ -2035,3 +2306,186 @@ html[data-theme][data-surface="solid"] .settings-window .st-wm-card.is-default {
   background: transparent;
   color: var(--text-3, #91a29a);
 }
+
+/* 模型分区：可选版本列表（内置 / 可下载升级档） */
+.st-model-versions {
+  margin-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+/* 导入本地模型 + 试译结果 */
+.st-model-import {
+  margin-top: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--border, #e2e8e4);
+  border-radius: var(--ds-radius-card, 12px);
+  background: var(--surface, #fff);
+}
+.st-model-import-head {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 12px;
+  line-height: 1.65;
+  color: var(--text-2, #52605a);
+}
+.st-model-import-head b {
+  font-size: 12.5px;
+  color: var(--text-1, #222b26);
+}
+.st-model-import-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+.st-model-import-path {
+  font-size: 11.5px;
+  color: var(--text-3, #91a29a);
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.st-model-probe {
+  margin-top: 10px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--fill-1, #fbfcfb);
+  border: 1px solid var(--border, #e2e8e4);
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--text-2, #52605a);
+}
+.st-model-probe.is-ok {
+  border-color: #b7e0c8;
+}
+.st-model-probe.is-bad {
+  border-color: #f0c9c3;
+}
+.st-model-probe-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+  color: var(--text-1, #222b26);
+}
+.st-model-probe-row {
+  display: flex;
+  gap: 6px;
+  padding: 3px 0;
+  border-top: 1px dashed var(--border, #e2e8e4);
+}
+.st-model-probe-row.is-bad .st-model-probe-mark {
+  color: #c0392b;
+}
+.st-model-probe-mark {
+  color: #2f9e6e;
+  flex: none;
+}
+.st-model-probe-src {
+  flex: 1 1 40%;
+  color: var(--text-3, #91a29a);
+}
+.st-model-probe-out {
+  flex: 1 1 60%;
+  color: var(--text-1, #222b26);
+}
+.st-model-probe-reason {
+  margin-top: 6px;
+  color: #b4453a;
+}
+.st-model-probe-risk {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--border, #e2e8e4);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  color: var(--text-2, #52605a);
+}
+.st-model-probe-risk button {
+  align-self: flex-start;
+}
+
+.st-model-ver {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--ds-radius-control);
+  background: transparent;
+}
+.st-model-ver.is-active {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+  background: color-mix(in srgb, var(--accent) 6%, transparent);
+}
+.st-model-ver-main { flex: 1 1 auto; min-width: 0; }
+.st-model-ver-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-1);
+}
+.st-model-ver-name { font-weight: 600; }
+.st-model-ver-params { font-size: 11.5px; color: var(--text-3); }
+.st-model-ver-tag {
+  font-size: 11px;
+  padding: 0 6px;
+  border-radius: 999px;
+  color: var(--accent-text, #fff);
+  background: var(--accent);
+}
+.st-model-ver-note {
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--text-2);
+}
+.st-model-ver-meta {
+  margin-top: 2px;
+  font-size: 11.5px;
+  color: var(--text-3);
+}
+.st-model-ver-actions {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.st-model-ver-actions button {
+  height: 26px;
+  padding: 0 10px;
+  font-size: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--ds-radius-control);
+  background: transparent;
+  color: var(--text-1);
+  cursor: pointer;
+}
+.st-model-ver-actions button:hover { border-color: var(--accent); color: var(--accent); }
+.st-model-ver-actions button.ghost { color: var(--text-2); }
+.st-model-ver-actions button:disabled { opacity: .5; cursor: default; }
+.st-model-ver-badge {
+  font-size: 12px;
+  color: var(--accent);
+  padding: 0 8px;
+}
+.st-dl-wrap { flex: 1 1 100%; display: flex; align-items: center; gap: 8px; margin-top: 2px; }
+.st-dl-track {
+  flex: 1 1 auto;
+  height: 4px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--text-3) 22%, transparent);
+  overflow: hidden;
+}
+.st-dl-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent);
+  transition: width .25s ease;
+}
+.st-dl-label { flex: 0 0 auto; font-size: 11.5px; color: var(--text-2); }

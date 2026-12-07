@@ -20,6 +20,8 @@ import {
   Plus,
   RefreshCw,
   ScanText,
+  Languages,
+  Cube,
   Sun,
   Trash2,
   Upload,
@@ -37,7 +39,7 @@ import { refreshSettings, useClipboardStore } from "../../store/clipboard";
 import { useI18nStore } from "../../store/i18n";
 import { PALETTES, useThemeStore, type LogoColor, type Palette, type Theme } from "../../store/theme";
 import { useGlassStore, type GlassSkin } from "../../store/glass";
-import { useSurfaceStore, type Surface } from "../../store/surface";
+import { useSurfaceStore, type Surface, FRESH_INSTALL_KEY } from "../../store/surface";
 import { useEditorPrefsStore } from "../../store/editorPrefs";
 import { BG_DEFAULTS, BG_PRESETS, useBackgroundStore } from "../../store/background";
 import { CUSTOM_DEFAULTS, useCustomStore, type CustomPalette } from "../../store/custom";
@@ -97,6 +99,8 @@ const NAV_ICONS: Record<SectionId, ReactNode> = {
   "st-clipboard": <Clipboard size={15} />,
   "st-stash": <Folder size={15} />,
   "st-ocr": <ScanText size={15} />,
+  "st-translate": <Languages size={15} />,
+  "st-model": <Cube size={15} />,
   "st-watermark": <Layers size={15} />,
   "st-shortcuts": <Key size={15} />,
   "st-data": <FolderOpen size={15} />,
@@ -294,9 +298,69 @@ export default function SettingsPage() {
     infocard_narrow: "default",
     infocard_wide: "default",
   });
-  const [vlmReady, setVlmReady] = useState(false);
+  const [vlmRunning, setVlmRunning] = useState(false);
+  // OCR 模型文件是否就位（决定「未安装」与「已就位·未加载」）
+  const [vlmFilesReady, setVlmFilesReady] = useState(false);
+  /** 「模型」分区：OCR 模型完整信息（自定义/内置、大小、是否回退） */
+  const [ocrInfo, setOcrInfo] = useState<{
+    runtime_ready: boolean;
+    files_ready: boolean;
+    running: boolean;
+    builtin: boolean;
+    model: string;
+    model_path: string;
+    mmproj: string;
+    mmproj_path: string;
+    model_mb: number;
+    fallback: boolean;
+  } | null>(null);
+  /** 模型操作进行中（检测、卸载、换模型），按钮统一禁用防重复点 */
+  const [modelBusy, setModelBusy] = useState(false);
   // 智能整理组件：{installed, running, model, model_mb}
   const [aiStatus, setAiStatus] = useState<{ installed: boolean; running: boolean; model: string; model_mb: number; builtin: boolean } | null>(null);
+  /** 术语表文件概况（数据目录 glossary.txt：路径 / 条数 / 修改时间） */
+  const [glossary, setGlossary] = useState<{ path: string; lines: number; mtime: number; exists: boolean } | null>(null);
+  /** 本地模型导入：待测路径、是否在试译、上一次的校验结果 */
+  const [importPath, setImportPath] = useState("");
+  const [importProbing, setImportProbing] = useState(false);
+  const [importResult, setImportResult] = useState<{
+    ok: boolean;
+    chat_template: boolean;
+    name: string;
+    size_mb: number;
+    items: { src: string; out: string; ok: boolean; note: string }[];
+    reason: string;
+    applied: boolean;
+  } | null>(null);
+  /** 运行后端：现在用显卡还是 CPU、为什么这么选 */
+  const [engine, setEngine] = useState<{
+    backend: "vulkan" | "cpu";
+    device: string;
+    reason: string;
+    runtime_gpu: boolean;
+    force_cpu: boolean;
+    devices: { id: string; name: string; free_mb: number; discrete: boolean }[];
+  } | null>(null);
+  /** 可选模型清单（内置 / 可从魔搭下载的升级档） */
+  const [models, setModels] = useState<
+    {
+      id: string;
+      name: string;
+      params: string;
+      quant: string;
+      file: string;
+      size_mb: number;
+      note: string;
+      source: string;
+      mirror: string;
+      downloaded: boolean;
+      active: boolean;
+      bundled: boolean;
+      path: string;
+    }[]
+  >([]);
+  /** 正在下载的模型与进度（事件驱动，切页面也会继续） */
+  const [dl, setDl] = useState<{ id: string; percent: number; phase: string; message: string } | null>(null);
   const [confirmClear, setConfirmClear] = useState(false);
   const [busy, setBusy] = useState(false);
   const [backupOptions, setBackupOptions] = useState({ entries: true, cards: true, watermarks: true, background: true, stash: true });
@@ -603,7 +667,9 @@ export default function SettingsPage() {
       push(String(e), "err");
     }
     try {
-      setVlmReady(await api.ocrVlmStatus());
+      setVlmRunning(await api.ocrVlmStatus());
+      setVlmFilesReady(await api.ocrVlmFilesReady());
+      setOcrInfo(await api.ocrVlmInfo());
     } catch {
       /* 引擎未启动属正常（按需加载） */
     }
@@ -611,6 +677,14 @@ export default function SettingsPage() {
       setAiStatus(await api.textAiStatus());
     } catch {
       /* 未选模型属正常 */
+    }
+    try {
+      setEngine(await api.engineInfo());
+      setModels(await api.modelCatalog());
+      const running = await api.modelDownloadState();
+      setDl((cur) => cur ?? (running ? { id: running, percent: 0, phase: "progress", message: "正在下载" } : null));
+    } catch {
+      /* 引擎/模型清单读取失败不影响其它分区 */
     }
     try {
       setWmAssets(await api.listWatermarks());
@@ -722,6 +796,287 @@ export default function SettingsPage() {
       push(String(e), "err");
     }
   };
+
+  /** 「模型」分区：刷新两套模型的实时状态 */
+  const refreshModelStatus = async () => {
+    setModelBusy(true);
+    try {
+      const info = await api.ocrVlmInfo();
+      setOcrInfo(info);
+      setVlmRunning(info.running);
+      setVlmFilesReady(info.files_ready);
+      setAiStatus(await api.textAiStatus());
+      push("模型状态已刷新", "info");
+    } catch (e) {
+      push(String(e), "err");
+    } finally {
+      setModelBusy(false);
+    }
+  };
+
+  /** 模型清单 + 运行后端：下载 / 切换之后统一刷新 */
+  const refreshModels = async () => {
+    try {
+      setModels(await api.modelCatalog());
+      setAiStatus(await api.textAiStatus());
+      setEngine(await api.engineInfo());
+    } catch {
+      /* 引擎未启动不影响清单展示 */
+    }
+  };
+
+  /** 载入术语表文件概况（打开设置页读一次） */
+  useEffect(() => {
+    void api
+      .translateGlossaryInfo()
+      .then((g) => setGlossary(g))
+      .catch(() => {});
+  }, []);
+
+  /** 下载进度事件：下载在后台线程里跑，切走分区再回来也能接着看 */
+  useEffect(() => {
+    let off: (() => void) | undefined;
+    void listen<{ id: string; phase: string; percent?: number; message?: string }>(
+      "model-download",
+      (e) => {
+        const p = e.payload;
+        if (p.phase === "done") {
+          setDl(null);
+          void refreshModels();
+          push("模型下载完成，点「使用」即可生效", "ok");
+          return;
+        }
+        if (p.phase === "error") {
+          setDl(null);
+          push(p.message || "下载失败", "err");
+          return;
+        }
+        if (p.phase === "cancelled") {
+          setDl(null);
+          push("已取消下载，进度已保留，下次接着下", "info");
+          return;
+        }
+        setDl({ id: p.id, percent: p.percent ?? 0, phase: p.phase, message: p.message ?? "" });
+      },
+    ).then((fn) => { off = fn; });
+    return () => off?.();
+  }, [push]);
+
+  /** 用系统默认程序打开术语表文件 */
+  const openGlossary = async () => {
+    try {
+      await api.translateGlossaryOpen();
+    } catch (e) {
+      push(String(e).replace(/^Error:\s*/, ""), "err");
+    }
+  };
+
+  /** 重新读一次术语表文件（改完不用重启） */
+  const reloadGlossary = async () => {
+    try {
+      const g = await api.translateGlossaryReload();
+      setGlossary(g);
+      push(`术语表已重新载入：${g.lines} 条`, "ok");
+    } catch (e) {
+      push(String(e).replace(/^Error:\s*/, ""), "err");
+    }
+  };
+
+  /** 恢复默认术语表 */
+  const resetGlossary = async () => {
+    try {
+      setGlossary(await api.translateGlossaryReset());
+      push("术语表已恢复默认", "ok");
+    } catch (e) {
+      push(String(e).replace(/^Error:\s*/, ""), "err");
+    }
+  };
+
+  /** 下载某个可选模型（魔搭镜像，支持断点续传） */
+  const downloadModel = async (id: string) => {
+    if (dl) return;
+    setDl({ id, percent: 0, phase: "start", message: "开始下载" });
+    try {
+      await api.modelDownload(id);
+    } catch (e) {
+      push(String(e).replace(/^Error:\s*/, ""), "err");
+    } finally {
+      setDl(null);
+      await refreshModels();
+    }
+  };
+
+  /** 切换当前使用的文本模型 */
+  const useModel = async (id: string) => {
+    setModelBusy(true);
+    try {
+      await api.modelUse(id);
+      await refreshModels();
+      push("已切换模型，下次翻译自动用新模型（旧的已卸载）", "ok");
+    } catch (e) {
+      push(String(e).replace(/^Error:\s*/, ""), "err");
+    } finally {
+      setModelBusy(false);
+    }
+  };
+
+  /** 删除已下载的模型文件 */
+  const removeModel = async (id: string) => {
+    setModelBusy(true);
+    try {
+      await api.modelRemove(id);
+      await refreshModels();
+      push("模型文件已删除", "info");
+    } catch (e) {
+      push(String(e).replace(/^Error:\s*/, ""), "err");
+    } finally {
+      setModelBusy(false);
+    }
+  };
+
+  /** 强制只用 CPU / 恢复自动（排查显卡兼容问题时的逃生口） */
+  const toggleForceCpu = async (force: boolean) => {
+    setModelBusy(true);
+    try {
+      await api.engineSetForceCpu(force);
+      setEngine(await api.engineInfo());
+      push(force ? "已切换为只用 CPU" : "已恢复自动（有独显就用显卡）", "info");
+    } catch (e) {
+      push(String(e), "err");
+    } finally {
+      setModelBusy(false);
+    }
+  };
+
+  /** 换了显卡或更新驱动后重新检测 */
+  const redetectEngine = async () => {
+    setModelBusy(true);
+    try {
+      await api.engineRedetect();
+      setEngine(await api.engineInfo());
+      await refreshModels();
+      push("已重新检测运行后端", "info");
+    } catch (e) {
+      push(String(e), "err");
+    } finally {
+      setModelBusy(false);
+    }
+  };
+
+  /** 卸载 OCR 引擎（释放内存） */
+  const unloadOcr = async () => {
+    setModelBusy(true);
+    try {
+      await api.ocrVlmUnload();
+      await refreshModelStatus();
+      push("OCR 引擎已卸载，内存已释放", "info");
+    } catch (e) {
+      push(String(e), "err");
+    } finally {
+      setModelBusy(false);
+    }
+  };
+
+  /** 卸载文本引擎（翻译 / 智能整理共用） */
+  const unloadTextAi = async () => {
+    setModelBusy(true);
+    try {
+      await api.textAiUnload();
+      setAiStatus(await api.textAiStatus());
+      push("文本引擎已卸载，内存已释放", "info");
+    } catch (e) {
+      push(String(e), "err");
+    } finally {
+      setModelBusy(false);
+    }
+  };
+
+  /** 导入本地 GGUF 当翻译模型：先结构校验 + 三句试译，不过再让用户决定是否强制启用 */
+  const importModel = async (force = false) => {
+    try {
+      let path = importPath;
+      if (!path) {
+        const picked = await openDialog({
+          multiple: false,
+          title: "选择 GGUF 模型文件",
+          filters: [{ name: "GGUF 模型", extensions: ["gguf"] }],
+        });
+        if (!picked || Array.isArray(picked)) return;
+        path = picked as string;
+      }
+      setModelBusy(true);
+      setImportProbing(true);
+      push(force ? "正在按你的选择强制启用…" : "正在校验并试译（首次加载模型约 5～20 秒）", "info");
+      const res = await api.textAiImportModel(path, force);
+      setImportPath(path);
+      setImportResult(res);
+      await refreshModels();
+      if (res.applied && res.ok) push(res.reason || "模型已导入并生效", "ok");
+      else if (res.applied) push(res.reason || "模型已强制启用", "info");
+      else push("这个模型没通过校验，可以看下面的原因再决定是否强制启用", "err");
+    } catch (e) {
+      push(String(e).replace(/^Error:\s*/, ""), "err");
+    } finally {
+      setModelBusy(false);
+      setImportProbing(false);
+    }
+  };
+
+  /** 更换 OCR 模型：主模型 + mmproj 必须成对 */
+  const pickOcrModel = async () => {
+    try {
+      const main = await openDialog({
+        multiple: false,
+        title: "选择 OCR 主模型（.gguf）",
+        filters: [{ name: "GGUF 模型", extensions: ["gguf"] }],
+      });
+      if (!main || Array.isArray(main)) return;
+      const proj = await openDialog({
+        multiple: false,
+        title: "选择视觉投影文件（mmproj .gguf）",
+        filters: [{ name: "GGUF 模型", extensions: ["gguf"] }],
+      });
+      if (!proj || Array.isArray(proj)) return;
+      setModelBusy(true);
+      await api.ocrVlmSetModel(main as string, proj as string);
+      await refreshModelStatus();
+      push("OCR 模型已更换，首次识别时会加载新模型", "info");
+    } catch (e) {
+      push(String(e), "err");
+    } finally {
+      setModelBusy(false);
+    }
+  };
+
+  /** 恢复内置 OCR 模型 */
+  const restoreOcrModel = async () => {
+    setModelBusy(true);
+    try {
+      await api.ocrVlmClearModel();
+      await refreshModelStatus();
+      push("已恢复内置 OCR 模型", "info");
+    } catch (e) {
+      push(String(e), "err");
+    } finally {
+      setModelBusy(false);
+    }
+  };
+
+  /** 状态 → 四档颜色（绿运行中 / 蓝已就位未加载 / 灰未安装 / 红异常） */
+  const ocrState = (() => {
+    if (!ocrInfo) return { level: "unknown", text: "检测中…" };
+    if (!ocrInfo.runtime_ready) return { level: "missing", text: "未安装（运行时缺失）" };
+    if (ocrInfo.fallback) return { level: "error", text: "异常 · 自定义模型失败，已回退内置" };
+    if (ocrInfo.running) return { level: "running", text: "运行中（已载入内存）" };
+    if (ocrInfo.files_ready) return { level: "idle", text: "已就位 · 未加载" };
+    return { level: "missing", text: "未安装（模型文件缺失）" };
+  })();
+  const textState = (() => {
+    if (!aiStatus) return { level: "unknown", text: "检测中…" };
+    if (aiStatus.running) return { level: "running", text: "运行中（已载入内存）" };
+    if (aiStatus.installed) return { level: "idle", text: "已就位 · 未加载" };
+    return { level: "missing", text: "未安装" };
+  })();
 
   const HK_LABEL: Record<"shot" | "show" | "stash" | "card" | "cardwide" | "altpaste", string> = {
     shot: "截图",
@@ -1015,7 +1370,7 @@ export default function SettingsPage() {
           <div className="st-pane-scroll st-scroll" ref={paneRef}>
             <div className="st-pane-inner" data-active={activeSection}>
         {/* 外观 */}
-        <SettingSection id="st-appearance" title="外观" desc="主题、材质、窗口尺寸与配色，决定整个应用的样子。">
+        <SettingSection id="st-appearance" active={activeSection === "st-appearance"} title="外观" desc="主题、材质、窗口尺寸与配色，决定整个应用的样子。">
           <GroupTitle>{"主题与材质"}</GroupTitle>
           <SettingRow label="主题" sub="明亮 / 暗色，与主题色自由组合">
             <Segmented options={themeOptions} value={theme} onChange={setTheme} />
@@ -1027,7 +1382,24 @@ export default function SettingsPage() {
                 { id: "solid" as Surface, label: "实色" },
               ]}
               value={surface}
-              onChange={(v) => setSurface(v as Surface)}
+              onChange={(v) => {
+                const next = v as Surface;
+                /* 全新安装第一次切到玻璃：壁纸与主题色一次性一起换成藕荷（preset-7 mauve + orchid），
+                   之后再切材质完全按用户自己的选择，不再干预。 */
+                if (next === "glass" && !localStorage.getItem("ic_glass_first_done")) {
+                  const fresh = localStorage.getItem(FRESH_INSTALL_KEY) === "1";
+                  if (fresh) {
+                    try {
+                      localStorage.setItem("ic_glass_first_done", "1");
+                    } catch {
+                      /* ignore */
+                    }
+                    bg.patch({ kind: "preset", preset: "mauve", followPalette: true });
+                    setPalette("orchid");
+                  }
+                }
+                setSurface(next);
+              }}
             />
           </SettingRow>
           <GroupTitle>{"编辑器"}</GroupTitle>
@@ -1200,7 +1572,7 @@ export default function SettingsPage() {
         </SettingSection>
 
         {/* 背景 */}
-        <SettingSection id="st-bg" title="背景" desc="选择壁纸或自定义图片，并调节模糊与蒙版浓度。">
+        <SettingSection id="st-bg" active={activeSection === "st-bg"} title="背景" desc="选择壁纸或自定义图片，并调节模糊与蒙版浓度。">
           <div className="st-bg-grid">
             {BG_PRESETS.map((p) => (
               <ChoiceCard
@@ -1342,7 +1714,7 @@ export default function SettingsPage() {
         </SettingSection>
 
         {/* 剪贴板 */}
-        <SettingSection id="st-clipboard" title="剪贴板" desc="敏感内容保护、Win+V 接管与开机自启等行为开关。">
+        <SettingSection id="st-clipboard" active={activeSection === "st-clipboard"} title="剪贴板" desc="敏感内容保护、Win+V 接管与开机自启等行为开关。">
           <GroupTitle>{"行为"}</GroupTitle>
           <Toggle
             label={t("sensitive")}
@@ -1371,7 +1743,12 @@ export default function SettingsPage() {
         </SettingSection>
 
         {/* 资料区 */}
-        <SettingSection id="st-stash" title="资料区" desc="资料夹内容的默认打码。">
+        <SettingSection
+          id="st-stash"
+          active={activeSection === "st-stash"}
+          title="资料区"
+          desc="资料夹（收藏的资料、图片与文件）的相关设置。"
+        >
           <GroupTitle>{"内容保护"}</GroupTitle>
           <Toggle
             label="默认打码"
@@ -1383,51 +1760,358 @@ export default function SettingsPage() {
           />
           <GroupTitle>{"智能整理"}</GroupTitle>
           <SettingRow
-            label="本地小模型"
-            sub="让「新建资料」能读懂一大段内容，自动分出字段 / 条目 / 要点并按版式排好。模型随安装包内置，完全本地运行，不联网、不留存内容；也可以换成自己的 GGUF。"
+            label="使用的模型"
+            sub="MiniCPM5-2B（Q4_K_M，本地）· 完全离线，按需加载"
           >
-            <div className="st-ai-actions">
-              <span className={`st-ocr-engine ${aiStatus?.installed ? "ready" : ""}`}>
-                {aiStatus?.installed
-                  ? `${aiStatus.builtin ? "已内置" : "自定义模型"}${
-                      aiStatus.model_mb ? ` · ${Math.round(aiStatus.model_mb / 100) / 10}GB` : ""
-                    }`
-                  : "未安装"}
-              </span>
-              <button className="st-ai-btn" onClick={() => void pickAiModel()}>
-                更换模型
-              </button>
-              {aiStatus?.installed && !aiStatus.builtin && (
-                <button className="st-ai-btn ghost" onClick={() => void clearAiModel()}>
-                  恢复内置
-                </button>
-              )}
-            </div>
+            <span className="st-model-tag">本地模型</span>
           </SettingRow>
+          <div className="st-func-notes">
+            <p>
+              把一大段粘进来的内容（微信联系人、地址、清单、会议纪要……）自动拆成字段、条目或要点，
+              按版式排好再存进资料区，之后可按分组、类型、日期检索。
+            </p>
+            <p className="st-func-hint">模型状态、来源与升级方式，见「设置 → 模型」。</p>
+          </div>
         </SettingSection>
 
         {/* OCR */}
-        <SettingSection id="st-ocr" title="文字识别" desc="本地离线 OCR 引擎、模型来源与识别语言。">
+        <SettingSection
+          id="st-ocr"
+          active={activeSection === "st-ocr"}
+          title="OCR识别"
+          desc="从图片里读出内容：不只是文字，表格、公式、手写、版面结构都能保留。"
+        >
           <GroupTitle>{"引擎"}</GroupTitle>
           <SettingRow
-            label="OCR 引擎"
-            sub="Xiaomi-OCR-0 · 本地离线大模型（Q4_K_M）"
+            label="使用的模型"
+            sub="Xiaomi-OCR-0（Q4_K_M，本地）· 完全离线，按需加载"
           >
-            <span className={`st-ocr-engine ${vlmReady ? "ready" : ""}`}>
-              {vlmReady ? "就绪" : "按需加载"}
-            </span>
+            <span className="st-model-tag">本地模型</span>
           </SettingRow>
-          <SettingRow label="模型来源" sub="点击打开官网，可查看版本 / 更新模型">
-            <div className="st-ocr-links">
-              <button onClick={() => void api.openUrl("https://github.com/xiaomi-research/Xiaomi-OCR-0")}>GitHub</button>
-              <button onClick={() => void api.openUrl("https://www.modelscope.cn/models/SeerRay-Lab/Xiaomi-OCR-0")}>魔搭</button>
-              <button onClick={() => void api.openUrl("https://huggingface.co/SeerRay-Lab/Xiaomi-OCR-0")}>HF</button>
+          <div className="st-func-notes">
+            <p>
+              截图、贴图、剪贴板图片、资料夹图片都能识别：普通段落按行还原，表格还原为 Markdown 表格，
+              公式与手写尽量保留原样，识别结果可直接进编辑器排版、翻译或复制。
+            </p>
+            <p className="st-func-hint">模型状态、来源与升级方式，见「设置 → 模型」。</p>
+          </div>
+        </SettingSection>
+
+        {/* 翻译 */}
+        <SettingSection
+          id="st-translate"
+          active={activeSection === "st-translate"}
+          title="翻译"
+          desc="用本机小模型做中英互译：截图、剪贴板、资料卡片、图片、OCR 结果都能译，译文只在编辑器里看，不改原文。"
+        >
+          <GroupTitle>{"模型"}</GroupTitle>
+          <SettingRow
+            label="使用的模型"
+            sub="MiniCPM5-2B（Q4_K_M，本地）· 与智能整理共用，完全离线，按需加载"
+          >
+            <span className="st-model-tag">本地模型</span>
+          </SettingRow>
+          <GroupTitle>{"术语表"}</GroupTitle>
+          <div className="st-glossary">
+            <div className="st-glossary-body">
+              <div className="st-glossary-head">
+                <span className="st-glossary-name">术语表.txt</span>
+                <span className="st-glossary-badge">
+                  {glossary ? `${glossary.lines} 条` : "读取中"}
+                </span>
+              </div>
+              <div className="st-glossary-path" title={glossary?.path ?? ""}>
+                {glossary?.path ?? "正在定位文件…"}
+              </div>
+              <p className="st-glossary-tip">
+                一行一条，写成 <code>原文=译法</code>，<code>#</code> 开头为注释。登记的词在翻译时会强制使用你给的写法，
+                不会一段叫 Library、一段叫 Resources。改完保存，点「重新加载」即刻生效，不用重启。
+              </p>
+              <div className="st-glossary-meta">
+                {glossary?.mtime
+                  ? `最后修改：${new Date(glossary.mtime * 1000).toLocaleString()}`
+                  : "文件尚未创建，点「恢复默认」会生成一份带注释的模板"}
+                <span className="st-glossary-dot">·</span>
+                内置 14 条已写入文件，可直接增删改
+              </div>
             </div>
-          </SettingRow>
+            <div className="st-glossary-actions">
+              <button type="button" className="ghost" onClick={() => void openGlossary()}>
+                打开文件
+              </button>
+              <button type="button" className="ghost" onClick={() => void reloadGlossary()}>
+                重新加载
+              </button>
+              <button type="button" className="ghost" onClick={() => void resetGlossary()}>
+                恢复默认
+              </button>
+            </div>
+          </div>
+
+          <GroupTitle>{"能力与边界"}</GroupTitle>
+          <div className="st-trans-notes">
+            <p>
+              <b>能做什么</b>
+            </p>
+            <ul>
+              <li>中英双向互译（中文→英文、英文→中文），默认自动判断方向，也可手动指定。</li>
+              <li>
+                <b>格式原样保留</b>：翻译只换成文字，表格的行列、合并单元格、列宽表头，列表层级、标题级别、粗体与链接都不动；
+                翻完的表格还是可编辑的表格。
+              </li>
+              <li>长文本按块翻译，某块失败只保留该块原文并标注数量，可单独重翻，已译好的部分不重跑。</li>
+              <li>截图 / 图片先本地 OCR 再翻译（翻的是图里的文字，图片文件名与路径不动）；剪贴板条目、资料卡片右键即可翻译。</li>
+            </ul>
+            <p>
+              <b>做不到什么</b>
+            </p>
+            <ul>
+              <li>只有 2B 参数的小模型，属「本地机翻」，不追求出版级质量，别当专业译者的替代品。</li>
+              <li>合同、专利、医学、法律等正式文本请务必人工复核后再使用。</li>
+              <li>术语靠「术语表」统一，没登记的专有名词仍可能前后叫法不同。</li>
+              <li>除中英外的其他语种属实验性能力，可能出现乱译、漏译或原样返回。</li>
+              <li>结果仅供参考，代码、命令、专有名词请核对原文。</li>
+            </ul>
+            <p className="st-trans-privacy">
+              所有翻译都在本机完成：不联网、不上传内容、不留存译文到云端。模型状态见「设置 → 模型」。
+            </p>
+          </div>
+        </SettingSection>
+
+        {/* 模型 */}
+        <SettingSection
+          id="st-model"
+          active={activeSection === "st-model"}
+          title="模型"
+          desc="InfoCard 用到的全部 AI 模型都在本机运行，不联网、不上传内容。这里看它们是什么、从哪来、怎么升级、现在是什么状态。"
+        >
+          <GroupTitle>{"运行后端"}</GroupTitle>
+          <div className="st-model-card">
+            <div className="st-model-body">
+              <div className="st-model-name">
+                {engine ? (engine.backend === "vulkan" ? engine.device : "CPU 推理") : "检测中…"}
+                <span className="st-model-scope">
+                  {engine?.backend === "vulkan" ? "显卡加速 · Vulkan" : "CPU"}
+                </span>
+              </div>
+              <div className="st-model-meta">为什么这样用：{engine?.reason ?? "正在检测本机硬件…"}</div>
+              <div className="st-model-meta">
+                检测到的设备：
+                {engine?.devices?.length
+                  ? engine.devices.map((d) => `${d.name}（${d.discrete ? "独显" : "集显"}）`).join("、")
+                  : "没有 Vulkan 设备"}
+              </div>
+              <div className="st-model-meta">
+                显卡只决定快慢，不影响功能：没有独显、驱动太旧或显存被占满时自动改用 CPU，识别与翻译照常可用。
+              </div>
+            </div>
+            <div className={`st-model-status is-${engine?.backend === "vulkan" ? "running" : "idle"}`}>
+              <span className="st-model-dot" />
+              <span className="st-model-status-text">
+                {engine?.backend === "vulkan" ? "已启用显卡加速" : "使用 CPU 推理"}
+              </span>
+              <div className="st-model-actions">
+                <button onClick={() => void redetectEngine()} disabled={modelBusy}>重新检测</button>
+                <button className="ghost" onClick={() => void toggleForceCpu(!engine?.force_cpu)} disabled={modelBusy}>
+                  {engine?.force_cpu ? "恢复自动" : "只用 CPU"}
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <GroupTitle>{"按需加载"}</GroupTitle>
+          <div className="st-func-notes">
+            <p>
+              模型不在应用启动时载入，第一次用到对应功能才读进内存，闲置后自动释放。
+              所以「已就位 · 未加载」是正常状态，不代表坏了；第一次使用会多等一会儿。
+            </p>
+          </div>
+
+          <GroupTitle>{"OCR 模型"}</GroupTitle>
+          <div className="st-model-card">
+            <div className="st-model-body">
+              <div className="st-model-name">
+                {ocrInfo?.builtin === false ? ocrInfo.model : "Xiaomi-OCR-0"}
+                <span className="st-model-quant">Q4_K_M</span>
+                <span className="st-model-scope">{ocrInfo?.builtin === false ? "自定义 · 本地" : "内置 · 本地"}</span>
+              </div>
+              <div className="st-model-meta">
+                用于：OCR识别（截图 / 贴图 / 图片文字与表格识别）
+                {ocrInfo?.model_mb ? ` · 约 ${Math.round(ocrInfo.model_mb / 100) / 10} GB` : ""}
+              </div>
+              <div className="st-model-meta">
+                来源：Xiaomi-OCR-0（小米开源，llama.cpp mtmd 兼容 GGUF + mmproj）
+              </div>
+              <div className="st-model-links">
+                <button onClick={() => void api.openUrl("https://github.com/xiaomi-research/Xiaomi-OCR-0")}>GitHub</button>
+                <button onClick={() => void api.openUrl("https://www.modelscope.cn/models/SeerRay-Lab/Xiaomi-OCR-0")}>魔搭</button>
+                <button onClick={() => void api.openUrl("https://huggingface.co/SeerRay-Lab/Xiaomi-OCR-0")}>HF</button>
+              </div>
+              <div className="st-model-meta">
+                升级方式：安装新版 InfoCard 覆盖安装即可（内置模型随包更新，设置与数据保留）。
+                要换自己的模型，点右侧「更换模型」，需同时选主模型与视觉投影（mmproj）两个 .gguf。
+              </div>
+            </div>
+            <div className={`st-model-status is-${ocrState.level}`}>
+              <span className="st-model-dot" />
+              <span className="st-model-status-text">{ocrState.text}</span>
+              <div className="st-model-actions">
+                <button onClick={() => void refreshModelStatus()} disabled={modelBusy}>检测</button>
+                <button onClick={() => void unloadOcr()} disabled={modelBusy || !ocrInfo?.running}>卸载</button>
+                <button onClick={() => void pickOcrModel()} disabled={modelBusy}>更换模型</button>
+                {ocrInfo?.builtin === false && (
+                  <button className="ghost" onClick={() => void restoreOcrModel()} disabled={modelBusy}>恢复内置</button>
+                )}
+              </div>
+            </div>
+          </div>
+
+          <GroupTitle>{"文本模型（翻译 / 智能整理）"}</GroupTitle>
+          <div className="st-model-card">
+            <div className="st-model-body">
+              <div className="st-model-name">
+                {aiStatus?.model ? aiStatus.model.replace(/\.gguf$/i, "") : "MiniCPM5-2B"}
+                <span className="st-model-quant">Q4_K_M</span>
+                <span className="st-model-scope">{aiStatus?.builtin === false ? "自定义 · 本地" : "内置 · 本地"}</span>
+              </div>
+              <div className="st-model-meta">
+                用于：翻译（中英互译）、智能整理（资料区结构化）
+                {aiStatus?.model_mb ? ` · 约 ${Math.round(aiStatus.model_mb / 100) / 10} GB` : ""}
+              </div>
+              <div className="st-model-meta">
+                来源：MiniCPM5-2B（面壁智能开源，GGUF 量化版）
+              </div>
+              <div className="st-model-links">
+                <button onClick={() => void api.openUrl("https://huggingface.co/openbmb")}>HF</button>
+                <button onClick={() => void api.openUrl("https://www.modelscope.cn/organization/OpenBMB")}>魔搭</button>
+              </div>
+              <div className="st-model-versions">
+                {models.map((m) => (
+                  <div key={m.id} className={`st-model-ver${m.active ? " is-active" : ""}`}>
+                    <div className="st-model-ver-main">
+                      <div className="st-model-ver-title">
+                        <span className="st-model-ver-name">{m.name}</span>
+                        <span className="st-model-quant">{m.quant}</span>
+                        <span className="st-model-ver-params">{m.params}</span>
+                        {m.active && <span className="st-model-ver-tag">使用中</span>}
+                      </div>
+                      <div className="st-model-ver-note">{m.note}</div>
+                      <div className="st-model-ver-meta">
+                        {m.size_mb ? `约 ${Math.round(m.size_mb / 100) / 10} GB · ` : ""}
+                        {m.source}
+                      </div>
+                    </div>
+                    <div className="st-model-ver-actions">
+                      {dl?.id === m.id ? (
+                        <button className="ghost" onClick={() => void api.modelDownloadCancel()}>
+                          取消 {dl.percent}%
+                        </button>
+                      ) : m.active ? (
+                        <span className="st-model-ver-badge">已启用</span>
+                      ) : m.downloaded ? (
+                        <button onClick={() => void useModel(m.id)} disabled={modelBusy}>使用</button>
+                      ) : (
+                        <button onClick={() => void downloadModel(m.id)} disabled={modelBusy || !!dl}>
+                          下载
+                        </button>
+                      )}
+                      {!m.bundled && m.downloaded && !m.active && (
+                        <button className="ghost" onClick={() => void removeModel(m.id)} disabled={modelBusy}>
+                          删除
+                        </button>
+                      )}
+                    </div>
+                    {dl?.id === m.id && (
+                      <div className="st-dl-wrap">
+                        <div className="st-dl-track">
+                          <div className="st-dl-fill" style={{ width: `${Math.max(2, dl.percent)}%` }} />
+                        </div>
+                        <span className="st-dl-label">
+                          {dl.phase === "verify" ? "校验文件…" : `${dl.percent}% · ${dl.message}`}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+              <div className="st-model-meta">
+                升级方式：点上面的「下载」——走魔搭（ModelScope）国内镜像，支持断点续传，
+                下完点「使用」立即生效，不用重装、不用重启；想回内置模型点「删除」再切回 MiniCPM5-2B 即可。
+              </div>
+              <div className="st-model-import">
+                <div className="st-model-import-head">
+                  <b>用别的模型</b>
+                  <span>
+                    任何 llama.cpp 兼容的 .gguf 都能导入，但必须是指令（Instruct / Chat）模型。
+                    导入时会读一次文件结构，再实跑三句中英试译，通过才设为当前模型。
+                  </span>
+                </div>
+                <div className="st-model-import-actions">
+                  <button
+                    type="button"
+                    className="primary"
+                    onClick={() => void importModel()}
+                    disabled={modelBusy || importProbing}
+                  >
+                    {importProbing ? "校验中…" : "导入本地模型…"}
+                  </button>
+                  {importPath && <span className="st-model-import-path" title={importPath}>{importPath.split(/[\\/]/).pop()}</span>}
+                </div>
+                {importResult && (
+                  <div className={`st-model-probe${importResult.ok ? " is-ok" : " is-bad"}`}>
+                    <div className="st-model-probe-title">
+                      {importResult.name}
+                      <span className="st-model-quant">{importResult.size_mb ? `约 ${Math.round(importResult.size_mb / 100) / 10} GB` : ""}</span>
+                      <span className="st-model-ver-tag">{importResult.applied ? "已启用" : "未启用"}</span>
+                    </div>
+                    {importResult.items.map((it, i) => (
+                      <div key={i} className={`st-model-probe-row${it.ok ? "" : " is-bad"}`}>
+                        <span className="st-model-probe-mark">{it.ok ? "✓" : "✕"}</span>
+                        <span className="st-model-probe-src">{it.src}</span>
+                        <span className="st-model-probe-out">{it.out || it.note}</span>
+                      </div>
+                    ))}
+                    <div className="st-model-probe-reason">{importResult.reason}</div>
+                    {!importResult.ok && (
+                      <div className="st-model-probe-risk">
+                        强制启用的后果：可能"翻完还是原文"、可能中途失败，导出/翻译结果需自己复核；该模型不会出现在推荐位。
+                        一次都没通过、或者根本不是指令模型的，即使强制启用也基本不能用。
+                        <button type="button" onClick={() => void importModel(true)} disabled={modelBusy || importProbing}>
+                          我知道风险，强制启用
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
+            <div className={`st-model-status is-${textState.level}`}>
+              <span className="st-model-dot" />
+              <span className="st-model-status-text">{textState.text}</span>
+              <div className="st-model-actions">
+                <button onClick={() => void refreshModelStatus()} disabled={modelBusy}>检测</button>
+                <button onClick={() => void unloadTextAi()} disabled={modelBusy || !aiStatus?.running}>卸载</button>
+                <button onClick={() => void pickAiModel()} disabled={modelBusy}>更换模型</button>
+                {aiStatus?.installed && !aiStatus.builtin && (
+                  <button className="ghost" onClick={() => void clearAiModel()} disabled={modelBusy}>恢复内置</button>
+                )}
+              </div>
+            </div>
+          </div>
+
+          <GroupTitle>{"升级与替换之后"}</GroupTitle>
+          <div className="st-func-notes">
+            <p>
+              内置模型：随安装包发布，覆盖安装即完成升级，旧设置、历史与资料都保留。
+              自定义模型：文件放在任意目录，路径记在本机设置里；换模型后识别 / 翻译的质量与速度由新模型决定，
+              InfoCard 不做保证，配错或起不来会自动回退内置并在这里提示。
+            </p>
+            <p className="st-func-hint">仅支持 llama.cpp 兼容的 .gguf；OCR 还必须有配套的 mmproj 视觉投影文件。</p>
+          </div>
         </SettingSection>
 
         {/* 水印资源 */}
-        <SettingSection id="st-watermark" title="水印资源" desc="管理文字与图片水印，设置默认资源与排布方式。">
+        <SettingSection id="st-watermark" active={activeSection === "st-watermark"} title="水印资源" desc="管理文字与图片水印，设置默认资源与排布方式。">
           <GroupTitle>{"默认"}</GroupTitle>
           <SettingRow label="默认水印资源">
             <SelectField
@@ -1579,7 +2263,7 @@ export default function SettingsPage() {
 
 
         {/* 快捷键 */}
-        <SettingSection id="st-shortcuts" title="快捷键" desc="截图、唤出剪贴板、打开资料夹与信息卡片的全局按键。每行左侧开关关闭后该组合不再被拦截。">
+        <SettingSection id="st-shortcuts" active={activeSection === "st-shortcuts"} title="快捷键" desc="截图、唤出剪贴板、打开资料夹与信息卡片的全局按键。每行左侧开关关闭后该组合不再被拦截。">
           <GroupTitle>{"全局快捷键"}</GroupTitle>
           <KeycapRow
             keys={shotKey.split("+")}
@@ -1686,7 +2370,7 @@ export default function SettingsPage() {
         </SettingSection>
 
         {/* 数据目录 */}
-        <SettingSection id="st-data" title="数据目录" desc="数据库、图片、索引与日志的存放位置。">
+        <SettingSection id="st-data" active={activeSection === "st-data"} title="数据目录" desc="数据库、图片、索引与日志的存放位置。">
           <GroupTitle>{"存储位置"}</GroupTitle>
           <SettingRow
             label="当前数据目录"
@@ -1707,7 +2391,7 @@ export default function SettingsPage() {
 
 
         {/* 维护 */}
-        <SettingSection id="st-maintenance" title="维护" desc="备份、索引重建、图标修复与数据清理。">
+        <SettingSection id="st-maintenance" active={activeSection === "st-maintenance"} title="维护" desc="备份、索引重建、图标修复与数据清理。">
           <GroupTitle>{"备份"}</GroupTitle>
           <ActionRow
             label="数据备份"
@@ -1886,7 +2570,7 @@ export default function SettingsPage() {
         </SettingSection>
 
         {/* 关于 */}
-        <SettingSection id="st-about" title="关于" desc="版本、作者与项目信息。">
+        <SettingSection id="st-about" active={activeSection === "st-about"} title="关于" desc="版本、作者与项目信息。">
           <GroupTitle>{"信息"}</GroupTitle>
           <SettingRow label="使用说明" sub="按当前版本功能编写，浏览器打开，可离线查看或转发">
             <button
@@ -2017,3 +2701,5 @@ export default function SettingsPage() {
     </div>
   );
 }
+
+

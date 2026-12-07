@@ -10,7 +10,7 @@ import {
   Save, X, Check, FileCode2,
   AlignLeft, Code as CodeIcon, FileText,
   Maximize as MaximizeIcon, Minimize2 as RestoreIcon,
-  Copy, Download, RefreshCw, Minus, Plus,
+  Copy, Download, RefreshCw, Minus, Plus, Languages,
 } from "../../lib/phosphor-icons";
 import RichTextEditor from "../../components/rich/RichTextEditor";
 import MathField, { type MathFieldHandle } from "../../components/rich/MathField";
@@ -24,14 +24,15 @@ import { exportDocument, formatAvailable, htmlToExportDoc, codeToExportDoc, docT
 import type { ExportDoc, ExportFormat } from "../../lib/export/types";
 import { useToastStore } from "../../store/toast";
 import { normalizeDelivery } from "../../lib/ocr-cache";
-import type { OcrBox, OcrMode, OcrSourceRef } from "../../types";
+import { collectDocUnits, applyDocUnits } from "../../lib/docTranslate";
+import type { OcrBox, OcrMode, OcrSourceRef, TransSegment } from "../../types";
 import { useEditorPrefsStore } from "../../store/editorPrefs";
 import katex from "katex";
 import "katex/dist/katex.min.css";
 import "./editor.css";
 
-/** 统一编辑器来源：条目编辑 / OCR 识别结果 / 资料夹条目（同一窗口，仅标题与按钮不同） */
-type Source = "entry" | "ocr" | "stash";
+/** 统一编辑器来源：条目编辑 / OCR 识别结果 / 资料夹条目 / 翻译（同一窗口，仅标题与按钮不同） */
+type Source = "entry" | "ocr" | "stash" | "translate";
 /** 归一化后的进度 state：VLM 用 progress 百分比，det/rec 用 attempt/total 归一化 */
 type Progress = { phase: string; stage: string; progress: number; elapsedMs: number };
 type VlmProgressPayload = {
@@ -423,10 +424,21 @@ export default function EntryEditorPage() {
     }
   }, [refreshing, ocrSourceRef, ocrCacheKey, ocrMode, ocrBox, ocrLang, push]);
 
+  /** loadTranslatePayload 定义在后面（依赖 doTranslate），这里用 ref 让挂载期事件回调拿到最新实现 */
+  const loadTranslatePayloadRef = useRef<(raw: string | null) => Promise<boolean>>(async () => false);
+
   useEffect(() => {
     let alive = true;
     // 首次：窗口创建时后端可能已写入 target（先 open 再挂载的时序）
     void (async () => {
+      // 翻译载荷优先：它自带正文，不依赖条目 id
+      let rawTrans: string | null = null;
+      try {
+        rawTrans = await api.editorTakeTranslate();
+      } catch {
+        rawTrans = null;
+      }
+      if (alive && rawTrans && (await loadTranslatePayloadRef.current(rawTrans))) return;
       let first = 0;
       try {
         first = (await api.editorTakeTarget()) ?? 0;
@@ -445,14 +457,50 @@ export default function EntryEditorPage() {
     // 事件与 focus 可能同时触发，但 take 取走即清空，天然幂等不重复加载。
     const pullTarget = () => { if (alive) void loadTarget(); };
     const pullOcr = () => { if (alive) void loadOcr(); };
+    const pullTranslate = () => {
+      if (!alive) return;
+      void api.editorTakeTranslate().then((raw) => { if (alive) void loadTranslatePayloadRef.current(raw); }).catch(() => {});
+    };
     let unlistenEntry: (() => void) | undefined;
     let unlistenOcr: (() => void) | undefined;
+    let unlistenTrans: (() => void) | undefined;
     void listen("editor-open", pullTarget).then((fn) => {
       if (alive) unlistenEntry = fn;
       else fn();
     });
     void listen("ocr-result", pullOcr).then((fn) => {
       if (alive) unlistenOcr = fn;
+      else fn();
+    });
+    void listen("editor-translate", pullTranslate).then((fn) => {
+      if (alive) unlistenTrans = fn;
+      else fn();
+    });
+    // 翻译进度：分块串行时显示「第 n/m 段」
+    let unlistenTransProgress: (() => void) | undefined;
+    void listen<{ phase: string; index?: number; total?: number; message?: string }>("translate-progress", (e) => {
+      if (!alive) return;
+      const p = e.payload;
+      if (p.phase === "queued") {
+        setTransProgress(null);
+        setTransStage("排队中，等待上一个任务结束…");
+      } else if (p.phase === "loading") {
+        setTransProgress(null);
+        setTransStage("正在加载本地模型（首次约 3～10 秒）");
+      } else if (p.phase === "generating") {
+        setTransProgress(p.total ? { index: p.index ?? 1, total: p.total } : null);
+        setTransStage(
+          p.total && p.total > 1 ? `正在翻译 · 第 ${p.index ?? 1}/${p.total} 段` : "正在翻译",
+        );
+      } else if (p.phase === "partial") {
+        setTransProgress(null);
+        setTransStage("部分段落未译出");
+      } else if (p.phase === "done" || p.phase === "fail" || p.phase === "cancelled") {
+        setTransProgress(null);
+        setTransStage("");
+      }
+    }).then((fn) => {
+      if (alive) unlistenTransProgress = fn;
       else fn();
     });
     // OCR 进度：VLM / det-rec 两套事件分别定义载荷，按 requestId 只认本次刷新（E12/H2）
@@ -494,6 +542,8 @@ export default function EntryEditorPage() {
       alive = false;
       unlistenEntry?.();
       unlistenOcr?.();
+      unlistenTrans?.();
+      unlistenTransProgress?.();
       unlistenVlmProgress?.();
       unlistenDetProgress?.();
       window.removeEventListener("focus", pull);
@@ -554,6 +604,8 @@ export default function EntryEditorPage() {
 
   // 富文本：与 OCR 共用同一个编辑器内核
   const [richEditor, setRichEditor] = useState<Editor | null>(null);
+  const richEditorRef = useRef<Editor | null>(null);
+  richEditorRef.current = richEditor;
   const [richView, setRichView] = useState<"layout" | "plain" | "source">("layout");
   const [sourceMd, setSourceMd] = useState("");
   const [plainText, setPlainText] = useState("");
@@ -565,6 +617,331 @@ export default function EntryEditorPage() {
   /** 源码↔排版无损往返：未修改源码时用快照 HTML 精确还原，避免使用有损 Markdown 解析 */
   const sourceSnapshotRef = useRef("");
   const htmlSnapshotRef = useRef("");
+
+  /* ---------------- 翻译（本地文本模型，中英双向） ----------------
+   * 产品口径：翻译按钮与编辑器一体，译文写进编辑区，顶部「原文 / 译文」切换；
+   * 不写回条目、不改剪贴板、不动原图。译文缓存在 localStorage，重开窗口可复用。
+   */
+  const TRANS_DRAFT_KEY = "ic_trans_draft_v2";
+  const [translating, setTranslating] = useState(false);
+  const [hasTranslation, setHasTranslation] = useState(false);
+  const [transView, setTransView] = useState<"original" | "translated">("original");
+  const [transTarget, setTransTarget] = useState<"auto" | "zh" | "en">("auto");
+  /** 本次（或上次）实际使用的目标语言，来自后端判定，用于显示「自动：中 → 英」 */
+  const [transDetected, setTransDetected] = useState<"zh" | "en">("en");
+  /** 分段译文：原文与译文一一对应，切换视图、重翻单段都基于它 */
+  const [transSegs, setTransSegs] = useState<TransSegment[] | null>(null);
+  const [transProgress, setTransProgress] = useState<{ index: number; total: number } | null>(null);
+  /** 翻译阶段文案（加载模型 / 第 n 段 / 部分未译出） */
+  const [transStage, setTransStage] = useState<string>("");
+  /** 在译文里手动改过的内容：切回原文再切回来时保留，但不回写原文 */
+  const transEditedRef = useRef<string | null>(null);
+
+  /** 结构化翻译的产物：原文 JSON / 译文 JSON / 单元清单 / 各单元结果。
+      表格行列、合并、列宽、样式全在这两棵树里，切换视图只换树，不会走 Markdown。 */
+  const [transDocSrc, setTransDocSrc] = useState<any | null>(null);
+  const [transDocOut, setTransDocOut] = useState<any | null>(null);
+  const [transUnits, setTransUnits] = useState<{ id: string; text: string }[] | null>(null);
+  const [transBadUnitIds, setTransBadUnitIds] = useState<string[]>([]);
+  const transResultsRef = useRef<Map<string, string>>(new Map());
+
+  /** 按段拼接一侧文本：cont=true 用单换行，否则用空行，段数与原文永远一致 */
+  const joinSegs = useCallback((segs: TransSegment[], side: "src" | "trans") => {
+    let out = "";
+    for (const s of segs) {
+      if (out) out += s.cont ? "\n" : "\n\n";
+      out += (side === "src" ? s.src : s.trans).trimEnd();
+    }
+    return out;
+  }, []);
+
+  /** 取当前编辑区的 Markdown（翻译的输入永远以用户眼前看到的内容为准） */
+  const currentMarkdown = useCallback((): string => {
+    if (mode === "code") return monacoRef.current?.getValue() ?? codeTextRef.current;
+    if (richView === "layout" && richEditor) return htmlToMarkdown(richEditor.getHTML());
+    if (richView === "source") return sourceMd;
+    return sourceMd || content?.text || "";
+  }, [mode, richView, richEditor, sourceMd, content]);
+
+  /** 把一份 Markdown 灌进编辑器（三个视图一起同步，避免切视图后内容回退） */
+  const applyMarkdown = useCallback((md: string) => {
+    const html = markdownToHtml(md);
+    setSourceMd(md);
+    setLayoutHtml(html);
+    setPlainText(htmlToPlainText(html));
+    sourceSnapshotRef.current = md;
+    htmlSnapshotRef.current = html;
+    richEditor?.commands.setContent(html, { emitUpdate: false });
+  }, [richEditor]);
+
+  const doTranslate = useCallback(async (textOverride?: string, target?: "auto" | "zh" | "en") => {
+    if (translating) return;
+    if (mode === "code") {
+      push("代码条目不支持翻译，请先切到排版视图", "err");
+      return;
+    }
+    const tgt = target ?? transTarget;
+
+    /* ---------- 结构化通道：排版视图里直接翻文档树 ----------
+       表格行列/合并/列宽、列表层级、标题级别、内联格式全部由同一棵树带过去，
+       模型只接触"文字"，所以翻完的表格还是原来那张可编辑的表。 */
+    if (!textOverride && mode === "rich" && richView === "layout" && richEditor) {
+      const srcDoc = richEditor.getJSON();
+      const plan = collectDocUnits(srcDoc);
+      if (!plan.units.length) {
+        push("没有可翻译的文字内容", "err");
+        return;
+      }
+      setTranslating(true);
+      setTransProgress(null);
+      setTransStage("正在加载本地模型");
+      try {
+        const res = await api.translateUnits(plan.units, tgt);
+        const map = new Map<string, string>(res.units.map((u) => [u.id, u.text]));
+        transResultsRef.current = map;
+        const { doc: outDoc } = applyDocUnits(srcDoc, plan.units, map, {
+          targetZh: res.target === "zh",
+        });
+        const bad = res.units.filter((u) => u.status !== "ok").map((u) => u.id);
+        setTransDocSrc(srcDoc);
+        setTransDocOut(outDoc);
+        setTransUnits(plan.units);
+        setTransBadUnitIds(bad);
+        setTransSegs(null);
+        setTransDetected(res.target === "zh" ? "zh" : "en");
+        transEditedRef.current = null;
+        richEditor.commands.setContent(outDoc, { emitUpdate: false });
+        const html = richEditor.getHTML();
+        const md = htmlToMarkdown(html);
+        setLayoutHtml(html);
+        setPlainText(htmlToPlainText(html));
+        setSourceMd(md);
+        sourceSnapshotRef.current = md;
+        htmlSnapshotRef.current = html;
+        setHasTranslation(true);
+        setTransView("translated");
+        if (bad.length) {
+          push(`${bad.length} 处未译出（已保留原文），可点「重翻未译出」补齐`, "err");
+        } else {
+          push(`翻译完成 · ${plan.units.length} 处 · ${res.target === "zh" ? "中" : "英"} · 格式原样保留`, "ok");
+        }
+      } catch (e) {
+        const msg = String(e).includes("没有可用的本地文本模型")
+          ? "翻译需要本地文本模型，请到「设置 → 模型」下载或指定一个 GGUF"
+          : String(e).replace(/^Error:\s*/, "");
+        push(msg, "err");
+      } finally {
+        setTranslating(false);
+        setTransProgress(null);
+        setTransStage("");
+      }
+      return;
+    }
+
+    const src = (textOverride ?? currentMarkdown()).trim();
+    if (!src) {
+      push("没有可翻译的内容", "err");
+      return;
+    }
+    setTranslating(true);
+    setTransProgress(null);
+    setTransStage("正在加载本地模型");
+    try {
+      const res = await api.translateText(src, tgt);
+      const segs = res.segments ?? [];
+      setTransSegs(segs);
+      setTransDocSrc(null);
+      setTransDocOut(null);
+      setTransUnits(null);
+      setTransBadUnitIds([]);
+      setTransDetected(res.target === "zh" ? "zh" : "en");
+      transEditedRef.current = null;
+      // 一次渲染到位：进度到 100% 时编辑器里必须是完整的全文，不留半截
+      applyMarkdown(joinSegs(segs, "trans"));
+      setHasTranslation(true);
+      setTransView("translated");
+      try {
+        localStorage.setItem(TRANS_DRAFT_KEY, JSON.stringify({
+          src, target: res.target, segments: segs, ts: Date.now(),
+        }));
+      } catch { /* 存不下就只保留本次会话 */ }
+      const bad = segs.filter((s) => s.status !== "ok");
+      if (bad.length) {
+        push(`${bad.length} 段未译出（第 ${bad.map((s) => s.i).join("、")} 段已用原文占位），点段号可单独重翻`, "err");
+      } else {
+        push(`翻译完成 · ${segs.length} 段 · ${res.target === "zh" ? "中" : "英"} · 本地机翻`, "ok");
+      }
+    } catch (e) {
+      const msg = String(e).includes("没有可用的本地文本模型")
+        ? "翻译需要本地文本模型，请到「设置 → 模型」下载或指定一个 GGUF"
+        : String(e).replace(/^Error:\s*/, "");
+      push(msg, "err");
+    } finally {
+      setTranslating(false);
+      setTransProgress(null);
+      setTransStage("");
+    }
+  }, [translating, mode, currentMarkdown, transTarget, richEditor, layoutHtml, applyMarkdown, joinSegs, push]);
+
+  /** 只重翻未译出的段（保留已译好的部分，不整篇重跑） */
+  /** 重翻未译出的单元（结构化通道：只重跑那几处，其余译文和整棵树都不动） */
+  const retryUnits = useCallback(async (ids: string[]) => {
+    if (!transDocSrc || !transUnits || !richEditor || translating || !ids.length) return;
+    setTranslating(true);
+    setTransStage("正在重翻未译出的内容");
+    try {
+      const res = await api.translateRetryUnits(transUnits, ids, transDetected);
+      const map = transResultsRef.current;
+      for (const u of res.units) map.set(u.id, u.text);
+      transResultsRef.current = map;
+      const { doc: outDoc } = applyDocUnits(transDocSrc, transUnits, map, {
+        targetZh: transDetected === "zh",
+      });
+      const bad = res.units.filter((u) => u.status !== "ok").map((u) => u.id);
+      const prevBad = transBadUnitIds.filter((id) => !ids.includes(id));
+      const stillBad = [...prevBad, ...bad];
+      setTransBadUnitIds(stillBad);
+      setTransDocOut(outDoc);
+      transEditedRef.current = null;
+      if (transView === "translated") {
+        richEditor.commands.setContent(outDoc, { emitUpdate: false });
+        const html = richEditor.getHTML();
+        const md = htmlToMarkdown(html);
+        setLayoutHtml(html);
+        setPlainText(htmlToPlainText(html));
+        setSourceMd(md);
+        sourceSnapshotRef.current = md;
+        htmlSnapshotRef.current = html;
+      }
+      if (stillBad.length) push(`仍有 ${stillBad.length} 处未译出`, "err");
+      else push("未译出的内容已补齐", "ok");
+    } catch (e) {
+      push(String(e).replace(/^Error:\s*/, ""), "err");
+    } finally {
+      setTranslating(false);
+      setTransStage("");
+    }
+  }, [transDocSrc, transUnits, richEditor, translating, transDetected, transBadUnitIds, transView, push]);
+
+  const retrySegments = useCallback(async (indices: number[]) => {
+    if (!transSegs || translating || !indices.length) return;
+    setTranslating(true);
+    setTransStage("正在重翻未译出的段落");
+    try {
+      const res = await api.translateRetrySegments(transSegs, indices, transDetected);
+      const segs = res.segments ?? transSegs;
+      setTransSegs(segs);
+      transEditedRef.current = null;
+      if (transView === "translated") applyMarkdown(joinSegs(segs, "trans"));
+      const bad = segs.filter((s) => s.status !== "ok");
+      if (bad.length) push(`仍有 ${bad.length} 段未译出：第 ${bad.map((s) => s.i).join("、")} 段`, "err");
+      else push("未译出的段落已补齐", "ok");
+    } catch (e) {
+      push(String(e).replace(/^Error:\s*/, ""), "err");
+    } finally {
+      setTranslating(false);
+      setTransStage("");
+    }
+  }, [transSegs, translating, transDetected, transView, applyMarkdown, joinSegs, push]);
+
+  /** 原文 / 译文切换：结构化通道下直接换整棵文档树，表格结构两侧完全一致 */
+  const switchTransView = useCallback((next: "original" | "translated") => {
+    if (next === transView) return;
+    if (transDocSrc && transDocOut && richEditor) {
+      if (transView === "translated") transEditedRef.current = JSON.stringify(richEditor.getJSON());
+      let json = next === "translated" ? transDocOut : transDocSrc;
+      if (next === "translated" && transEditedRef.current) {
+        try { json = JSON.parse(transEditedRef.current); } catch { /* 解析失败就用原始译文树 */ }
+      }
+      richEditor.commands.setContent(json, { emitUpdate: false });
+      const html = richEditor.getHTML();
+      const md = htmlToMarkdown(html);
+      setLayoutHtml(html);
+      setPlainText(htmlToPlainText(html));
+      setSourceMd(md);
+      sourceSnapshotRef.current = md;
+      htmlSnapshotRef.current = html;
+      setTransView(next);
+      return;
+    }
+    if (!transSegs) return;
+    if (transView === "translated") transEditedRef.current = currentMarkdown();
+    if (next === "translated") {
+      applyMarkdown(transEditedRef.current ?? joinSegs(transSegs, "trans"));
+    } else {
+      applyMarkdown(joinSegs(transSegs, "src"));
+    }
+    setTransView(next);
+  }, [transView, transDocSrc, transDocOut, richEditor, transSegs, currentMarkdown, applyMarkdown, joinSegs]);
+
+  /** 把翻译载荷灌进编辑器（其它窗口「翻译」按钮走这里）。target 为空则自动判向 */
+  const loadTranslatePayload = useCallback(async (raw: string | null): Promise<boolean> => {
+    if (!raw) return false;
+    let payload: { text?: string; target?: string } = {};
+    try {
+      payload = JSON.parse(raw) as { text?: string; target?: string };
+    } catch {
+      return false;
+    }
+    const text = (payload.text ?? "").trim();
+    if (!text) return false;
+    const tgt: "auto" | "zh" | "en" = payload.target === "zh" || payload.target === "en" ? payload.target : "auto";
+    setTransTarget(tgt);
+    setSource("translate");
+    setId(null);
+    setLoading(false);
+    setSavedPath("");
+    setCopied(false);
+    setImgZoom(1);
+    setHasTranslation(false);
+    setTransView("original");
+    setTransSegs(null);
+    setTransDocSrc(null);
+    setTransDocOut(null);
+    setTransUnits(null);
+    setTransBadUnitIds([]);
+    transResultsRef.current = new Map();
+    transEditedRef.current = null;
+    syncedKeyRef.current = "";
+    setMode("rich");
+    setRichView("layout");
+    setContent({ kind: "text", text, html: null, image_path: null });
+    applyMarkdown(text);
+    // 命中同一段原文 + 同一语向的缓存才复用；语向不同宁可重译，避免「中文翻出来还是中文」
+    try {
+      const cached = JSON.parse(localStorage.getItem(TRANS_DRAFT_KEY) ?? "null") as
+        | { src: string; target: string; segments: TransSegment[]; ts: number }
+        | null;
+      if (cached?.segments?.length) {
+        const zhChars = (text.match(/[\u4e00-\u9fff]/g) ?? []).length;
+        const letters = (text.match(/[A-Za-z\u4e00-\u9fff]/g) ?? []).length || 1;
+        const expect = tgt === "auto" ? (zhChars / letters >= 0.2 ? "en" : "zh") : tgt;
+        if (cached.src.trim() === text && cached.target === expect) {
+          setTransSegs(cached.segments);
+          setTransDetected(expect === "zh" ? "zh" : "en");
+          applyMarkdown(joinSegs(cached.segments, "trans"));
+          setHasTranslation(true);
+          setTransView("translated");
+          push("已用缓存的译文，可点翻译按钮重来一遍");
+          return true;
+        }
+      }
+    } catch { /* 缓存读取失败就走正常翻译 */ }
+    // 结构化通道要求编辑器已就绪：把新内容灌进去后等一帧再译，避免退化成纯文本翻译
+    window.setTimeout(() => {
+      if (richEditorRef.current) void doTranslate(undefined, tgt);
+      else void doTranslate(text, tgt);
+    }, 260);
+    return true;
+  }, [applyMarkdown, doTranslate, joinSegs, push]);
+  loadTranslatePayloadRef.current = loadTranslatePayload;
+
+  // 打开编辑器就后台预热文本模型：点翻译时不再等冷启动
+  useEffect(() => {
+    if (mode === "code" || content?.kind === "image") return;
+    const timer = window.setTimeout(() => { void api.translatePrewarm(); }, 1200);
+    return () => window.clearTimeout(timer);
+  }, [mode, content?.kind]);
 
   // content 到达后同步进共用编辑器；Markdown 原文（无 html）时也按 Markdown 解析
   useEffect(() => {
@@ -580,6 +957,17 @@ export default function EntryEditorPage() {
     sourceSnapshotRef.current = md;
     htmlSnapshotRef.current = html;
     syncedKeyRef.current = key;
+
+    // 换了一份内容：上一次的译文树与单元清单全部作废，避免把旧译文套到新文档上
+    setTransDocSrc(null);
+    setTransDocOut(null);
+    setTransUnits(null);
+    setTransBadUnitIds([]);
+    setTransSegs(null);
+    setHasTranslation(false);
+    setTransView("original");
+    transResultsRef.current = new Map();
+    transEditedRef.current = null;
   }, [richEditor, content, mode, id]);
 
   const switchRichView = useCallback((next: "layout" | "plain" | "source") => {
@@ -989,14 +1377,80 @@ export default function EntryEditorPage() {
       >
         <div className="ee-title">
           {source === "ocr" ? <FileText size={15} /> : <FileCode2 size={15} />}
-          <span>{source === "ocr" ? "OCR 识别结果" : source === "stash" ? "资料夹 · 编辑" : t("entryEditorTitle")}</span>
+          <span>
+            {source === "ocr"
+              ? "OCR 识别结果"
+              : source === "stash"
+                ? "资料夹 · 编辑"
+                : source === "translate"
+                  ? "翻译"
+                  : t("entryEditorTitle")}
+          </span>
           {source === "ocr" ? (
             <span className="ee-kind">{ocrLang === "vlm" ? "大模型" : ocrLang}</span>
           ) : (
             kindLabelText && <span className="ee-kind">{kindLabelZh(kindLabelText)}</span>
           )}
+          {hasTranslation && <span className="ee-kind ee-kind-trans">{transView === "translated" ? "译文" : "原文"}</span>}
         </div>
         <div className="ee-actions">
+          {content?.kind !== "image" && mode !== "code" && (
+            <>
+              <div className="ee-trans-dir" role="group" aria-label="翻译方向">
+                {([
+                  ["auto", "自动", `自动判定：${transDetected === "zh" ? "英 → 中" : "中 → 英"}`],
+                  ["en", "中→英", "强制把中文译成英文"],
+                  ["zh", "英→中", "强制把英文译成中文"],
+                ] as const).map(([key, label, hint]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    className={transTarget === key ? "on" : ""}
+                    title={hint}
+                    onClick={() => setTransTarget(key)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              {hasTranslation && (
+                <div className="ee-view-switch ee-trans-switch" aria-label="原文与译文">
+                  <button
+                    type="button"
+                    className={transView === "original" ? "on" : ""}
+                    onClick={() => switchTransView("original")}
+                    title="查看原文"
+                  >
+                    <span>原文</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={transView === "translated" ? "on" : ""}
+                    onClick={() => switchTransView("translated")}
+                    title="查看译文"
+                  >
+                    <span>译文</span>
+                  </button>
+                </div>
+              )}
+              <button
+                type="button"
+                className={`ee-win-btn ee-trans-btn${translating ? " on" : ""}`}
+                onClick={() => {
+                  if (translating) {
+                    void api.translateCancel();
+                    setTransStage("正在取消…");
+                    return;
+                  }
+                  void doTranslate();
+                }}
+                title={translating ? "取消翻译" : "翻译：本地模型，中英互译，仅供参考"}
+                aria-label={translating ? "取消翻译" : "翻译"}
+              >
+                {translating ? <X size={15} /> : <Languages size={15} />}
+              </button>
+            </>
+          )}
           {source === "ocr" && (
             <button
               type="button"
@@ -1009,7 +1463,7 @@ export default function EntryEditorPage() {
               <RefreshCw size={15} />
             </button>
           )}
-          {source === "entry" && (
+          {source === "entry" && id !== null && (
             <button type="button" className="ee-save" onClick={() => void doSave()} disabled={loading || saving}>
               {saving ? <Check size={14} /> : <Save size={14} />}
               <span>{saving ? t("editorSaving") : t("save")}</span>
@@ -1071,6 +1525,48 @@ export default function EntryEditorPage() {
         <div className="ee-progress">
           <div className="ee-progress-bar" style={{ width: `${Math.max(4, progress.progress)}%` }} />
           <span className="ee-progress-label">{progress.stage} · {progress.progress}%</span>
+        </div>
+      )}
+      {translating && (
+        <div className="ee-progress ee-trans-progress">
+          <div
+            className="ee-progress-bar"
+            style={{ width: transProgress ? `${Math.round((transProgress.index / transProgress.total) * 100)}%` : "8%" }}
+          />
+          <span className="ee-progress-label">
+            {transStage || (transProgress ? `正在翻译 · 第 ${transProgress.index}/${transProgress.total} 段` : "正在翻译")}
+          </span>
+          <button type="button" className="ee-progress-cancel" onClick={() => void api.translateCancel()}>
+            取消
+          </button>
+        </div>
+      )}
+      {!translating && hasTranslation && (
+        (transUnits && transBadUnitIds.length > 0) ||
+        (transSegs && transSegs.some((s) => s.status !== "ok"))
+      ) && (
+        <div className="ee-trans-bad" role="status">
+          <span>未译出：</span>
+          {transUnits ? (
+            <span className="ee-trans-bad-count">{transBadUnitIds.length} 处（已保留原文）</span>
+          ) : (
+            (transSegs ?? []).filter((s) => s.status !== "ok").map((s) => (
+              <button key={s.i} type="button" onClick={() => void retrySegments([s.i])} title="只重翻这一段">
+                第 {s.i} 段
+              </button>
+            ))
+          )}
+          <button
+            type="button"
+            className="ee-trans-bad-all"
+            onClick={() =>
+              transUnits
+                ? void retryUnits(transBadUnitIds)
+                : void retrySegments((transSegs ?? []).filter((s) => s.status !== "ok").map((s) => s.i))
+            }
+          >
+            重翻未译出
+          </button>
         </div>
       )}
       {exporting && (
@@ -1240,6 +1736,7 @@ export default function EntryEditorPage() {
       </div>
 
       <footer className="ee-footer">
+        {hasTranslation && <span className="ee-trans-hint">本地机翻，仅供参考</span>}
         {source === "ocr" ? (
           <>
             <span className="ee-saved" title={savedPath}>

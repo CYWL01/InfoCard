@@ -346,6 +346,10 @@ export default function PinPage() {
 
   const shownSrc = annotating && annotationBase ? annotationBase : info?.path ?? "";
 
+  /** 供事件回调（菜单动作）读取最新 showStatus，避免把回调塞进依赖数组。 */
+  const showStatusRef = useRef(showStatus);
+  showStatusRef.current = showStatus;
+
   const flushBounds = useCallback(() => {
     rafRef.current = null;
     const b = pendingRef.current;
@@ -644,6 +648,21 @@ export default function PinPage() {
         } else if (a.action === "ocr-open") {
           // 右键 OCR：打开结果窗口。若已有缓存直接显示，否则现场识别（带进度）。
           void runVlmRef.current(true);
+        } else if (a.action === "translate") {
+          // 右键翻译：优先吃已有 OCR 缓存，不重复识别；只出译文，不改贴图。
+          void (async () => {
+            try {
+              const payload = await runVlmRef.current(false);
+              const text = payload?.doc?.text ?? "";
+              if (!text.trim()) {
+                showStatusRef.current?.("未识别到文字，无法翻译");
+                return;
+              }
+              await api.editorTranslateText(text);
+            } catch (e) {
+              showStatusRef.current?.(`翻译失败：${String(e)}`);
+            }
+          })();
         }
       },
     ).then((f) => {

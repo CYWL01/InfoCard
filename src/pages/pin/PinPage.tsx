@@ -598,8 +598,6 @@ export default function PinPage() {
     [info, vlmBusy, showStatus],
   );
 
-  /** 贴图加载完成（info.path 变化）后自动后台识别一次，不弹窗。 */
-  const autoVlmPathRef = useRef<string>("");
   const runVlmRef = useRef(runVlm);
   runVlmRef.current = runVlm;
   /** 贴图吸附开关：从设置读一次（缺省开启）。拖动开始时按此判断是否取磁吸目标。 */
@@ -612,17 +610,6 @@ export default function PinPage() {
       .catch(() => {});
   }, []);
 
-  useEffect(() => {
-    const path = info?.path ?? "";
-    if (!path || path === autoVlmPathRef.current) return;
-    autoVlmPathRef.current = path;
-    setVlmDoc(null);
-    vlmDocRef.current = null;
-    // 等图片真正显示后再识别，避免抢占贴图显示时序
-    const timer = window.setTimeout(() => void runVlmRef.current(false), 700);
-    return () => window.clearTimeout(timer);
-  }, [info?.path]);
-
   /** 大模型识别进度：贴边显示阶段与百分比。 */
   useEffect(() => {
     let un = () => {};
@@ -634,19 +621,16 @@ export default function PinPage() {
     return () => un();
   }, []);
 
-  /** 其他窗口覆盖 OCR 缓存后：清本窗口内存缓存并按新缓存重建文本层（G4 / J2）。 */
+  /** 其他窗口覆盖 OCR 缓存后：清本窗口内存缓存，等下次手动识别。 */
   useEffect(() => {
     let un = () => {};
     void listen<{ cacheKey?: string | null }>("ocr-cache-updated", () => {
       vlmDocRef.current = null;
       vlmPathRef.current = "";
       setVlmDoc(null);
-      // 缓存被清：若当前贴图有 OCR 结果，后台重新识别一次
-      const path = info?.path ?? "";
-      if (path) void runVlmRef.current(false);
     }).then((f) => (un = f));
     return () => un();
-  }, [info?.path]);
+  }, []);
 
   // 独立右键菜单的动作回投：进来先关菜单窗（菜单自己也会关，这里做幂等兜底）。
   useEffect(() => {

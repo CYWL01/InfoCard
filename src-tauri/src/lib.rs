@@ -41,6 +41,8 @@ pub(crate) static TOAST_VISIBLE: AtomicBool = AtomicBool::new(false);
 
 /// 最近一次主窗原生 resize 时间；调整尺寸/拖动边框期间不允许失焦自动隐藏。
 pub(crate) static LAST_RESIZE: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+/// 最近一次唤出主窗时间；唤出后短窗口内豁免失焦自动隐藏，避免后台激活未完成时被 blur 竞态收起。
+pub(crate) static LAST_BRING: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
 /// 打开设置前主窗是否本来就是置顶（关闭设置时恢复原状态）。
 pub(crate) static MAIN_TOPMOST_BEFORE_SETTINGS: AtomicBool = AtomicBool::new(false);
 
@@ -222,29 +224,67 @@ fn bring_main_at_cursor(app: &tauri::AppHandle) {
     bring_main_impl(app, true);
 }
 
-fn bring_main_impl(app: &tauri::AppHandle, reposition: bool) {
+/// 托盘左键：主窗可见则收起，不可见则唤出到光标旁（双向切换）。
+fn toggle_main(app: &tauri::AppHandle) {
     if let Some(win) = app.get_webview_window("main") {
-        // 唤出前记录前台窗口：Alt+数字 与「粘贴」按钮都要知道该粘回哪里。
-        // 窗口已获得焦点时不覆盖，否则会把我们自己记成目标。
-        if !win.is_focused().unwrap_or(false) {
-            if let Some(state) = app.try_state::<AppState>() {
-                crate::paste::record_target_window(&state.target_hwnd);
-            }
+        if win.is_visible().unwrap_or(false) {
+            let _ = win.hide();
+        } else {
+            bring_main_at_cursor(app);
         }
-        let was_visible = win.is_visible().unwrap_or(false);
-        if reposition || !was_visible {
-            place_main_near_cursor(app);
+    }
+}
+
+fn bring_main_impl(app: &tauri::AppHandle, reposition: bool) {
+    let Some(win) = app.get_webview_window("main") else {
+        crate::log::log("[main] bring: 未找到 main 窗口句柄");
+        return;
+    };
+    // 唤出前记录前台窗口：Alt+数字 与「粘贴」按钮都要知道该粘回哪里。
+    // 窗口已获得焦点时不覆盖，否则会把我们自己记成目标。
+    if !win.is_focused().unwrap_or(false) {
+        if let Some(state) = app.try_state::<AppState>() {
+            crate::paste::record_target_window(&state.target_hwnd);
         }
+    }
+    let was_visible = win.is_visible().unwrap_or(false);
+    if let Ok(mut t) = LAST_BRING.lock() {
+        *t = Some(std::time::Instant::now());
+    }
+    let size = win.outer_size().map(|s| (s.width, s.height)).ok();
+    let pos = win.outer_position().map(|p| (p.x, p.y)).ok();
+    crate::log::log(&format!(
+        "[main] bring visible={was_visible} size={size:?} pos={pos:?} reposition={reposition}"
+    ));
+    if reposition || !was_visible {
+        place_main_near_cursor(app);
+    }
+    let show_r = win.show();
+    let unmin_r = win.unminimize();
+    let focus_r = win.set_focus();
+    nudge_repaint(&win);
+    // show 后校验可见性：WebView2 从隐藏态恢复时偶发首帧不重绘 / 窗口未真正前置，
+    // 若仍不可见则延迟再 show + 取消最小化 + 重绘一次兜底。
+    let visible_after = win.is_visible().unwrap_or(false);
+    crate::log::log(&format!(
+        "[main] bring 调用完成 show={show_r:?} unminimize={unmin_r:?} set_focus={focus_r:?} visible_after={visible_after}"
+    ));
+    if !visible_after {
+        std::thread::sleep(std::time::Duration::from_millis(120));
         let _ = win.show();
         let _ = win.unminimize();
         let _ = win.set_focus();
         nudge_repaint(&win);
-        #[cfg(windows)]
-        {
-            if let Ok(hwnd) = win.hwnd() {
-                unsafe {
-                    force_foreground(hwnd.0 as isize as *mut std::ffi::c_void);
-                }
+        crate::log::log(&format!(
+            "[main] bring 兜底重试后 visible={}",
+            win.is_visible().unwrap_or(false)
+        ));
+    }
+    #[cfg(windows)]
+    {
+        if let Ok(hwnd) = win.hwnd() {
+            unsafe {
+                force_foreground(hwnd.0 as isize as *mut std::ffi::c_void);
             }
         }
     }
@@ -365,7 +405,7 @@ fn acquire_single_instance() -> bool {
     use windows::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS};
     use windows::Win32::System::Threading::CreateMutexW;
     use windows::Win32::UI::WindowsAndMessaging::{
-        FindWindowW, SetForegroundWindow, ShowWindow, SW_SHOW,
+        FindWindowW, SetForegroundWindow, ShowWindow, SW_RESTORE,
     };
 
     unsafe {
@@ -376,7 +416,9 @@ fn acquire_single_instance() -> bool {
         if GetLastError() == ERROR_ALREADY_EXISTS {
             if let Ok(hwnd) = FindWindowW(None, w!("InfoCard")) {
                 if !hwnd.0.is_null() {
-                    let _ = ShowWindow(hwnd, SW_SHOW);
+                    // SW_RESTORE 同时覆盖「被隐藏」和「最小化到任务栏」两种状态，
+                    // 比 SW_SHOW 更稳；恢复后再尝试前置。
+                    let _ = ShowWindow(hwnd, SW_RESTORE);
                     let _ = SetForegroundWindow(hwnd);
                 }
             }
@@ -1140,7 +1182,7 @@ pub fn run() {
                     } = event
                     {
                         let app = tray.app_handle();
-                        bring_main(app);
+                        toggle_main(app);
                     }
                 })
                 .build(app)?;

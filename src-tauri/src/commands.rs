@@ -2807,6 +2807,14 @@ pub fn hide_main_window(state: State<AppState>, force: Option<bool>) -> Result<(
                 .and_then(|t| *t)
                 .map(|t| t.elapsed().as_millis() < 1200)
                 .unwrap_or(false);
+            // 唤出后 1000ms 内豁免失焦自动隐藏：后台激活可能尚未完成，
+            // 此时 webview 易误判 blur，短窗口内收起会表现为「唤出一闪即没」。
+            let recently_brought = crate::LAST_BRING
+                .lock()
+                .ok()
+                .and_then(|t| *t)
+                .map(|t| t.elapsed().as_millis() < 1000)
+                .unwrap_or(false);
             // 下列场景无论是否 force 都不收起：设置/编辑器/提示/截图仍在进行。
             // 弹层窗口（编辑器 / 新建资料）以「窗口实际可见」为准而不是静态标记：
             // 标记一旦漏复位就会让主窗永远不再自动隐藏（已踩过）。
@@ -2823,7 +2831,7 @@ pub fn hide_main_window(state: State<AppState>, force: Option<bool>) -> Result<(
                 return Ok(());
             }
             if !force
-                && (win.is_always_on_top().unwrap_or(false) || recently_resized)
+                && (win.is_always_on_top().unwrap_or(false) || recently_resized || recently_brought)
             {
                 return Ok(());
             }

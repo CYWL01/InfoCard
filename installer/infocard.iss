@@ -45,7 +45,10 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 PrivilegesRequired=admin
 UsePreviousAppDir=yes
-CloseApplications=yes
+; force：检测到占用待更新文件的进程时直接强制结束，不再先优雅等待、
+; 也不会卡在"正在关闭应用程序"后弹出"选择操作"询问框。sidecar(llama-server)
+; 这类无窗口子进程不会响应关闭消息，必须强制终止。
+CloseApplications=force
 RestartApplications=no
 AllowNoIcons=yes
 ; 安装向导左栏 / 右上角换成 InfoCard 品牌图（由 scripts/make-wizard-images.ps1 生成）
@@ -164,9 +167,23 @@ begin
       end;
 end;
 
+{ 安装一开始就结束旧实例及其整棵进程树：/T 连带结束 sidecar(llama-server)。
+  旧版本退出时可能残留无窗口的孤儿 sidecar，Restart Manager 未必枚举到，
+  这里按进程名兜底强杀，避免覆盖安装时文件被占用、卡在"正在关闭应用程序"。 }
+procedure KillOldInstances;
+var
+  RC: Integer;
+begin
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /T /IM infocard.exe', '',
+       SW_HIDE, ewWaitUntilTerminated, RC);
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /T /IM llama-server.exe', '',
+       SW_HIDE, ewWaitUntilTerminated, RC);
+end;
+
 function InitializeSetup: Boolean;
 begin
   Result := True;
+  KillOldInstances;
   if not WebView2Installed then
     MsgBox('没有检测到 Microsoft Edge WebView2 运行时。' + #13#10 +
            'InfoCard 依赖它显示界面，请先安装（可从微软官网免费下载），否则程序无法启动。',

@@ -353,6 +353,46 @@ export default function App() {
     };
   }, [isMainWindow]);
 
+  // 失焦自动隐藏（主窗级，对剪贴板 / 资料夹 / 卡片所有页面统一生效）。
+  // 规则：只有点到主窗外部（窗口 blur）才收起；窗内切换页面是同一窗口内导航，
+  // 不触发 blur，因此不会误藏。原先该逻辑只绑在剪贴板页，切到资料夹/卡片页即失效。
+  useEffect(() => {
+    if (!isMainWindow) return;
+    const win = getCurrentWindow();
+    let blurTimer: ReturnType<typeof setTimeout> | null = null;
+    let lastMouseDown = 0;
+    const onPointerDown = () => {
+      lastMouseDown = Date.now();
+    };
+    const onBlur = () => {
+      if (!useClipboardStore.getState().settings.autohide) return;
+      // 刚在窗内点击的 300ms 内不收起，避免把窗内交互误判成失焦
+      if (Date.now() - lastMouseDown < 300) return;
+      if (blurTimer) clearTimeout(blurTimer);
+      blurTimer = setTimeout(() => {
+        void win.isAlwaysOnTop().then((pinned) => {
+          if (pinned) return;
+          void api.hideWindow();
+        });
+      }, 220);
+    };
+    const onFocus = () => {
+      if (blurTimer) {
+        clearTimeout(blurTimer);
+        blurTimer = null;
+      }
+    };
+    window.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("blur", onBlur);
+    window.addEventListener("focus", onFocus);
+    return () => {
+      window.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("blur", onBlur);
+      window.removeEventListener("focus", onFocus);
+      if (blurTimer) clearTimeout(blurTimer);
+    };
+  }, [isMainWindow]);
+
   useEffect(() => {
     document.documentElement.lang = "zh-CN";
   }, []);

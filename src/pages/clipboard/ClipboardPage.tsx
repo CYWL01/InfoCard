@@ -26,9 +26,6 @@ export default function ClipboardPage({ onCards }: { onCards: () => void }) {
   /** 资料夹列表的滚动容器（上下跳转按钮共用同一组件） */
   const stashScrollRef = useRef<HTMLDivElement | null>(null);
   const [dropping, setDropping] = useState(false);
-  const blurTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const autohideRef = useRef(s.settings.autohide);
-  autohideRef.current = s.settings.autohide;
 
   const rowEstimator = useCallback((i: number) => {
     const id = s.order[i];
@@ -194,45 +191,7 @@ export default function ClipboardPage({ onCards }: { onCards: () => void }) {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  // blur auto-hide (clipboard page only, skip when pinned or dragging)
-  useEffect(() => {
-    const win = getCurrentWindow();
-    let lastMouseDown = 0;
-    const onPointerDown = () => { lastMouseDown = Date.now(); };
-    const onBlur = () => {
-      if (!autohideRef.current) return;
-      if (Date.now() - lastMouseDown < 300) return;
-      if (blurTimer.current) clearTimeout(blurTimer.current);
-      // 先同步挂定时器，pin 检查放到回调里做：
-      // 原来 await isAlwaysOnTop() 是一次 IPC 往返，会推迟定时器挂载时机；
-      // 500ms → 220ms 让"点别处自动收起"更跟手，仍留足防误触窗口的缓冲。
-      blurTimer.current = setTimeout(() => {
-        void win.isAlwaysOnTop().then((pinned) => {
-          if (pinned) return;
-          void api.hideWindow();
-        });
-      }, 220);
-    };
-    const onFocus = () => {
-      if (blurTimer.current) {
-        clearTimeout(blurTimer.current);
-        blurTimer.current = null;
-      }
-    };
-    window.addEventListener("pointerdown", onPointerDown);
-    window.addEventListener("blur", onBlur);
-    window.addEventListener("focus", onFocus);
-    return () => {
-      window.removeEventListener("pointerdown", onPointerDown);
-      window.removeEventListener("blur", onBlur);
-      window.removeEventListener("focus", onFocus);
-      // 组件卸载（如切到卡片页）时清掉待触发的隐藏定时器，避免窗口莫名消失
-      if (blurTimer.current) {
-        clearTimeout(blurTimer.current);
-        blurTimer.current = null;
-      }
-    };
-  }, []);
+  // 失焦自动隐藏已上移到 App 主窗级（App.tsx），对所有页面统一生效，这里不再单独绑定。
 
   // infinite scroll
   // A2：滚动监听必须在 list-viewport 真正挂载后再绑定——首屏空态/加载中时 ref 为 null，

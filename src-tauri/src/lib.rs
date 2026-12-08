@@ -1176,6 +1176,11 @@ pub fn run() {
                         std::thread::sleep(std::time::Duration::from_millis(50));
                         // 退出前关闭贴图浮窗并清理其临时 PNG（process::exit 不会走窗口析构）
                         commands::close_all_pins(app.clone());
+                        // process::exit 绕过 RunEvent::Exit 钩子，必须在这里主动回收
+                        // OCR / 文本引擎 sidecar 子进程；否则它们成为孤儿，残留并占用
+                        // vlm/textai 目录下的 dll/exe/模型文件，导致覆盖安装时无法关闭。
+                        ocr_vlm::shutdown();
+                        text_ai::shutdown();
                         // 退出前恢复系统剪贴板历史（接管注册表）
                         winv::restore_on_exit();
                         std::process::exit(0);

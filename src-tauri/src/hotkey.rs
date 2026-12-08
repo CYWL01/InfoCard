@@ -58,6 +58,9 @@ static CARD_VK: [AtomicU32; 2] = [AtomicU32::new(b'W' as u32), AtomicU32::new(b'
 static CARD_MODS: [AtomicU32; 2] = [AtomicU32::new(1), AtomicU32::new(1)];
 static CARD_TRIGGERED: [AtomicBool; 2] = [AtomicBool::new(false), AtomicBool::new(false)];
 static CARD_WIN_FIRED: [AtomicBool; 2] = [AtomicBool::new(false), AtomicBool::new(false)];
+/// 本轮卡片热键已命中：用于吞掉基础键抬起与 Alt 抬起（Alt 组合无 Win，
+/// 不能复用仅 Win 组合使用的 CARD_WIN_FIRED）。
+static CARD_FIRED: [AtomicBool; 2] = [AtomicBool::new(false), AtomicBool::new(false)];
 
 /// 隐藏 / 显示所有贴图（默认 Ctrl+O）：一个键双向切换。
 /// 与截图热键一样走低层钩子、匹配即吞键，否则会被前台程序（浏览器 Ctrl+O 打开文件）先吃掉。
@@ -428,10 +431,17 @@ pub fn pin_shortcut() -> String {
     shortcut_string(PIN_MODS.load(Ordering::SeqCst), PIN_VK.load(Ordering::SeqCst))
 }
 
+fn async_down(vk: VIRTUAL_KEY) -> bool {
+    unsafe { (GetAsyncKeyState(vk.0 as i32) & 0x8000u16 as i16) != 0 }
+}
+
 fn mods_match(required: u32) -> bool {
-    let alt = unsafe { GetKeyState(VK_MENU.0 as i32) & 0x8000u16 as i16 != 0 };
-    let ctrl = unsafe { GetKeyState(VK_CONTROL.0 as i32) & 0x8000u16 as i16 != 0 };
-    let shift = unsafe { GetKeyState(VK_SHIFT.0 as i32) & 0x8000u16 as i16 != 0 };
+    // 低层钩子跑在专用线程：GetKeyState 反映的是该线程消息队列处理过的状态，
+    // 对全局物理按键存在滞后，会偶发漏匹配（表现为热键时灵时不灵、组合漏给系统）。
+    // 修饰键一律用 GetAsyncKeyState 读物理全局状态，与 Win 键兜底保持一致。
+    let alt = async_down(VK_MENU);
+    let ctrl = async_down(VK_CONTROL);
+    let shift = async_down(VK_SHIFT);
     let win = win_phys_down();
     (required & 1 != 0) == alt && (required & 2 != 0) == ctrl && (required & 4 != 0) == shift && (required & 8 != 0) == win
 }
@@ -564,6 +574,7 @@ unsafe extern "system" fn hook_proc(n_code: i32, w_param: WPARAM, l_param: LPARA
                         if !CARD_TRIGGERED[kind].swap(true, Ordering::SeqCst) {
                             crate::log::log(&format!("[hotkey] card shortcut triggered kind={kind}"));
                         }
+                        CARD_FIRED[kind].store(true, Ordering::SeqCst);
                         if cmods & 8 != 0 {
                             CARD_WIN_FIRED[kind].store(true, Ordering::SeqCst);
                         }
@@ -597,6 +608,7 @@ unsafe extern "system" fn hook_proc(n_code: i32, w_param: WPARAM, l_param: LPARA
                         {
                             if !CARD_WIN_FIRED[kind].swap(true, Ordering::SeqCst) {
                                 CARD_TRIGGERED[kind].store(true, Ordering::SeqCst);
+                                CARD_FIRED[kind].store(true, Ordering::SeqCst);
                                 crate::log::log(&format!("[hotkey] card shortcut triggered kind={kind} (key-first)"));
                             }
                             return LRESULT(1);
@@ -641,13 +653,25 @@ unsafe extern "system" fn hook_proc(n_code: i32, w_param: WPARAM, l_param: LPARA
                 if vk == STASH_VK.load(Ordering::SeqCst) && STASH_WIN_FIRED.load(Ordering::SeqCst) {
                     return LRESULT(1);
                 }
-                // 信息卡片热键的键抬起同理
+                // 信息卡片热键的键抬起同理（Alt 组合与 Win 组合都要吞掉基础键 up）
                 for kind in 0..2 {
                     if vk == CARD_VK[kind].load(Ordering::SeqCst)
-                        && CARD_WIN_FIRED[kind].load(Ordering::SeqCst)
+                        && CARD_FIRED[kind].load(Ordering::SeqCst)
                     {
                         return LRESULT(1);
                     }
+                }
+                // Alt 抬起：本轮任一热键已命中时吞掉 Alt up，并补发 Alt up 释放修饰状态，
+                // 避免 Alt 卡在前台窗口（Alt+W / Alt+E 路径）。
+                if vk == VK_MENU.0 as u32
+                    && (WIN_V_FIRED.load(Ordering::SeqCst)
+                        || STASH_WIN_FIRED.load(Ordering::SeqCst)
+                        || CARD_FIRED[0].load(Ordering::SeqCst)
+                        || CARD_FIRED[1].load(Ordering::SeqCst))
+                {
+                    unsafe { keybd_event(VK_MENU.0 as u8, 0, KEYEVENTF_KEYUP, 0); }
+                    crate::log::log("[hotkey] alt-up swallowed + released");
+                    return LRESULT(1);
                 }
             }
         }
@@ -766,6 +790,11 @@ pub fn start_polling(
                     && !phys_down(VIRTUAL_KEY(CARD_VK[kind].load(Ordering::SeqCst) as u16))
                 {
                     CARD_WIN_FIRED[kind].store(false, Ordering::SeqCst);
+                }
+                if CARD_FIRED[kind].load(Ordering::SeqCst) && !async_down(VK_MENU)
+                    && !phys_down(VIRTUAL_KEY(CARD_VK[kind].load(Ordering::SeqCst) as u16))
+                {
+                    CARD_FIRED[kind].store(false, Ordering::SeqCst);
                 }
             }
             // 轮询间隔直接影响 Win+V 唤出/响应的跟手程度：20ms → 8ms，

@@ -50,6 +50,13 @@ OCR 与智能整理共用同一套运行时，以 `llama-server.exe` 作为独�
 （`--allow-missing-models` 可跳过，用于只验证构建链路）。只跑 `npm run tauri:dev` 或 `npm run build`
 不受影响。
 
+## 运行注意
+
+- `bin/` 是 llama.cpp 的 Windows x64 运行时（sidecar），在本地 `127.0.0.1:18765`（vlm）/ `18766`（textai）起服务，完全离线、不联网；`models/` 是权重，主模型负责读图，mmproj 投影层负责把图像转成模型能理解的向量。
+- 主模型文件名被程序硬编码查找，不能改名；建议内存 16 GB 以上，模型加载后常驻内存、识别时 CPU 占用明显上升属正常。
+- 不要同时手动再跑一个 `llama-server`，端口会冲突；识别失败时看应用数据目录里 `[vlm]` 开头的日志。
+- 两个模型权重未随源码仓库分发，升级 / 分发前请自行确认其许可条款。
+
 ## 升级 / 替换
 
 程序**按固定文件名查找**模型，不记录版本号，升级就是同名覆盖，不需要改配置或代码。
@@ -57,8 +64,10 @@ OCR 与智能整理共用同一套运行时，以 `llama-server.exe` 作为独�
 **vlm**
 
 - 只换模型：新的主权重与视觉层分别改名为 `Xiaomi-OCR-0.Q4_K_M.gguf` 与 `Xiaomi-OCR-0.mmproj-bf16.gguf`，两者必须同属一套。
-- 换运行时：整个 `bin/` 替换为新版本编译好的 Windows x64 包，`llama-server.exe` 与其依赖 DLL 必须同一版本整套。
+- 换不同模型家族时注意：提示词与输出格式可能不同，识别排版未必还能保持；`mmproj` 必须和主模型是同一套，不能混搭。不想改名也可以在「设置 → 模型 → OCR 模型」里直接另选主模型 + mmproj（成对选择，缺一个不给确认），并可随时「恢复内置」退回 `models/` 里这两个文件。
+- 换运行时：整个 `bin/` 替换为新版本编译好的 Windows x64 包，`llama-server.exe` 与其依赖 DLL 必须同一版本整套；只换 exe 不换 dll 通常会启动失败。
 - gguf 格式与 llama.cpp 版本配套，新模型若用了更新的 gguf 特性，需要同步升级 `bin/`。
+- 精简体积：`bin/` 里约 26 个 `llama-*` 命令行工具（`llama-cli.exe`、`llama-bench.exe`、`llama-quantize.exe` 等）应用用不到，可删约 16 MB；但 `llama-server.exe` 及其依赖的 `*-impl.dll`、`llama-common.dll`、`llama.dll`、`mtmd.dll`、`ggml*.dll`（含 `ggml-vulkan.dll`）、`libomp.dll` 不能删。
 
 **textai**
 

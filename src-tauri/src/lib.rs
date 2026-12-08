@@ -227,11 +227,16 @@ fn bring_main_at_cursor(app: &tauri::AppHandle) {
 /// 托盘左键：主窗可见则收起，不可见则唤出到光标旁（双向切换）。
 fn toggle_main(app: &tauri::AppHandle) {
     if let Some(win) = app.get_webview_window("main") {
-        if win.is_visible().unwrap_or(false) {
+        let visible = win.is_visible().unwrap_or(false);
+        if visible {
+            crate::log::log("[tray] 左键切换：隐藏主窗");
             let _ = win.hide();
         } else {
+            crate::log::log("[tray] 左键切换：唤出主窗");
             bring_main_at_cursor(app);
         }
+    } else {
+        crate::log::log("[tray] 左键切换：未找到 main 窗口");
     }
 }
 
@@ -1130,6 +1135,8 @@ pub fn run() {
                 .icon(app.default_window_icon().unwrap().clone())
                 .tooltip("InfoCard")
                 .menu(&tray_menu)
+                // 左键不弹上下文菜单（仅右键弹）；左键走下面的 on_tray_icon_event 做显隐切换
+                .show_menu_on_left_click(false)
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "show" => {
                         bring_main(app);
@@ -1176,8 +1183,11 @@ pub fn run() {
                     _ => {}
                 })
                 .on_tray_icon_event(|tray, event| {
+                    // 只响应左键抬起（Up）：按下(Down)与抬起(Up)会各派发一次 Click，
+                    // 若两次都切换会互相抵消（表现为只能显示、无法隐藏）。
                     if let tauri::tray::TrayIconEvent::Click {
                         button: tauri::tray::MouseButton::Left,
+                        button_state: tauri::tray::MouseButtonState::Up,
                         ..
                     } = event
                     {

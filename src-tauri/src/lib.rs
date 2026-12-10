@@ -909,22 +909,29 @@ pub fn run() {
                                                 .flatten()
                                         })
                                 } else {
-                                    db_guard
-                                        .upsert_entry(
-                                            &entry.kind,
-                                            &hash,
-                                            entry.text.as_deref(),
-                                            entry.html.as_deref(),
-                                            entry.image_path.as_deref(),
-                                            files_json.as_deref(),
-                                            &entry.source,
-                                            ts,
-                                            entry.text.as_ref().map(|s| s.len() as i64).unwrap_or(0),
-                                            &tags_json,
-                                        )
-                                        .ok()
-                                        .flatten()
-                                        .or_else(|| db_guard.ids_by_hash(&hash).ok().flatten())
+                                    match db_guard.upsert_entry(
+                                        &entry.kind,
+                                        &hash,
+                                        entry.text.as_deref(),
+                                        entry.html.as_deref(),
+                                        entry.image_path.as_deref(),
+                                        files_json.as_deref(),
+                                        &entry.source,
+                                        ts,
+                                        entry.text.as_ref().map(|s| s.len() as i64).unwrap_or(0),
+                                        &tags_json,
+                                    ) {
+                                        Ok(opt) => opt.or_else(|| {
+                                            db_guard.ids_by_hash(&hash).ok().flatten()
+                                        }),
+                                        Err(e) => {
+                                            crate::log::log(&format!(
+                                                "[clipboard] 入库失败 kind={} hash={}: {}",
+                                                entry.kind, &hash, e
+                                            ));
+                                            db_guard.ids_by_hash(&hash).ok().flatten()
+                                        }
+                                    }
                                 };
                                 if let Some(id) = id {
                                     drop(db_guard);
@@ -1287,6 +1294,8 @@ pub fn run() {
             commands::set_settings,
             commands::set_autostart,
             commands::log_line,
+            commands::get_logs,
+            commands::clear_logs,
             commands::export_backup,
             commands::get_backup_stats,
             commands::cancel_backup,

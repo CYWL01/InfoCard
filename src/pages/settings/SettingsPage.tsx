@@ -32,7 +32,7 @@ import {
 import Modal from "../../components/Modal";
 import SelectField from "../../components/SelectField";
 import Toasts from "../../components/Toasts";
-import { api, getDataRoot, saveBackgroundImage, setDataRoot, toLocalUrl } from "../../lib/api";
+import { api, getDataRoot, saveBackgroundImage, setDataRoot, toLocalUrl, type LogLineEntry } from "../../lib/api";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { blobToBase64 } from "../../lib/ocr-export";
 import { refreshSettings, useClipboardStore } from "../../store/clipboard";
@@ -390,6 +390,33 @@ export default function SettingsPage() {
   const [altKeys, setAltKeys] = useState<string[]>(DEFAULT_ALT_KEYS);
   const [pinKey, setPinKey] = useState("Ctrl+O");
   const [ocrStats, setOcrStats] = useState<{ entries: number; sourceBytes: number } | null>(null);
+  /** 操作日志（最近 N 条，时间倒序） */
+  const [logs, setLogs] = useState<LogLineEntry[]>([]);
+  const [logsLoading, setLogsLoading] = useState(false);
+  const [logsError, setLogsError] = useState<string | null>(null);
+  const [confirmClearLogs, setConfirmClearLogs] = useState(false);
+
+  const loadLogs = useCallback(async () => {
+    setLogsLoading(true);
+    setLogsError(null);
+    try {
+      setLogs(await api.getLogs(300));
+    } catch (e) {
+      setLogsError(String(e));
+    } finally {
+      setLogsLoading(false);
+    }
+  }, []);
+
+  const clearLogs = useCallback(async () => {
+    try {
+      await api.clearLogs();
+      push("日志已清空", "ok");
+      void loadLogs();
+    } catch (e) {
+      push(String(e), "err");
+    }
+  }, [loadLogs]);
 
   const refreshOcrStats = useCallback(async () => {
     try {
@@ -2689,6 +2716,37 @@ export default function SettingsPage() {
             onConfirm={() => setConfirmClear(true)}
             icon={<Eraser size={13} />}
           />
+          <GroupTitle>{"操作日志"}</GroupTitle>
+          <ActionRow
+            label="运行记录"
+            sub="记录剪贴板入库、删除、清空、备份与各类设置操作；仅保存类型、来源与短摘要，敏感内容打码"
+          >
+            <button className="btn btn-secondary" disabled={logsLoading} onClick={() => void loadLogs()}>
+              <RefreshCw size={13} />
+              {"刷新日志"}
+            </button>
+            <button className="btn btn-danger" disabled={logsLoading} onClick={() => setConfirmClearLogs(true)}>
+              <Trash2 size={13} />
+              {"清空日志"}
+            </button>
+          </ActionRow>
+          {logsError && <div className="st-log-error">{"日志读取失败：" + logsError}</div>}
+          <div className="st-log-list" role="log">
+            {logsLoading && logs.length === 0 ? (
+              <div className="st-log-empty">{"读取中…"}</div>
+            ) : logs.length === 0 ? (
+              <div className="st-log-empty">{"暂无日志"}</div>
+            ) : (
+              logs.map((l, i) => (
+                <div className="st-log-item" key={`${l.ts}-${i}`}>
+                  <span className="st-log-ts">{l.ts}</span>
+                  <span className={`st-log-level ${l.level}`}>{l.level === "error" ? "错误" : "信息"}</span>
+                  <span className="st-log-action">{l.action}</span>
+                  <span className="st-log-detail">{l.detail}</span>
+                </div>
+              ))
+            )}
+          </div>
         </SettingSection>
 
         {/* 关于 */}
@@ -2817,6 +2875,33 @@ export default function SettingsPage() {
         }
       >
         <p style={{ fontSize: 13, color: "var(--text-2)" }}>{t("clearConfirm")}</p>
+      </Modal>
+
+      <Modal
+        open={confirmClearLogs}
+        title={"清空日志"}
+        onClose={() => setConfirmClearLogs(false)}
+        footer={
+          <>
+            <button className="btn btn-secondary" onClick={() => setConfirmClearLogs(false)}>
+              {t("cancel")}
+            </button>
+            <button
+              className="btn btn-danger"
+              disabled={logsLoading}
+              onClick={() => {
+                setConfirmClearLogs(false);
+                void clearLogs();
+              }}
+            >
+              {t("confirm")}
+            </button>
+          </>
+        }
+      >
+        <p style={{ fontSize: 13, color: "var(--text-2)" }}>
+          将删除全部运行日志，此操作不可恢复。是否继续？
+        </p>
       </Modal>
 
       <Toasts />

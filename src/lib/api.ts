@@ -23,6 +23,13 @@ import type {
   OcrDelivery,
 } from "../types";
 
+export type LogLineEntry = {
+  ts: string;
+  level: string;
+  action: string;
+  detail: string;
+};
+
 export type StashItem = {
   id: number;
   kind: string;
@@ -461,6 +468,10 @@ export const api = {
   saveExportFile: (filename: string, dataB64: string, targetPath?: string) =>
     invoke<string>("save_export_file", { filename, dataB64, targetPath: targetPath ?? null }),
   logLine: (msg: string) => invoke<void>("log_line", { msg }).catch(() => {}),
+  /** 读取最近 N 条操作日志（时间倒序） */
+  getLogs: (limit = 300) => invoke<LogLineEntry[]>("get_logs", { limit }),
+  /** 清空全部日志 */
+  clearLogs: () => invoke<void>("clear_logs"),
 
   startShot: (mode: "region" | "full") => invoke<void>("start_shot", { mode }),
   shotReady: () => invoke<void>("shot_ready"),

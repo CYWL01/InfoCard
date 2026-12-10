@@ -805,14 +805,16 @@ pub fn open_manual(app: tauri::AppHandle) -> Result<(), String> {
 
 #[tauri::command]
 pub fn delete_entry(state: State<AppState>, id: i64) -> Result<(), String> {
-    // 先取出图片路径，软删后再回收磁盘文件（审计 B9/B2：删除语义不能只在 DB 里“假删”）
+    // 先取出图片路径，再物理删除条目（审计 B9/B2：删除不能只在 DB 里“假删”）
     let image_path = {
         let db = state.db.lock().map_err(|e| e.to_string())?;
-        let img = db
+        let (kind, text, img, _files) = db
             .entry(id)
             .map_err(|e| e.to_string())?
-            .and_then(|(_kind, _text, image_path, _files)| image_path);
+            .unwrap_or_else(|| (String::new(), None, None, None));
+        let summary = text.unwrap_or_default().chars().take(24).collect::<String>();
         db.delete_entry(id).map_err(|e| e.to_string())?;
+        crate::log::log(&format!("[entry] 删除条目 id={} kind={} 摘要={}", id, kind, summary));
         img
     };
     state.search.delete(id).ok();
@@ -827,6 +829,11 @@ pub fn delete_entry(state: State<AppState>, id: i64) -> Result<(), String> {
 pub fn favorite_entry(state: State<AppState>, id: i64, favorite: bool) -> Result<(), String> {
     let db = state.db.lock().map_err(|e| e.to_string())?;
     db.set_favorite(id, favorite).map_err(|e| e.to_string())?;
+    crate::log::log(&format!(
+        "[entry] {}条目 id={}",
+        if favorite { "收藏" } else { "取消收藏" },
+        id
+    ));
     notify_clipboard(&state);
     Ok(())
 }
@@ -841,9 +848,15 @@ pub fn favorite_entry(state: State<AppState>, id: i64, favorite: bool) -> Result
 /// 保留 OCR 模型、配置（settings.json/kv）与备份文件，不动模型目录、`logs/` 等目录。
 #[tauri::command]
 pub fn clear_all(state: State<AppState>) -> Result<(), String> {
+    crate::log::log("[clear_all] 开始：清空条目 / 索引 / 图片 / OCR 缓存");
     let image_paths = {
         let db = state.db.lock().map_err(|e| e.to_string())?;
-        let image_paths = db.clear_all().map_err(|e| e.to_string())?;
+        crate::log::log("[clear_all] DB 锁已获取，执行物理删除");
+        let image_paths = db.clear_all().map_err(|e| {
+            crate::log::log(&format!("[clear_all] 物理删除失败: {e}"));
+            crate::log::flush();
+            e.to_string()
+        })?;
         // 搜索索引同步清空：DB 已无行，重建即“删除全部文档 + commit”。
         // （search.rs 不在本批可改范围，复用现有 rebuild_from_db 完成清空）
         if let Err(e) = state.search.rebuild_from_db(&db) {
@@ -898,6 +911,7 @@ pub fn clear_all(state: State<AppState>) -> Result<(), String> {
     crate::log::log(&format!(
         "[clear_all] 已清空全部：条目 + 搜索索引 + 图片({removed} 个) + OCR 缓存"
     ));
+    crate::log::flush();
     notify_clipboard(&state);
     Ok(())
 }
@@ -1412,6 +1426,91 @@ pub fn log_line(msg: String) {
     if msg.contains("App visible label=main") {
         crate::MAIN_VISIBLE.store(true, std::sync::atomic::Ordering::SeqCst);
     }
+}
+
+#[derive(serde::Serialize, Clone)]
+pub struct LogLine {
+    pub ts: String,
+    pub level: String,
+    pub action: String,
+    pub detail: String,
+}
+
+fn parse_log_line(raw: &str) -> LogLine {
+    let s = raw.trim();
+    let mut ts = String::new();
+    let mut rest = s.to_string();
+    if let Some(open) = rest.find('[') {
+        if let Some(close) = rest[open..].find(']') {
+            let end = open + close;
+            ts = rest[open + 1..end].to_string();
+            rest = rest[end + 1..].trim_start().to_string();
+        }
+    }
+    let mut action = String::new();
+    let mut detail = rest;
+    if let Some(open) = detail.find('[') {
+        if let Some(close) = detail[open..].find(']') {
+            let end = open + close;
+            action = detail[open + 1..end].to_string();
+            detail = detail[end + 1..].trim_start().to_string();
+        }
+    }
+    let level = if action.contains("失败") || detail.contains("失败") || detail.contains("error") {
+        "error".to_string()
+    } else {
+        "info".to_string()
+    };
+    LogLine { ts, level, action, detail }
+}
+
+/// 读取最近 N 条操作日志（按时间倒序，含轮转文件）。
+#[tauri::command]
+pub fn get_logs(limit: Option<usize>) -> Result<Vec<LogLine>, String> {
+    let dir = crate::paths::log_dir();
+    let mut files: Vec<std::path::PathBuf> = Vec::new();
+    if let Ok(rd) = std::fs::read_dir(&dir) {
+        for e in rd.flatten() {
+            let name = e.file_name().to_string_lossy().to_string();
+            if name.starts_with("app.log") {
+                files.push(e.path());
+            }
+        }
+    }
+    files.sort_by_key(|p| p.file_name().map(|n| n.to_string_lossy().to_string()));
+    let mut lines: Vec<String> = Vec::new();
+    for f in files {
+        if let Ok(content) = std::fs::read_to_string(&f) {
+            for l in content.lines() {
+                if !l.trim().is_empty() {
+                    lines.push(l.to_string());
+                }
+            }
+        }
+    }
+    lines.reverse();
+    let limit = limit.unwrap_or(300);
+    Ok(lines.into_iter().take(limit).map(|l| parse_log_line(&l)).collect())
+}
+
+/// 清空全部日志文件（保留文件本身，截断内容）。
+#[tauri::command]
+pub fn clear_logs() -> Result<(), String> {
+    let dir = crate::paths::log_dir();
+    let mut files: Vec<std::path::PathBuf> = Vec::new();
+    if let Ok(rd) = std::fs::read_dir(&dir) {
+        for e in rd.flatten() {
+            let name = e.file_name().to_string_lossy().to_string();
+            if name.starts_with("app.log") {
+                files.push(e.path());
+            }
+        }
+    }
+    for f in files {
+        let _ = std::fs::write(&f, b"");
+    }
+    crate::log::flush();
+    Ok(())
 }
 
 #[tauri::command]
@@ -2364,7 +2463,9 @@ pub fn save_card(state: State<AppState>, card: CompanyCard) -> Result<i64, Strin
 #[tauri::command]
 pub fn delete_card(state: State<AppState>, id: i64) -> Result<(), String> {
     let db = state.db.lock().map_err(|e| e.to_string())?;
-    db.delete_card(id).map_err(|e| e.to_string())
+    db.delete_card(id).map_err(|e| e.to_string())?;
+    crate::log::log(&format!("[card] 删除信息卡片 id={}", id));
+    Ok(())
 }
 
 // ---------------- 窗口控制 ----------------
@@ -2932,6 +3033,7 @@ pub fn rebuild_search_index(state: State<AppState>) -> Result<(), String> {
         .force_rebuild_from_db(&db)
         .map_err(|e| e.to_string())?;
     state.search.commit().map_err(|e| e.to_string())?;
+    crate::log::log("[index] 搜索索引已重建");
     Ok(())
 }
 
@@ -2979,6 +3081,7 @@ pub fn reclassify_all(state: State<AppState>) -> Result<i64, String> {
     if needs_commit {
         state.search.commit().ok();
     }
+    crate::log::log(&format!("[reclassify] 重新分类 {changed} 条历史条目"));
     Ok(changed)
 }
 
@@ -4631,7 +4734,9 @@ pub fn stash_delete(state: State<AppState>, id: i64) -> Result<(), String> {
     if let Some((_, _, image_path, files_json)) = db.stash_row(id).map_err(|e| e.to_string())? {
         stash_cleanup_paths(&image_path, &files_json);
     }
-    db.stash_delete(id).map_err(|e| e.to_string())
+    db.stash_delete(id).map_err(|e| e.to_string())?;
+    crate::log::log(&format!("[stash] 删除资料夹条目 id={}", id));
+    Ok(())
 }
 
 #[tauri::command]
@@ -4740,6 +4845,7 @@ pub fn stash_delete_many(state: State<AppState>, ids: Vec<i64>) -> Result<i64, S
         }
         db.stash_delete_many(&ids).map_err(|e| e.to_string())?;
     }
+    crate::log::log(&format!("[stash] 批量删除资料夹条目 {} 条", ids.len()));
     Ok(ids.len() as i64)
 }
 

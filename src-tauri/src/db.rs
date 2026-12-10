@@ -282,8 +282,10 @@ impl Db {
     }
 
     pub fn delete_entry(&self, id: i64) -> Result<(), rusqlite::Error> {
+        // 物理删除：软删行会在 hash 唯一索引上占坑，导致同内容无法再次入库。
+        // 此处直接 DELETE，不再保留 deleted=1 行。
         self.conn
-            .execute("UPDATE entries SET deleted=1 WHERE id=?1", params![id])?;
+            .execute("DELETE FROM entries WHERE id=?1", params![id])?;
         Ok(())
     }
 

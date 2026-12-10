@@ -152,6 +152,14 @@ pub fn pin_dir() -> PathBuf { data_root().join("pin") }
 /// 资料夹（stash）文件副本目录
 pub fn stash_dir() -> PathBuf { data_root().join("stash") }
 
+/// 日志目录；未初始化（单元测试）时回退安装根 data\logs
+pub fn log_dir() -> PathBuf {
+    PATHS
+        .get()
+        .map(|p| p.log_dir().clone())
+        .unwrap_or_else(|| default_data_root().join("logs"))
+}
+
 impl Paths {
     /// 日志目录：release = data\logs；debug = AppData\logs
     pub fn log_dir(&self) -> PathBuf {

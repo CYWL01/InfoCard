@@ -114,6 +114,14 @@ pub fn log(msg: &str) {
     }
 }
 
+/// 强制把缓冲中的日志落盘（关键操作后调用，避免崩溃/退出时丢尾部日志）。
+pub fn flush() {
+    let mut g = FILE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(f) = g.as_mut() {
+        let _ = f.flush();
+    }
+}
+
 /// 退出时刷新日志缓冲；异常退出最多丢尾部少量日志，换取 IPC 热路径零刷盘。
 pub fn shutdown() {
     let mut g = FILE.lock().unwrap_or_else(|e| e.into_inner());

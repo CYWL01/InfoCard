@@ -20,6 +20,7 @@ import {
   htmlToMarkdown, htmlToPlainText, markdownToHtml,
   blocksToClipboardHtml, blocksToClipboardText, blocksToPlainText, parseOcrMarkdown, hasSuspiciousMath,
 } from "../../lib/ocr-richtext";
+import { stripClipboardHeader, stripPlainHeader } from "../../lib/html";
 import { exportDocument, formatAvailable, htmlToExportDoc, codeToExportDoc, docToMarkdown, hydrateExportImages } from "../../lib/export";
 import type { ExportDoc, ExportFormat } from "../../lib/export/types";
 import { useToastStore } from "../../store/toast";
@@ -948,8 +949,12 @@ export default function EntryEditorPage() {
     if (!richEditor || !content || mode !== "rich") return;
     const key = `${id ?? 0}:${mode}`;
     if (syncedKeyRef.current === key) return;
-    const html = content.html || markdownToHtml(content.text);
-    const md = content.html ? htmlToMarkdown(content.html) : content.text;
+    // 兜底：历史条目 / 旁路来源的 html、text 可能残留 CF_HTML 头（Version/StartHTML/SourceURL），
+    // 打开编辑器时先剥掉再渲染。code 模式已在上面 return，不会被清洗影响源码。
+    const cleanHtml = content.html ? stripClipboardHeader(content.html) : null;
+    const cleanText = cleanHtml ? "" : stripPlainHeader(content.text ?? "");
+    const html = cleanHtml || markdownToHtml(cleanText);
+    const md = cleanHtml ? htmlToMarkdown(cleanHtml) : cleanText;
     richEditor.commands.setContent(html, { emitUpdate: false });
     setSourceMd(md);
     setPlainText(htmlToPlainText(html));
@@ -1006,14 +1011,15 @@ export default function EntryEditorPage() {
       let text: string;
       let html: string | null;
       if (mode === "code") {
+        // 代码源码原样保存：代码里出现 "Version:" 等字样是合法内容，不能清洗
         text = monacoRef.current ? monacoRef.current.getValue() : codeTextRef.current;
         html = null;
       } else if (richView === "source") {
-        html = markdownToHtml(sourceMd);
+        html = stripClipboardHeader(markdownToHtml(sourceMd));
         text = htmlToPlainText(html);
       } else {
-        html = richEditor ? richEditor.getHTML() : layoutHtml;
-        text = richEditor ? richEditor.getText() : htmlToPlainText(layoutHtml);
+        html = stripClipboardHeader(richEditor ? richEditor.getHTML() : layoutHtml);
+        text = stripPlainHeader(richEditor ? richEditor.getText() : htmlToPlainText(layoutHtml));
       }
       if (source === "stash") {
         await api.stashUpdateText(id, text);

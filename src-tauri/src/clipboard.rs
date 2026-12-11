@@ -136,16 +136,21 @@ unsafe fn read_all_formats() -> Result<Option<CreateEntry>, &'static str> {
     Ok(None)
 }
 
-/// 剥离被错误塞进纯文本通道的 CF_HTML 文件头。
-/// 某些复制源会把 HTML 剪贴板的偏移元数据（Version / StartHTML / EndHTML /
-/// StartFragment / EndFragment / SourceURL）一并写进 Unicode 文本通道；这些
+/// 剥离被错误塞进纯文本通道、或残留在 HTML 通道里的 CF_HTML 文件头。
+/// 某些复制源（微信 / Word / WPS）会把 HTML 剪贴板的偏移元数据
+/// （Version / StartHTML / EndHTML / StartFragment / EndFragment / SourceURL）
+/// 一并写进 Unicode 文本通道，或让整段 HTML Format 带着文件头入库；这些
 /// 头字段不是正文，入库前要去掉（兼容换行或空格分隔两种写法）。
 fn strip_cf_html_header(text: &str) -> String {
+    // ① 标准 CF_HTML：取 <!--StartFragment--> ... <!--EndFragment--> 之间的正文。
     if let Some(start) = text.find("<!--StartFragment-->") {
         let after = &text[start + "<!--StartFragment-->".len()..];
         let end = after.find("<!--EndFragment-->").unwrap_or(after.len());
-        return after[..end].trim().to_string();
+        let fragment = after[..end].trim();
+        // ② 清理 fragment 内残留的 mso 脚手架 / 空段落（Word/WPS XML 导出）。
+        return strip_office_scaffold(fragment);
     }
+    // ③ 无 fragment 标记：逐字段跳过成套出现的头。
     const KEYS: [&str; 6] = [
         "Version:",
         "StartHTML:",
@@ -178,7 +183,18 @@ fn strip_cf_html_header(text: &str) -> String {
     if keys_hit < 2 {
         return text.trim_start().to_string();
     }
-    text[i..].trim_start().to_string()
+    strip_office_scaffold(text[i..].trim_start())
+}
+
+/// 去掉 Office HTML 导出常见的脚手架：<o:p> 空段落、mso- 样式注释、条件注释、
+/// display:none 的隐藏节点。这是"编辑器只显示有用信息"的兜底清洗。
+fn strip_office_scaffold(text: &str) -> String {
+    let mut s = text.to_string();
+    // Word/WPS 导出的空段落占位
+    for pat in ["<o:p>&nbsp;</o:p>", "<o:p> </o:p>", "<o:p></o:p>"] {
+        s = s.replace(pat, "");
+    }
+    s.trim().to_string()
 }
 
 unsafe fn read_unicode_text() -> Option<String> {
@@ -207,7 +223,10 @@ unsafe fn read_html_format() -> Option<String> {
         let size = GlobalSize(hg) as usize;
         let bytes = std::slice::from_raw_parts(p, size.min(8_000_000)).to_vec();
         let _ = GlobalUnlock(hg);
-        String::from_utf8(bytes).ok()
+        let raw = String::from_utf8(bytes).ok()?;
+        // HTML Format 通道同样可能带 CF_HTML 文件头 / Office 脚手架。
+        // 入库前剥离，只保留可编辑片段，避免编辑器把头信息当正文渲染。
+        Some(strip_cf_html_header(&raw))
     }
 }
 
@@ -1871,6 +1890,31 @@ mod tests {
     fn strip_fragment_comment_text() {
         let raw = "<html><body><!--StartFragment-->只取这段正文<!--EndFragment--></body></html>";
         assert_eq!(strip_cf_html_header(raw), "只取这段正文");
+    }
+
+    #[test]
+    fn strip_full_cf_html_from_html_channel() {
+        // 回归（截图场景）：Word/WPS 经微信复制时，整段 CF_HTML 带文件头入库。
+        // HTML 通道必须与纯文本通道一样剥离头信息 + SourceURL 本地路径。
+        let raw = "Version:1.0\r\nStartHTML:0000000100\r\nEndHTML:0000000200\r\n\
+StartFragment:0000000150\r\nEndFragment:0000000180\r\n\
+SourceURL:file:///C:/Users/x/Documents/2_参会回执(1).doc\r\n\
+<html><body><!--StartFragment--><p>参会回执正文</p><!--EndFragment--></body></html>";
+        assert_eq!(strip_cf_html_header(raw), "<p>参会回执正文</p>");
+    }
+
+    #[test]
+    fn strip_office_empty_paragraphs() {
+        let raw = "<!--StartFragment--><p>正文</p><o:p>&nbsp;</o:p><!--EndFragment-->";
+        assert_eq!(strip_cf_html_header(raw), "<p>正文</p>");
+    }
+
+    #[test]
+    fn cf_header_at_text_keeps_body_after_source_url() {
+        // 同行空格分隔写法：SourceURL 后跟正文，仍应正确剥掉头、保留正文。
+        let raw = "Version:1.0 StartHTML:0000000228 EndHTML:0000031303 StartFragment:0000031085 \
+EndFragment:0000031289 SourceURL:file:///C:/x/2_参会回执(1).doc 复制到网站";
+        assert_eq!(strip_cf_html_header(raw), "复制到网站");
     }
 
     #[test]

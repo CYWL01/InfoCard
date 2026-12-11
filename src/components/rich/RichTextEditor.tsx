@@ -12,6 +12,7 @@ import { Mathematics } from "@tiptap/extension-mathematics";
 import TiptapImage from "@tiptap/extension-image";
 import { CellSelection, cellAround } from "@tiptap/pm/tables";
 import { api, readEditorImage, saveEditorImage } from "../../lib/api";
+import { stripClipboardHeader, stripPlainHeader } from "../../lib/html";
 import "katex/dist/katex.min.css";
 import "./rich-editor.css";
 
@@ -297,6 +298,9 @@ export default function RichTextEditor({
     content: initialHtml || "<p></p>",
     editorProps: {
       attributes: { class: "editor-prosemirror rich-editor-prosemirror" },
+      // 粘贴兜底：剥掉微信/Word 复制时混入的 CF_HTML 头，编辑器只留正文
+      transformPastedHTML: (html) => stripClipboardHeader(html),
+      transformPastedText: (text) => stripPlainHeader(text),
       handleClick: (_view, _pos, event) => {
         if (!(event instanceof MouseEvent) || event.button !== 0) return false;
         if (!(event.ctrlKey || event.metaKey)) return false;

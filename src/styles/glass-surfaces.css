@@ -79,7 +79,7 @@ html[data-theme] .settings-window .st-filterbar {
 /* 标注输入框（截图/贴图文字工具）是例外：必须完全透明、无模糊，才能实时看到底图。
    用 :where(:not()) 保持特异性 0，不改变 :is() 整体权重，不影响其他 textarea 控件。 */
 html[data-theme] :is(.st-input,
-  textarea:where(:not(.shot-textarea):not(.pin-text-input)), .st-color-hex, .select-field-trigger,
+  textarea:where(:not(.shot-textarea):not(.pin-text-input):not(.ee-source-editor):not(.ee-plain-editor)), .st-color-hex, .select-field-trigger,
   .st-seg, .btn-secondary, .btn-ghost, :is(.st-palette-card, .st-bg-card, .ds-choice-card)) {
   background-color: var(--ds-fill-control) !important;
   background-image: linear-gradient(var(--ds-veil), var(--ds-veil)) !important;
@@ -186,8 +186,9 @@ html[data-theme] .select-field-option.is-selected {
   text-shadow: none !important;
 }
 html[data-theme] .settings-window .st-seg-btn.active {
-  color: var(--text-1) !important;
-  border-color: var(--accent) !important;
+  color: var(--on-accent) !important;
+  background: transparent !important;
+  border: 0 !important;
   text-shadow: none !important;
 }
 /* 分类导航 chip：实心主题块（用户确认），需同优先级覆盖全局薄染注入 */
@@ -232,7 +233,7 @@ button:focus-visible,
 a:focus-visible,
 input:focus-visible,
 select:focus-visible,
-textarea:where(:not(.shot-textarea):not(.pin-text-input)):focus-visible,
+textarea:where(:not(.shot-textarea):not(.pin-text-input):not(.ee-source-editor):not(.ee-plain-editor)):focus-visible,
 [tabindex]:focus-visible {
   outline: 2px solid var(--accent, #3567AE);
   outline-offset: 2px;

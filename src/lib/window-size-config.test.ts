@@ -17,7 +17,7 @@ describe("window-size-config", () => {
   it("三态默认值与 setNarrow/setWide 默认一致", () => {
     expect(DEFAULT_SIZE.clipboard).toEqual({ w: 431, h: 808 });
     expect(DEFAULT_SIZE.infocard_narrow).toEqual({ w: 431, h: 808 });
-    expect(DEFAULT_SIZE.infocard_wide).toEqual({ w: 1180, h: 800 });
+    expect(DEFAULT_SIZE.infocard_wide).toEqual({ w: 1180, h: 808 });
     expect(ALL_SIZE_STATES).toEqual(["clipboard", "infocard_narrow", "infocard_wide"]);
   });
 
@@ -68,6 +68,6 @@ describe("window-size-config", () => {
   it("sizeToPatch 生成正确平铺字段，null 时用默认值", () => {
     expect(sizeToPatch("clipboard", { w: 500, h: 900 })).toEqual({ clipboard_w: 500, clipboard_h: 900 });
     expect(sizeToPatch("infocard_narrow", { w: 420, h: 820 })).toEqual({ infocard_narrow_w: 420, infocard_narrow_h: 820 });
-    expect(sizeToPatch("infocard_wide", null)).toEqual({ infocard_wide_w: 1180, infocard_wide_h: 800 });
+    expect(sizeToPatch("infocard_wide", null)).toEqual({ infocard_wide_w: 1180, infocard_wide_h: 808 });
   });
 });

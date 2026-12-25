@@ -22,9 +22,6 @@ pub struct Settings {
     pub winv_takeover: bool,
     #[serde(default)]
     pub winv_prev: Option<String>,
-    /// OCR 识别来源标记：auto / vlm（默认 auto，用于界面显示与旧数据迁移）
-    #[serde(default = "default_ocr_lang")]
-    pub ocr_lang: String,
     /// 智能整理所用本地小模型（GGUF 绝对路径，空 = 未安装组件）
     #[serde(default)]
     pub text_ai_model: String,
@@ -82,7 +79,7 @@ pub struct Settings {
     /// 贴图拖到屏幕/窗口边缘时自动吸附
     #[serde(default = "default_true")]
     pub pin_snap_enabled: bool,
-    /// 截图水印默认资源 id（空字符串 = 内置 InfoCard 文字水印）
+    /// 截图水印默认资源 id（空字符串 = 内置 InfoCard 徽标，带「截图信息标注工具」副标）
     #[serde(default)]
     pub default_watermark_id: String,
     /// 截图水印默认模式："tile" = 文档式平铺排列 / "single" = 单独一个
@@ -128,15 +125,11 @@ fn default_wide_w() -> Option<i64> {
     Some(1180)
 }
 fn default_wide_h() -> Option<i64> {
-    Some(800)
+    Some(808)
 }
 
 fn default_watermark_mode() -> String {
     "tile".to_string()
-}
-
-fn default_ocr_lang() -> String {
-    "auto".to_string()
 }
 
 fn default_shot_shortcut() -> String {
@@ -179,7 +172,6 @@ impl Default for Settings {
             autohide: true,
             winv_takeover: true,
             winv_prev: None,
-            ocr_lang: default_ocr_lang(),
             text_ai_model: String::new(),
             ocr_vlm_model: String::new(),
             ocr_vlm_mmproj: String::new(),
@@ -303,7 +295,7 @@ pub fn normalize_sizes(s: &mut Settings) -> bool {
     }
     fill!(clipboard_w, clipboard_h, 431, 808);
     fill!(infocard_narrow_w, infocard_narrow_h, 431, 808);
-    fill!(infocard_wide_w, infocard_wide_h, 1180, 800);
+    fill!(infocard_wide_w, infocard_wide_h, 1180, 808);
     changed
 }
 

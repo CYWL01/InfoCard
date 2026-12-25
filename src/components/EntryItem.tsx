@@ -213,7 +213,6 @@ function EntryItemInner({ entry, q }: Props) {
   const removeFromList = useClipboardStore((s) => s.removeFromList);
   const bump = useClipboardStore((s) => s.bump);
   const maskOn = useClipboardStore((s) => s.settings.mask_sensitive);
-  const ocrLang = useClipboardStore((s) => s.settings.ocr_lang);
   const [menuOpen, setMenuOpen] = useState(false);
   const [removing, setRemoving] = useState(false);
   const [reveal, setReveal] = useState(false);

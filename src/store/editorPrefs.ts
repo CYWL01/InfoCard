@@ -12,6 +12,12 @@ const MATH_IMG_KEY = "ic_math_image_fallback";
 
 export function resolveShowLineNumbers(): boolean {
   try {
+    // 默认值改为「开启」：清掉历史遗留的关闭标记，只做一次
+    const MIGRATED = "ic_linenum_default_on";
+    if (localStorage.getItem(MIGRATED) !== "1") {
+      localStorage.removeItem(KEY);
+      localStorage.setItem(MIGRATED, "1");
+    }
     return localStorage.getItem(KEY) !== "false";
   } catch {
     return true;

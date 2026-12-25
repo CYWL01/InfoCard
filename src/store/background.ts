@@ -16,10 +16,15 @@ export interface BgSettings {
   /** 用户导入图的版本号，用于击穿 WebView2 的 asset:// 缓存 */
   version: number;
   /**
-   * 配色是否跟随壁纸：开启时选中某张预设壁纸会同步切到它的配套配色；
-   * 用户一旦在外观里手动选配色，这里会被置为 false，之后换壁纸不再覆盖。
+   * 壁纸永远优先：换壁纸一律重新决定配色（预设走配套色板，图片走取色）。
+   * 这个标记只记录「用户在当前壁纸上手动选过配色」，一旦再换壁纸就清掉。
    */
-  followPalette: boolean;
+  accentManual: boolean;
+  /**
+   * 是否在预设壁纸左下角叠一层同色系的植物纹样（纯矢量 SVG，单色）。
+   * 图片/纯色背景不受影响；用户可在外观里一键关掉。
+   */
+  showPlant: boolean;
 }
 
 export interface BgPreset {
@@ -34,32 +39,48 @@ export interface BgPreset {
 }
 
 /**
- * 12 张内置壁纸，按色相环排列：9 个色相各一张 + 3 个无彩（冷白 / 浅灰 / 中灰）。
- * spring/outdoor/summer/talltree 四个旧 id 保留在原位，老用户的壁纸选择不会失效。
+ * 12 张内置壁纸，顺序与「配色方案」一一对齐（第 N 张 = 配色卡第 N 张的配套色），
+ * 用户在两处网格看到的是同一套顺序。
  */
 export const BG_PRESETS: BgPreset[] = [
-  { id: "spring", name: "麦纸", nameEn: "Wheat Paper", file: "/wallpaper/preset-1.jpg", palette: "amber" },
-  { id: "outdoor", name: "橄榄园", nameEn: "Olive Grove", file: "/wallpaper/preset-2.jpg", palette: "olive" },
-  { id: "summer", name: "松苔", nameEn: "Pine Moss", file: "/wallpaper/preset-3.jpg", palette: "forest" },
-  { id: "talltree", name: "水青石", nameEn: "Celadon Stone", file: "/wallpaper/preset-4.jpg", palette: "mint" },
+  // 系统蓝 liquid
   { id: "night", name: "晴蓝", nameEn: "Clear Blue", file: "/wallpaper/preset-5.jpg", palette: "liquid" },
-  { id: "violet", name: "藤紫", nameEn: "Wisteria Violet", file: "/wallpaper/preset-6.jpg", palette: "twilight" },
-  { id: "mauve", name: "藕荷", nameEn: "Lotus Mauve", file: "/wallpaper/preset-7.jpg", palette: "orchid" },
-  { id: "rose", name: "胭脂", nameEn: "Rouge Pink", file: "/wallpaper/preset-8.jpg", palette: "cinnabar" },
+  // 薄荷青 mint
+  { id: "talltree", name: "水青石", nameEn: "Celadon Stone", file: "/wallpaper/preset-4.jpg", palette: "mint" },
+  // 暖杏橙 apricot
   { id: "clay", name: "赤陶窑", nameEn: "Terracotta Kiln", file: "/wallpaper/preset-9.jpg", palette: "apricot" },
-  { id: "limemist", name: "石灰雾", nameEn: "Lime Mist", file: "/wallpaper/preset-10.jpg", palette: "coolgray" },
+  // 暮光紫 twilight
+  { id: "violet", name: "藤紫", nameEn: "Wisteria Violet", file: "/wallpaper/preset-6.jpg", palette: "twilight" },
+  // 墨绿 forest
+  { id: "summer", name: "松苔", nameEn: "Pine Moss", file: "/wallpaper/preset-3.jpg", palette: "forest" },
+  // 石墨灰 graphite
   { id: "graphite", name: "石墨灰", nameEn: "Graphite Grey", file: "/wallpaper/preset-11.jpg", palette: "graphite" },
+  // 朱砂红 cinnabar
+  { id: "rose", name: "胭脂", nameEn: "Rouge Pink", file: "/wallpaper/preset-8.jpg", palette: "cinnabar" },
+  // 琥珀金 amber
+  { id: "spring", name: "麦纸", nameEn: "Wheat Paper", file: "/wallpaper/preset-1.jpg", palette: "amber" },
+  // 橄榄绿 olive
+  { id: "outdoor", name: "橄榄园", nameEn: "Olive Grove", file: "/wallpaper/preset-2.jpg", palette: "olive" },
+  // 藕荷紫 orchid
+  { id: "mauve", name: "藕荷", nameEn: "Lotus Mauve", file: "/wallpaper/preset-7.jpg", palette: "orchid" },
+  // 冷灰 coolgray
+  { id: "limemist", name: "石灰雾", nameEn: "Lime Mist", file: "/wallpaper/preset-10.jpg", palette: "coolgray" },
+  // 炭黑 charcoal
   { id: "charcoal", name: "月白", nameEn: "Moon White", file: "/wallpaper/preset-12.jpg", palette: "charcoal" },
 ];
 
+/** 默认壁纸（晴蓝，列表第 1 张，配系统蓝），不随列表顺序变化 */
+export const BG_DEFAULT_PRESET: BgPreset = BG_PRESETS.find((p) => p.id === "night") ?? BG_PRESETS[0];
+
 export const BG_DEFAULTS: BgSettings = {
   kind: "preset",
-  preset: "spring",
+  preset: BG_DEFAULT_PRESET.id,
   imagePath: null,
   blur: 24,
   scrim: 0.46,
   version: 0,
-  followPalette: true,
+  accentManual: false,
+  showPlant: true,
 };
 
 const KEY = "ic_bg_settings_v2";
@@ -75,7 +96,8 @@ function normalize(v: Partial<BgSettings>, base: BgSettings = BG_DEFAULTS): BgSe
     blur: clamp(v.blur ?? base.blur, 0, 60),
     scrim: clamp(v.scrim ?? base.scrim, 0, 0.85),
     version: Number.isFinite(v.version) ? Number(v.version) : base.version,
-    followPalette: typeof v.followPalette === "boolean" ? v.followPalette : base.followPalette,
+    accentManual: typeof v.accentManual === "boolean" ? v.accentManual : base.accentManual,
+    showPlant: typeof v.showPlant === "boolean" ? v.showPlant : base.showPlant,
   };
 }
 
@@ -124,6 +146,12 @@ export const useBackgroundStore = create<BgStore>((set, get) => ({
   hydrate: () => set({ ...load() }),
 }));
 
+/** 预设壁纸的配套配色；非预设返回 null */
+export function presetPaletteOf(s: BgSettings): Palette | null {
+  if (s.kind !== "preset") return null;
+  return (BG_PRESETS.find((x) => x.id === s.preset) ?? BG_DEFAULT_PRESET).palette;
+}
+
 /** 把背景设置写到 :root 的 CSS 变量；theme 决定暗色下用哪张预设、蒙版用什么颜色 */
 export function applyBackgroundVars(theme: "light" | "dark", s: BgSettings, customBg?: string) {
   const root = document.documentElement;
@@ -131,7 +159,7 @@ export function applyBackgroundVars(theme: "light" | "dark", s: BgSettings, cust
 
   let url: string | null = null;
   if (s.kind === "preset") {
-    const p = BG_PRESETS.find((x) => x.id === s.preset) ?? BG_PRESETS[0];
+    const p = BG_PRESETS.find((x) => x.id === s.preset) ?? BG_DEFAULT_PRESET;
     url = dark && p.darkFile ? p.darkFile : p.file;
   } else if (s.kind === "image") {
     url = s.imagePath ? assetUrl(s.imagePath, s.version) : null;
@@ -144,6 +172,13 @@ export function applyBackgroundVars(theme: "light" | "dark", s: BgSettings, cust
     root.style.setProperty("--bg-image", "none");
     if (customBg) root.style.setProperty("--bg", customBg);
   }
+
+  // 角落植物纹样：只跟随预设壁纸，且可整体关闭
+  const presetId = s.kind === "preset" ? (BG_PRESETS.find((x) => x.id === s.preset) ?? BG_DEFAULT_PRESET).id : null;
+  root.style.setProperty(
+    "--bg-plant",
+    presetId && s.showPlant ? `url("/plants/plant-${presetId}.svg")` : "none",
+  );
 
   root.style.setProperty("--bg-blur", `${s.blur}px`);
   // 暗色下同一张亮图需要更重的蒙版才压得住
@@ -163,3 +198,5 @@ function assetUrl(path: string, version: number): string {
   if (!version) return url;
   return `${url}${url.includes("?") ? "&" : "?"}v=${version}`;
 }
+
+

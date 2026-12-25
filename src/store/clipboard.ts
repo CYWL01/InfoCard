@@ -102,7 +102,6 @@ export const useClipboardStore = create<ClipboardState>((set, get) => ({
     stash_mask_sensitive: true,
     autohide: true,
     winv_takeover: true,
-    ocr_lang: "auto",
     autostart: false,
     default_watermark_id: "",
     default_watermark_mode: "tile",

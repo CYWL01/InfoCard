@@ -20,6 +20,7 @@ import {
   DEFAULT_TEXT_STYLE,
   TEXT_SIZE,
   WM_DEFAULTS,
+  WM_IMAGE_SIZE,
   drawSelection,
   drawShapes,
   drawWatermark,
@@ -29,17 +30,46 @@ import {
   moveShape,
   resizeShape,
   wmLayerOf,
+  wmTintOf,
   wmSpecOf,
   type Bounds,
   type Shape,
   type WmLayer,
 } from "../shot/annot";
 import { mixedFontCss } from "../../lib/shotFonts";
+import { normalizeDefaultWatermarkId } from "../../lib/watermark-builtin";
 import "../../styles/pin.css";
 
+/** 底图是否偏暗（决定内置徽标自动用白色版）；按图片对象缓存，32×32 采样一次 */
+const pinDarkCache = new WeakMap<HTMLImageElement, boolean>();
+function pinImageIsDark(img: HTMLImageElement | null): boolean {
+  if (!img) return false;
+  const hit = pinDarkCache.get(img);
+  if (hit !== undefined) return hit;
+  let dark = false;
+  try {
+    const cv = document.createElement("canvas");
+    cv.width = 32;
+    cv.height = 32;
+    const g = cv.getContext("2d", { willReadFrequently: true });
+    if (g) {
+      g.drawImage(img, 0, 0, 32, 32);
+      const d = g.getImageData(0, 0, 32, 32).data;
+      let sum = 0;
+      for (let i = 0; i < d.length; i += 4) {
+        sum += 0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2];
+      }
+      dark = sum / (d.length / 4) / 255 < 0.5;
+    }
+  } catch {
+    dark = false;
+  }
+  pinDarkCache.set(img, dark);
+  return dark;
+}
+
 /** 与后端 PIN_MIN_WIDTH_LOGICAL / PIN_PAD_LOGICAL 保持一致（逻辑像素） */
-const MIN_WIDTH_LOGICAL = 64;
-const MAX_WIDTH_LOGICAL = 6000;
+const MIN_WIDTH_LOGICAL = 64;const MAX_WIDTH_LOGICAL = 6000;
 /** 鼠标靠近图片边框多少逻辑像素内开始命中等比缩放 */
 const EDGE_HIT_LOGICAL = 6;
 /** R5 软磁吸阈值（逻辑像素） */
@@ -770,7 +800,7 @@ export default function PinPage() {
         .then(([list, cfg]) => {
           if (cancelled) return;
           setWmAssets(list);
-          setDefaultWmId(cfg.default_watermark_id || "");
+          setDefaultWmId(normalizeDefaultWatermarkId(cfg.default_watermark_id));
           setDefaultWmMode(cfg.default_watermark_mode === "single" ? "single" : "tile");
         })
         .catch(() => {
@@ -896,13 +926,15 @@ export default function PinPage() {
       setWmGapY(WM_DEFAULTS.gapY);
       setWmOffset({ x: 0, y: 0 });
       setWmColor(WM_DEFAULTS.color);
-      setWmSize(WM_DEFAULTS.size);
+      // 图片水印（徽标）按待见尺寸起步，文字水印仍用 WM_DEFAULTS.size
+      const size = image ? WM_IMAGE_SIZE : WM_DEFAULTS.size;
+      setWmSize(size);
       addWmLayer({
         mode,
         text,
         alpha,
         angle,
-        size: WM_DEFAULTS.size,
+        size,
         color: WM_DEFAULTS.color,
         gapX: WM_DEFAULTS.gapX,
         gapY: WM_DEFAULTS.gapY,
@@ -951,12 +983,17 @@ export default function PinPage() {
       if (!asset.data_url) return;
       try {
         await loadWatermarkImage(asset.data_url);
-        applyWm({ image: asset.data_url, assetId: asset.id });
+        // 从文字水印切到图片：默认 28px 的徽标看不清，自动抬到图片起步尺寸
+        applyWm({
+          image: asset.data_url,
+          assetId: asset.id,
+          ...(wmSize <= WM_DEFAULTS.size ? { size: WM_IMAGE_SIZE } : {}),
+        });
       } catch {
         /* 图片加载失败：保持原状态 */
       }
     },
-    [wmAssets, applyWm],
+    [wmAssets, wmSize, applyWm],
   );
 
   // 马赛克底图：与截图一致，用同源 ImageBitmap 采样，避免 asset.localhost 图片污染画布
@@ -1024,7 +1061,12 @@ export default function PinPage() {
         : undefined,
     );
     // 水印画在最上层，逐层叠加（与截图一致）
-    for (const layer of wmLayers) drawWatermark(ctx, wmSpecOf(layer), { x: 0, y: 0, w: cw, h: ch });
+    const autoWhite = pinImageIsDark(img);
+    for (const layer of wmLayers) {
+      const tint = wmTintOf(layer, autoWhite);
+      const spec = wmSpecOf(layer);
+      drawWatermark(ctx, tint ? { ...spec, tintColor: tint } : spec, { x: 0, y: 0, w: cw, h: ch });
+    }
     if (sel != null && shapes[sel]) drawSelection(ctx, shapes[sel]);
     if (ocrRect && (ocrRect.w > 1 || ocrRect.h > 1)) {
       ctx.save();
@@ -1376,7 +1418,7 @@ export default function PinPage() {
       next = { kind: "ellipse", x: p.x, y: p.y, w: 0, h: 0, ...base };
     else if (tool === "arrow")
       next = { kind: "arrow", x1: p.x, y1: p.y, x2: p.x, y2: p.y, ...base };
-    else next = { kind: "mosaic", x: p.x, y: p.y, w: 0, h: 0, block: 9, mode: "mosaic" };
+    else next = { kind: "mosaic", x: p.x, y: p.y, w: 0, h: 0, block: 12 };
     drawRef.current = { pointerId: e.pointerId, startX: p.x, startY: p.y, tool, shape: next };
     setDraft(next);
   };
@@ -1475,8 +1517,17 @@ export default function PinPage() {
     ctx.setTransform(scale, 0, 0, scale, 0, 0);
     drawShapes(ctx, shapesRef.current, source, natW, natH, scale);
     // 水印逐层叠加烘焙进图片（与截图一致）
-    for (const layer of wmLayersRef.current)
-      drawWatermark(ctx, wmSpecOf(layer), { x: 0, y: 0, w: cw, h: ch });
+    const bakeAutoWhite = pinImageIsDark(baseImgRef.current);
+    for (const layer of wmLayersRef.current) {
+      const pinTint = wmTintOf(layer, bakeAutoWhite);
+      const pinSpec = wmSpecOf(layer);
+      drawWatermark(ctx, pinTint ? { ...pinSpec, tintColor: pinTint } : pinSpec, {
+        x: 0,
+        y: 0,
+        w: cw,
+        h: ch,
+      });
+    }
     annotatingRef.current = false;
     setAnnotating(false);
     shrinkDock();
@@ -1854,6 +1905,7 @@ export default function PinPage() {
   const effWmGapY = selWm?.gapY ?? wmGapY;
   const effWmImage = selWm ? selWm.image : wmImage;
   const effWmAssetId = selWm ? selWm.assetId : wmAssetId;
+  const effWmTone = selWm?.tone ?? "auto";
 
   return (
     <div
@@ -2090,6 +2142,7 @@ export default function PinPage() {
                 gapY: effWmGapY,
                 image: effWmImage,
                 assetId: effWmAssetId,
+                tone: effWmTone,
               }}
               labels={{
                 tile: "平铺",
@@ -2150,3 +2203,5 @@ export default function PinPage() {
     </div>
   );
 }
+
+

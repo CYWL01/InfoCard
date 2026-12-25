@@ -21,7 +21,8 @@ use crate::ocr_common::OcrDoc;
 
 const HOST: &str = "127.0.0.1";
 const PORT: u16 = 18765;
-const STARTUP_TIMEOUT: Duration = Duration::from_secs(60);
+// First CUDA launch can spend over a minute compiling kernels (PTX JIT).
+const STARTUP_TIMEOUT: Duration = Duration::from_secs(180);
 const REQ_TIMEOUT: Duration = Duration::from_secs(180);
 
 #[cfg(windows)]
@@ -38,6 +39,27 @@ static CUSTOM_FALLBACK: AtomicBool = AtomicBool::new(false);
 /// 内置模型文件名（随包分发）
 const BUNDLED_MODEL: &str = "Xiaomi-OCR-0.Q4_K_M.gguf";
 const BUNDLED_MMPROJ: &str = "Xiaomi-OCR-0.mmproj-bf16.gguf";
+
+/// Official Xiaomi-OCR-0 links shown on the OCR model card.
+const OCR_PROJECT_URL: &str = "https://github.com/xiaomi-research/Xiaomi-OCR-0";
+const OCR_HF_URL: &str = "https://huggingface.co/xiaomi-research/Xiaomi-OCR-0";
+const OCR_COMMITS_API: &str =
+    "https://api.github.com/repos/xiaomi-research/Xiaomi-OCR-0/commits?per_page=1";
+const OCR_RELEASES_API: &str =
+    "https://api.github.com/repos/xiaomi-research/Xiaomi-OCR-0/releases?per_page=1";
+const OCR_HF_API: &str = "https://huggingface.co/api/models/xiaomi-research/Xiaomi-OCR-0";
+
+/// Baseline of the bundled Xiaomi-OCR-0 weights: latest public repository
+/// commit and file hashes when this release was built (2026-12-22, 0.8B).
+const OCR_BASELINE_COMMIT: &str = "e6443f2ac6eada4b8ebb505d8c13d180037f6b83";
+const OCR_BASELINE_DATE: &str = "2026-12-22";
+const OCR_BASELINE_LABEL: &str = "Xiaomi-OCR-0 0.8B · Q4_K_M + mmproj-bf16";
+const BUNDLED_MODEL_BYTES: u64 = 529_297_664;
+const BUNDLED_MMPROJ_BYTES: u64 = 207_346_624;
+const BUNDLED_MODEL_SHA256: &str =
+    "1e497ff06b91a3d822c543066df3e9ef69c62c5423be09d739dfa1db55630d3a";
+const BUNDLED_MMPROJ_SHA256: &str =
+    "634d6bc95781ebf4a3f06570a59859fa5082d488db540fd474bc6b4061aec90e";
 
 fn server_slot() -> &'static Mutex<Option<Child>> {
     SERVER.get_or_init(|| Mutex::new(None))
@@ -196,70 +218,128 @@ fn spawn_and_wait(
     let mut slot = server_slot()
         .lock()
         .map_err(|e| format!("OCR 引擎状态异常: {e}"))?;
-    // 端口不通但可能残留僵死进程：先清理
+    // Port closed but a stale child may still exist: clean it first.
     if let Some(child) = slot.as_mut() {
         let _ = child.kill();
         let _ = child.wait();
     }
     *slot = None;
 
-    let mut cmd = Command::new(bin);
-    cmd.arg("-m")
-        .arg(model)
-        .arg("--mmproj")
-        .arg(mmproj)
-        .arg("-t")
-        .arg("8")
-        .arg("-c")
-        .arg("4096");
-    // 有独显就走 Vulkan 加速（视觉塔一起上卡）；纯 CPU 时保持原来的 mmproj 不上卡
     let force_cpu = crate::settings::load().engine_force_cpu;
-    let accel = crate::engine::launch_args(bin, force_cpu);
-    let on_gpu = accel.iter().any(|a| a == "99");
-    if !on_gpu {
-        cmd.arg("--no-mmproj-offload");
-    }
-    for a in &accel {
-        cmd.arg(a);
-    }
-    cmd.arg("--port")
-        .arg(PORT.to_string())
-        .arg("--host")
-        .arg(HOST)
-        .current_dir(bin.parent().unwrap_or(root))
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    #[cfg(windows)]
-    cmd.creation_flags(CREATE_NO_WINDOW);
+    let model_bytes = std::fs::metadata(model).map(|m| m.len()).unwrap_or(0)
+        + std::fs::metadata(mmproj).map(|m| m.len()).unwrap_or(0);
+    let threads = crate::engine::cpu_threads();
+    let plans = crate::engine::plan_candidates(bin, force_cpu, model_bytes, 4096);
+    let mut last_err: Option<String> = None;
 
-    let child = cmd
-        .spawn()
-        .map_err(|e| format!("启动 OCR 引擎失败: {e}"))?;
-    *slot = Some(child);
-
-    let started = Instant::now();
-    while started.elapsed() < STARTUP_TIMEOUT {
-        // 启动等待期间用户可能已经取消，别把取消当成启动失败
-        if check_cancel().is_err() {
-            return Err("OCR 识别已取消".to_string());
+    for plan in &plans {
+        let mut cmd = Command::new(bin);
+        cmd.arg("-m")
+            .arg(model)
+            .arg("--mmproj")
+            .arg(mmproj)
+            .arg("-t")
+            .arg(threads.to_string())
+            .arg("-c")
+            .arg("4096");
+        // Keep the vision projector on CPU for CPU-only or hybrid plans so the
+        // limited VRAM goes to the text layers first.
+        if plan.backend == "cpu" || plan.hybrid {
+            cmd.arg("--no-mmproj-offload");
         }
-        if health() {
+        for a in &plan.args {
+            cmd.arg(a);
+        }
+        cmd.arg("--port")
+            .arg(PORT.to_string())
+            .arg("--host")
+            .arg(HOST)
+            .current_dir(bin.parent().unwrap_or(root))
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        #[cfg(windows)]
+        cmd.creation_flags(CREATE_NO_WINDOW);
+
+        let child = match cmd.spawn() {
+            Ok(c) => c,
+            Err(e) => {
+                last_err = Some(format!("启动 OCR 引擎失败: {e}"));
+                continue;
+            }
+        };
+        *slot = Some(child);
+
+        let started = Instant::now();
+        let mut ready = false;
+        let mut exited_early = false;
+        while started.elapsed() < STARTUP_TIMEOUT {
+            // Cancellation during startup should abort instead of trying fallbacks.
+            if check_cancel().is_err() {
+                if let Some(child) = slot.as_mut() {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                }
+                *slot = None;
+                return Err("OCR 识别已取消".to_string());
+            }
+            if health() {
+                ready = true;
+                break;
+            }
+            // Fail fast when the server exits early (bad backend/driver) so the
+            // next fallback plan starts right away.
+            let early = {
+                let mut guard = match server_slot().lock() {
+                    Ok(g) => g,
+                    Err(_) => break,
+                };
+                let status = match guard.as_mut() {
+                    Some(c) => c.try_wait().ok().flatten(),
+                    None => None,
+                };
+                if status.is_some() {
+                    *guard = None;
+                }
+                status
+            };
+            if let Some(st) = early {
+                last_err = Some(format!("OCR 引擎进程提前退出（{st}）"));
+                exited_early = true;
+                crate::log::log(&format!(
+                    "[vlm] plan {} exited early: {st}; trying next fallback",
+                    plan.label
+                ));
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(250));
+        }
+        if ready {
             crate::log::log(&format!(
-                "[vlm] server ready in {}ms",
-                started.elapsed().as_millis()
+                "[vlm] server ready in {}ms plan={} backend={} hybrid={} threads={}",
+                started.elapsed().as_millis(),
+                plan.label,
+                plan.backend,
+                plan.hybrid,
+                threads
             ));
             return Ok(());
         }
-        std::thread::sleep(Duration::from_millis(250));
+        // Timeout: kill the process and try the next fallback plan.
+        if let Some(child) = slot.as_mut() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        *slot = None;
+        crate::log::log(&format!(
+            "[vlm] plan {} failed to become ready; trying next fallback",
+            plan.label
+        ));
+        if !exited_early {
+            last_err = Some("OCR 引擎启动超时（模型可能与该运行时版本不匹配）".to_string());
+        }
     }
-    // 超时：杀掉这次起的进程，交给上层决定回退还是报错
-    if let Some(child) = slot.as_mut() {
-        let _ = child.kill();
-        let _ = child.wait();
-    }
-    *slot = None;
-    Err("OCR 引擎启动超时（模型可能与该运行时版本不匹配）".to_string())
+    Err(last_err.unwrap_or_else(|| "OCR 引擎启动失败".to_string()))
 }
 
 /// 去掉近白边并按 2 倍放大（小图/公式截图专用），降低小字号与抗锯齿导致的 VLM 误识别。
@@ -522,6 +602,240 @@ pub fn ocr_vlm_files_ready(app: tauri::AppHandle) -> bool {
     };
     let (m, p, _) = resolve_models(&app, &root);
     m.is_file() && p.is_file()
+}
+
+/// Result of checking the official Xiaomi-OCR-0 upstream for a possible update.
+/// The backend only reports hints; bundled files are never replaced automatically.
+#[derive(serde::Serialize)]
+pub struct OcrUpdateCheck {
+    pub ok: bool,
+    pub has_update: bool,
+    pub current: String,
+    pub latest: String,
+    pub latest_date: String,
+    pub url: String,
+    pub hf_url: String,
+    pub builtin_model: String,
+    pub builtin_mmproj: String,
+    pub builtin_model_sha256: String,
+    pub builtin_mmproj_sha256: String,
+    pub builtin_bytes: u64,
+    pub message: String,
+}
+
+fn json_str_field(body: &str, key: &str) -> Option<String> {
+    let pat = format!("\"{}\":\"", key);
+    let start = body.find(&pat)? + pat.len();
+    let rest = &body[start..];
+    let end = rest.find('"')?;
+    Some(rest[..end].to_string())
+}
+
+fn curl_get(url: &str, timeout_secs: &str) -> Result<String, String> {
+    let mut cmd = Command::new("curl.exe");
+    cmd.args([
+        "-sL",
+        "--ssl-no-revoke",
+        "--max-time",
+        timeout_secs,
+        "-H",
+        "User-Agent: InfoCard-OCRLatestCheck",
+        url,
+    ])
+    .stdin(Stdio::null());
+    #[cfg(windows)]
+    cmd.creation_flags(CREATE_NO_WINDOW);
+    let out = cmd
+        .output()
+        .map_err(|e| format!("无法调用 curl：{e}"))?;
+    if !out.status.success() {
+        return Err(format!("请求失败（curl 退出码 {:?}）", out.status.code()));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// Parse the first commit entry returned by the GitHub commits API.
+fn parse_github_commit(body: &str) -> Option<(String, String, String)> {
+    let sha = json_str_field(body, "sha")?;
+    if sha.is_empty() {
+        return None;
+    }
+    let date = json_str_field(body, "date")
+        .unwrap_or_default()
+        .chars()
+        .take(10)
+        .collect::<String>();
+    let message = json_str_field(body, "message").unwrap_or_default();
+    Some((sha, date, message))
+}
+
+/// Parse the first release tag; GitHub returns `[]` when there is no release.
+fn parse_github_release(body: &str) -> Option<String> {
+    let trimmed = body.trim_start();
+    if !trimmed.starts_with('[') || trimmed.starts_with("[]") {
+        return None;
+    }
+    json_str_field(body, "tag_name").filter(|t| !t.is_empty())
+}
+
+/// Parse the HuggingFace model API fallback (`sha` + `lastModified`).
+fn parse_hf_model(body: &str) -> Option<(String, String)> {
+    let sha = json_str_field(body, "sha")?;
+    if sha.is_empty() {
+        return None;
+    }
+    let date = json_str_field(body, "lastModified")
+        .unwrap_or_default()
+        .chars()
+        .take(10)
+        .collect::<String>();
+    Some((sha, date))
+}
+
+fn ocr_update_failure(message: String) -> OcrUpdateCheck {
+    OcrUpdateCheck {
+        ok: false,
+        has_update: false,
+        current: format!(
+            "{}（基线 {}）",
+            OCR_BASELINE_LABEL, OCR_BASELINE_DATE
+        ),
+        latest: String::new(),
+        latest_date: String::new(),
+        url: OCR_PROJECT_URL.to_string(),
+        hf_url: OCR_HF_URL.to_string(),
+        builtin_model: BUNDLED_MODEL.to_string(),
+        builtin_mmproj: BUNDLED_MMPROJ.to_string(),
+        builtin_model_sha256: BUNDLED_MODEL_SHA256.to_string(),
+        builtin_mmproj_sha256: BUNDLED_MMPROJ_SHA256.to_string(),
+        builtin_bytes: BUNDLED_MODEL_BYTES + BUNDLED_MMPROJ_BYTES,
+        message,
+    }
+}
+
+fn ocr_update_result(
+    ok: bool,
+    has_update: bool,
+    latest: String,
+    latest_date: String,
+    message: String,
+) -> OcrUpdateCheck {
+    OcrUpdateCheck {
+        ok,
+        has_update,
+        current: format!(
+            "{}（基线 {}）",
+            OCR_BASELINE_LABEL, OCR_BASELINE_DATE
+        ),
+        latest,
+        latest_date,
+        url: OCR_PROJECT_URL.to_string(),
+        hf_url: OCR_HF_URL.to_string(),
+        builtin_model: BUNDLED_MODEL.to_string(),
+        builtin_mmproj: BUNDLED_MMPROJ.to_string(),
+        builtin_model_sha256: BUNDLED_MODEL_SHA256.to_string(),
+        builtin_mmproj_sha256: BUNDLED_MMPROJ_SHA256.to_string(),
+        builtin_bytes: BUNDLED_MODEL_BYTES + BUNDLED_MMPROJ_BYTES,
+        message,
+    }
+}
+
+fn check_ocr_update_blocking() -> OcrUpdateCheck {
+    let github_err = match curl_get(OCR_COMMITS_API, "15") {
+        Ok(body) => match parse_github_commit(&body) {
+            Some((sha, date, message)) => {
+                let release = curl_get(OCR_RELEASES_API, "10")
+                    .ok()
+                    .and_then(|b| parse_github_release(&b));
+                let short = sha.chars().take(8).collect::<String>();
+                if let Some(tag) = release {
+                    return ocr_update_result(
+                        true,
+                        true,
+                        tag.clone(),
+                        date,
+                        format!(
+                            "检测到上游发布了新 Release {tag}，建议前往项目主页确认模型权重与推理配套是否更新；内置模型不会自动替换，如需更换请同时准备主模型与配套 mmproj。"
+                        ),
+                    );
+                }
+                if sha != OCR_BASELINE_COMMIT {
+                    let msg_snippet = if message.is_empty() {
+                        String::new()
+                    } else {
+                        format!("：{}", message.chars().take(60).collect::<String>())
+                    };
+                    return ocr_update_result(
+                        true,
+                        true,
+                        short.clone(),
+                        date.clone(),
+                        format!(
+                            "上游仓库有新提交 {short}（{}）{msg_snippet}，可能是代码、文档或模型更新。请前往项目主页确认权重是否变化；内置模型不会自动替换。",
+                            if date.is_empty() { "日期未知" } else { &date }
+                        ),
+                    );
+                }
+                return ocr_update_result(
+                    true,
+                    false,
+                    format!(
+                        "{short}（{}）",
+                        if date.is_empty() {
+                            OCR_BASELINE_DATE
+                        } else {
+                            &date
+                        }
+                    ),
+                    date,
+                    format!(
+                        "当前内置 OCR 模型与上游公开最新提交基线一致（{OCR_BASELINE_DATE}，无新 Release），暂未发现新版本迹象。项目主页：{OCR_PROJECT_URL}；若上游后续发布新权重，本检测会提示「可能有更新」，需手动在官网下载并成对更换主模型与 mmproj。"
+                    ),
+                );
+            }
+            None => Some(
+                json_str_field(&body, "message")
+                    .unwrap_or_else(|| "GitHub 接口返回内容无法解析（可能是频率限制或网络受限）".to_string()),
+            ),
+        },
+        Err(e) => Some(e),
+    };
+
+    // GitHub unreachable: try the official HuggingFace API as a fallback hint.
+    match curl_get(OCR_HF_API, "15").ok().and_then(|b| parse_hf_model(&b)) {
+        Some((sha, date)) => {
+            let short = sha.chars().take(8).collect::<String>();
+            let has_update = !date.is_empty() && date.as_str() > OCR_BASELINE_DATE;
+            let reason = github_err.unwrap_or_else(|| "网络不可用".to_string());
+            let message = if has_update {
+                format!(
+                    "GitHub 直连失败（{reason}），已从 HuggingFace 读取到模型仓库最近更新 {date}（{short}），晚于内置基线 {OCR_BASELINE_DATE}，可能有更新。请前往项目主页确认权重；内置模型不会自动替换。"
+                )
+            } else {
+                format!(
+                    "GitHub 直连失败（{reason}），已从 HuggingFace 读取到模型仓库最近更新 {}，未晚于内置基线 {OCR_BASELINE_DATE}，暂未发现新版本迹象。GitHub 访问可能需要自备代理或加速环境；也可手动打开项目主页查看。",
+                    if date.is_empty() { "未知" } else { &date }
+                )
+            };
+            return ocr_update_result(true, has_update, short, date, message);
+        }
+        None => {
+            let reason = github_err.unwrap_or_else(|| "网络不可用".to_string());
+            return ocr_update_failure(format!(
+                "无法连接 GitHub 检查更新（{reason}）。GitHub / HuggingFace 在部分网络环境下可能需要自备代理或加速工具；也可以点击「项目主页」手动查看最新版本。"
+            ));
+        }
+    }
+}
+
+/// Check the official Xiaomi-OCR-0 repository for a possible newer commit / release.
+/// Only reports a hint; the bundled model is never replaced automatically.
+#[tauri::command]
+pub async fn ocr_model_check_update() -> OcrUpdateCheck {
+    match tauri::async_runtime::spawn_blocking(check_ocr_update_blocking).await {
+        Ok(res) => res,
+        Err(e) => ocr_update_failure(format!("检查更新任务异常：{e}")),
+    }
 }
 
 /// 设置页「模型」分区用的完整状态。
@@ -812,4 +1126,35 @@ pub async fn ocr_vlm_recognize(
         }
     }
     result
+}
+
+#[cfg(test)]
+mod update_tests {
+    use super::*;
+
+    #[test]
+    fn parses_github_commit_payload() {
+        let body = r#"[{"sha":"e6443f2ac6eada4b8ebb505d8c13d180037f6b83","commit":{"author":{"date":"2026-12-22T09:46:22Z"},"message":"Send images before text"}}]"#;
+        let (sha, date, msg) = parse_github_commit(body).unwrap();
+        assert_eq!(sha, OCR_BASELINE_COMMIT);
+        assert_eq!(date, "2026-12-22");
+        assert_eq!(msg, "Send images before text");
+        assert!(parse_github_commit(r#"{"message":"rate limit"}"#).is_none());
+    }
+
+    #[test]
+    fn parses_release_payload_optional() {
+        assert!(parse_github_release("[]").is_none());
+        let body = r#"[{"tag_name":"v0.2.0","html_url":"https://example.com"}]"#;
+        assert_eq!(parse_github_release(body).as_deref(), Some("v0.2.0"));
+    }
+
+    #[test]
+    fn parses_huggingface_fallback_payload() {
+        let body = r#"{"id":"xiaomi-research/Xiaomi-OCR-0","sha":"abc123def","lastModified":"2026-12-22T09:46:22.000Z"}"#;
+        let (sha, date) = parse_hf_model(body).unwrap();
+        assert_eq!(sha, "abc123def");
+        assert_eq!(date, "2026-12-22");
+        assert!(parse_hf_model(r#"{"error":"not found"}"#).is_none());
+    }
 }

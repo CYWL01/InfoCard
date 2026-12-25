@@ -377,23 +377,36 @@ fn clear_frame_cache() {
 
 /// 冻结帧用高质量 JPEG 编码（内存直传前端，不经磁盘）。
 fn encode_jpeg_fast(img: &image::RgbaImage) -> Result<Vec<u8>, String> {
+    encode_jpeg_quality(img, 92)
+}
+
+/// 长截图轮询帧：仅用于行指纹位移检测与长图拼接，82 质量足够且比 92 快。
+/// RGBA→RGB 用一次性预分配循环，避免 `flat_map` 逐像素构造临时数组。
+fn encode_jpeg_long(img: &image::RgbaImage) -> Result<Vec<u8>, String> {
+    encode_jpeg_quality(img, 82)
+}
+
+fn encode_jpeg_quality(img: &image::RgbaImage, quality: u8) -> Result<Vec<u8>, String> {
     use image::codecs::jpeg::JpegEncoder;
     use image::ImageEncoder;
 
-    let mut buf = Vec::with_capacity((img.width() * img.height()) as usize / 6);
-    let rgb: Vec<u8> = img
-        .as_raw()
-        .chunks_exact(4)
-        .flat_map(|p| [p[0], p[1], p[2]])
-        .collect();
-    JpegEncoder::new_with_quality(&mut buf, 92)
+    let w = img.width() as usize;
+    let h = img.height() as usize;
+    let mut buf = Vec::with_capacity(w * h / 6);
+    let mut rgb = Vec::with_capacity(w * h * 3);
+    for px in img.as_raw().chunks_exact(4) {
+        rgb.push(px[0]);
+        rgb.push(px[1]);
+        rgb.push(px[2]);
+    }
+    JpegEncoder::new_with_quality(&mut buf, quality)
         .write_image(
             &rgb,
             img.width(),
             img.height(),
             image::ExtendedColorType::Rgb8,
         )
-        .map_err(|e| format!("编码冻结帧失败: {e}"))?;
+        .map_err(|e| format!("编码截图帧失败: {e}"))?;
     Ok(buf)
 }
 
@@ -551,7 +564,7 @@ fn frame_changed(a: &image::RgbaImage, b: &image::RgbaImage) -> bool {
         return true;
     }
     let (w, h) = a.dimensions();
-    let step = 12u32;
+    let step = 8u32;
     let mut n = 0u64;
     let mut sum = 0u64;
     for yy in (0..h).step_by(step as usize) {
@@ -564,7 +577,8 @@ fn frame_changed(a: &image::RgbaImage, b: &image::RgbaImage) -> bool {
             n += 3;
         }
     }
-    n > 0 && sum / n > 10
+    // 阈值调低：小幅度滚动也要推帧，静态帧由前端位移检测兜底拒绝。
+    n > 0 && sum / n > 4
 }
 
 /// 长截图采集开始：
@@ -607,57 +621,104 @@ pub fn long_scroll_begin(
     Ok(())
 }
 
-/// 轮询抓帧：每 ~80ms 抓一帧虚拟桌面，裁剪到选区，和上一帧比较，有变化才推送。
+/// 轮询抓帧：只抓选区相交的显示器区域；抓帧与 JPEG 编码分线程流水线，
+/// 编码跟不上时只保留最新一帧，把有效帧率从 ~3fps 提到 ~5fps。
 fn long_poll_loop(app: AppHandle, init: ShotInit) {
+    use base64::Engine as _;
+    use std::sync::{Arc, Condvar, Mutex};
     use tauri::Emitter as _;
+
+    let slot: Arc<(Mutex<Option<image::RgbaImage>>, Condvar)> =
+        Arc::new((Mutex::new(None), Condvar::new()));
+    let enc_slot = slot.clone();
+    let enc_app = app.clone();
+    let encoder = std::thread::spawn(move || {
+        loop {
+            let frame = {
+                let (lock, cvar) = &*enc_slot;
+                let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+                while guard.is_none() && LONG_ACTIVE.load(Ordering::SeqCst) {
+                    let (g, _) = cvar
+                        .wait_timeout(guard, std::time::Duration::from_millis(100))
+                        .unwrap_or_else(|e| e.into_inner());
+                    guard = g;
+                }
+                match guard.take() {
+                    Some(f) => f,
+                    None => break,
+                }
+            };
+            if !LONG_ACTIVE.load(Ordering::SeqCst) {
+                break;
+            }
+            let t_enc = std::time::Instant::now();
+            let jpeg = match encode_jpeg_long(&frame) {
+                Ok(j) => j,
+                Err(e) => {
+                    crate::log::log(&format!("[long-scroll] jpeg fail: {e}"));
+                    continue;
+                }
+            };
+            let data = format!(
+                "data:image/jpeg;base64,{}",
+                base64::engine::general_purpose::STANDARD.encode(&jpeg)
+            );
+            if enc_app.emit_to("shot", "long-frame", data).is_err() {
+                break;
+            }
+            crate::log::log(&format!(
+                "[long-scroll] frame pushed (encode={}ms)",
+                t_enc.elapsed().as_millis()
+            ));
+        }
+    });
+
     let mut prev: Option<image::RgbaImage> = None;
+    let mut first = true;
     while LONG_ACTIVE.load(Ordering::SeqCst) {
-        std::thread::sleep(std::time::Duration::from_millis(80));
+        if !first {
+            std::thread::sleep(std::time::Duration::from_millis(16));
+        }
+        first = false;
         if !LONG_ACTIVE.load(Ordering::SeqCst) {
             break;
         }
-        let t0 = std::time::Instant::now();
-        let frame = match capture_frame_for(&init) {
-            Ok(f) => f,
-            Err(e) => {
-                crate::log::log(&format!("[long-scroll] capture fail: {e}"));
-                continue;
-            }
-        };
         let rect = *long_rect().lock().unwrap_or_else(|e| e.into_inner());
         let Some((rx, ry, rw, rh)) = rect else { break };
         let x = rx.min(init.width.saturating_sub(1));
         let y = ry.min(init.height.saturating_sub(1));
         let w = rw.max(1).min(init.width - x);
         let h = rh.max(1).min(init.height - y);
-        let cropped =
-            image::RgbaImage::from_fn(w, h, |px, py| *frame.get_pixel(x + px, y + py));
-        if let Some(ref p) = prev {
-            if !frame_changed(p, &cropped) {
-                continue;
-            }
-        }
-        prev = Some(cropped.clone());
-        let jpeg = match encode_jpeg_fast(&cropped) {
-            Ok(j) => j,
+        let t0 = std::time::Instant::now();
+        let frame = match capture_long_rect(&init, x, y, w, h) {
+            Ok(f) => f,
             Err(e) => {
-                crate::log::log(&format!("[long-scroll] jpeg fail: {e}"));
+                crate::log::log(&format!("[long-scroll] capture fail: {e}"));
                 continue;
             }
         };
-        use base64::Engine as _;
-        let data = format!(
-            "data:image/jpeg;base64,{}",
-            base64::engine::general_purpose::STANDARD.encode(&jpeg)
-        );
-        if app.emit_to("shot", "long-frame", data).is_err() {
-            break;
+        let capture_ms = t0.elapsed().as_millis();
+        if let Some(ref p) = prev {
+            if !frame_changed(p, &frame) {
+                continue;
+            }
         }
-        crate::log::log(&format!(
-            "[long-scroll] frame pushed in {}ms",
-            t0.elapsed().as_millis()
-        ));
+        prev = Some(frame.clone());
+        {
+            let (lock, cvar) = &*slot;
+            let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+            *guard = Some(frame); // 覆盖未编码的旧帧，只送最新画面
+            cvar.notify_one();
+        }
+        crate::log::log(&format!("[long-scroll] captured in {capture_ms}ms"));
     }
+    {
+        let (lock, cvar) = &*slot;
+        let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+        *guard = None;
+        cvar.notify_all();
+    }
+    let _ = encoder.join();
     crate::log::log("[long-scroll] poll loop exit");
 }
 
@@ -681,35 +742,58 @@ pub fn long_scroll_end(app: AppHandle) -> Result<(), String> {
     Ok(())
 }
 
-/// 长截图期间重新抓一帧虚拟桌面。
+/// 长截图期间只抓选区与显示器相交的那一块（GDI BitBlt 区域抓屏）。
 ///
 /// 覆盖层已在 long_scroll_begin 里用 WDA_EXCLUDEFROMCAPTURE 排除，
-/// 因此抓屏抓到的就是滚动中的真实下层画面，不会混入工具栏自身。
-fn capture_frame_for(init: &ShotInit) -> Result<image::RgbaImage, String> {
-    // 贴图不参与排除：用户要求“有贴图时截图，贴图不能隐藏”，桌面上看到的贴图必须原样入帧。
-    let result = (|| -> Result<image::RgbaImage, String> {
-        let monitors = xcap::Monitor::all().map_err(|e| format!("枚举显示器失败: {e}"))?;
-        let mut canvas = image::RgbaImage::new(init.width, init.height);
-        for m in &monitors {
-            let x = m.x().map_err(|e| e.to_string())?;
-            let y = m.y().map_err(|e| e.to_string())?;
-            let img = match m.capture_image() {
-                Ok(img) => img,
-                Err(e) => {
-                    crate::log::log(&format!("[long-shot] monitor capture skipped: {e}"));
-                    continue;
-                }
-            };
-            image::imageops::overlay(
-                &mut canvas,
-                &img,
-                (x - init.x) as i64,
-                (y - init.y) as i64,
-            );
+/// 因此抓屏抓到的就是滚动中的真实下层画面，不会混入工具栏自身；
+/// 贴图不参与排除，桌面上可见的贴图照常入帧。
+///
+/// 相比「全显示器抓图 → 拼整块虚拟桌面 → 再裁剪选区」，
+/// 区域抓屏少做了 2~4 倍像素拷贝，是长截图帧率从 ~1fps 提上来的关键。
+fn capture_long_rect(
+    init: &ShotInit,
+    rx: u32,
+    ry: u32,
+    rw: u32,
+    rh: u32,
+) -> Result<image::RgbaImage, String> {
+    let abs_x = init.x + rx as i32;
+    let abs_y = init.y + ry as i32;
+    let abs_x1 = abs_x + rw as i32;
+    let abs_y1 = abs_y + rh as i32;
+    let monitors = xcap::Monitor::all().map_err(|e| format!("枚举显示器失败: {e}"))?;
+    let mut canvas = image::RgbaImage::new(rw, rh);
+    let mut matched = false;
+    for m in &monitors {
+        let mx = m.x().map_err(|e| e.to_string())?;
+        let my = m.y().map_err(|e| e.to_string())?;
+        let mw = m.width().map_err(|e| e.to_string())?;
+        let mh = m.height().map_err(|e| e.to_string())?;
+        let ix0 = abs_x.max(mx);
+        let iy0 = abs_y.max(my);
+        let ix1 = abs_x1.min(mx + mw as i32);
+        let iy1 = abs_y1.min(my + mh as i32);
+        if ix1 <= ix0 || iy1 <= iy0 {
+            continue;
         }
-        Ok(canvas)
-    })();
-    result
+        matched = true;
+        let lx = (ix0 - mx) as u32;
+        let ly = (iy0 - my) as u32;
+        let iw = (ix1 - ix0) as u32;
+        let ih = (iy1 - iy0) as u32;
+        let img = match m.capture_region(lx, ly, iw, ih) {
+            Ok(img) => img,
+            Err(e) => {
+                crate::log::log(&format!("[long-scroll] region capture skipped: {e}"));
+                continue;
+            }
+        };
+        image::imageops::overlay(&mut canvas, &img, (ix0 - abs_x) as i64, (iy0 - abs_y) as i64);
+    }
+    if !matched {
+        return Err("选区不在任何显示器内".into());
+    }
+    Ok(canvas)
 }
 
 /// 采集整个虚拟桌面（所有显示器拼成一张物理像素图）。
@@ -1002,6 +1086,15 @@ pub async fn shot_ready(app: AppHandle) -> Result<(), String> {
 #[tauri::command]
 pub fn take_shot_init() -> Option<ShotInit> {
     lock_pending().clone()
+}
+
+/// 导出完成后立刻丢弃解冻帧的原始像素（内存中的 RgbaImage）。
+/// 会话收尾的 finalize_shot 也会清一次，但这里提前到「图已合成、原图不再需要」的那一刻，
+/// 避免导出后仍有一段时间内存里同时存在原图与打码结果。
+#[tauri::command]
+pub fn drop_shot_frame() {
+    clear_frame_cache();
+    crate::log::log("[shot] frame cache dropped after export");
 }
 
 #[tauri::command]

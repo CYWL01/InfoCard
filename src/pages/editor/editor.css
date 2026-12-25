@@ -392,23 +392,86 @@ html[data-theme] .ee-export-menu {
   color: var(--accent-text) !important;
   font-weight: 600;
 }
-.ee-source-editor,
-.ee-plain-editor {
-  width: 100%;
-  height: 100%;
-  box-sizing: border-box;
+.ee-view-switch button:disabled {
+  opacity: .38;
+  cursor: default;
+}
+/* ---------- 源码 / 文本视图：与排版视图同一套渲染 ----------
+   不再用原生 textarea，改成与排版一致的 contenteditable 分块结构：
+   一个逻辑行 = 一个块，行号用 CSS counter 画在块左侧，
+   折行不产生新块、也就不产生新号，行为与排版视图完全一致。 */
+.ee-rich-scroll .ee-rich-zoom[data-view="source"],
+.ee-rich-scroll .ee-rich-zoom[data-view="plain"] {
+  display: flex;
+  flex-direction: column;
+}
+.ee-src-wrap,
+.ee-plain-wrap {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.ee-doc-blocks {
+  flex: 1 1 auto;
+  min-height: 0;
   margin: 0;
-  padding: 12px 14px;
-  border: 0;
-  background: transparent;
+  padding: 0;
   color: var(--text-1);
   font: inherit;
-  line-height: inherit;
+  line-height: 1.8;
   white-space: pre-wrap;
   word-break: break-word;
+  tab-size: 2;
   outline: none;
-  resize: none;
-  overflow: auto;
+  counter-reset: ee-doc-ln;
+}
+.ee-doc-blocks > div {
+  position: relative;
+  padding-left: 3.4em;
+  counter-increment: ee-doc-ln;
+  margin: 0 0 4px;
+  min-height: 1.8em;
+}
+.ee-doc-blocks > div::before {
+  content: counter(ee-doc-ln);
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: var(--ee-line-num-width, 2.4em);
+  padding-right: 6px;
+  box-sizing: border-box;
+  text-align: right;
+  font-family: var(--font-mono);
+  font-size: var(--ee-line-num-size, 16px);
+  line-height: var(--ds-lh-body);
+  font-weight: 500;
+  color: var(--text-3);
+  opacity: .85;
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+  pointer-events: none;
+}
+html[data-show-line-numbers="false"] .ee-doc-blocks > div::before {
+  display: none;
+}
+html[data-show-line-numbers="false"] .ee-doc-blocks > div {
+  padding-left: 0;
+}
+/* 文本视图：常驻提示条 —— 独立一条，在滚动区之外（正文永远压不到它下面），
+   通栏、带底色、文字居中放大 */
+.ee-plain-note {
+  flex: 0 0 auto;
+  margin: 0;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--border);
+  background: color-mix(in srgb, var(--accent) 12%, var(--surface));
+  color: var(--text-1);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.5;
+  text-align: center;
+  letter-spacing: .2px;
 }
 .ee-toolbar {
   flex: 1 1 auto;
@@ -560,8 +623,13 @@ html[data-theme] .ee-export-menu {
   overflow: auto;
   padding: 18px 26px 60px 18px;
   box-sizing: border-box;
+  /* 纵向 flex：内容再少，.ee-rich-zoom 也撑满可视高度，
+     行号竖线不会在页面中间断掉、看起来像个框 */
+  display: flex;
+  flex-direction: column;
 }
 .ee-rich-zoom {
+  flex: 1 0 auto;
   min-height: 100%;
   color: var(--text-1);
   font-family: var(--font-body);
@@ -745,7 +813,7 @@ html[data-theme] .ee-export-menu {
   width: 100%; min-height: 92px; padding: 10px 12px; box-sizing: border-box;
   border: 1px solid #94a3b8; border-radius: 8px; resize: vertical;
   background: #fff; color: #0f172a;
-  font-family: Consolas, "Courier New", monospace; font-size: 14px; line-height: 1.55;
+  font-family: var(--font-mono); font-size: 14px; line-height: 1.55;
 }
 .ee-math-input:focus { outline: 2px solid rgba(9, 105, 218, .32); border-color: #0969da; }
 /* R11：手写公式面板 */

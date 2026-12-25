@@ -72,14 +72,13 @@ export interface Settings {
   stash_mask_sensitive: boolean;
   autohide: boolean;
   winv_takeover: boolean;
-  ocr_lang: string;
   /** 智能整理所用本地 GGUF 模型路径（空 = 未安装组件） */
   text_ai_model?: string;
   /** OCR 自定义主模型 / 视觉投影（空 = 用随包内置） */
   ocr_vlm_model?: string;
   ocr_vlm_mmproj?: string;
   autostart: boolean;
-  /** 默认水印资源 id（截图与贴图共用；空字符串 = 内置 InfoCard） */
+  /** 默认水印资源 id（截图与贴图共用；空字符串 = 内置徽标，带副标） */
   default_watermark_id: string;
   /** 默认水印模式（截图与贴图共用）：tile = 文档式平铺 / single = 单独一个 */
   default_watermark_mode: "tile" | "single";
@@ -161,8 +160,16 @@ export interface WatermarkAsset {
   kind: "text" | "image";
   text?: string | null;
   file?: string | null;
-  /** 仅 list_watermarks 返回：图片 data URL */
+  /** 仅 list_watermarks 返回：图片 data URL（PNG / SVG） */
   data_url?: string | null;
+}
+
+/** rescan_watermarks / rescan_backgrounds 的扫描结果 */
+export interface RescanReport {
+  added: number;
+  removed: number;
+  /** 未导入的文件及原因，供设置页在分区下方黄字提示 */
+  skipped: string[];
 }
 
 export interface ImportFailure {

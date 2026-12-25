@@ -1,47 +1,51 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { listen } from "@tauri-apps/api/event";
 import {
+  ChevronRight,
   Clipboard,
   Download,
   Eraser,
   ExternalLink,
   FileText,
-  Folder,
   FolderOpen,
   Github,
+  Globe,
   Image,
   ImagePlus,
   Info,
   Key,
   Layers,
-  ListRestart,
   Moon,
   Palette as PaletteIcon,
   Plus,
   RefreshCw,
-  ScanText,
   Languages,
   Cube,
+  Search,
   Sun,
   Trash2,
   Upload,
+  User,
   Wrench,
+  Settings2,
   X,
   Pencil,
 } from "../../lib/phosphor-icons";
+import BrandMark from "../../components/BrandMark";
 import Modal from "../../components/Modal";
 import SelectField from "../../components/SelectField";
 import Toasts from "../../components/Toasts";
 import { api, getDataRoot, saveBackgroundImage, setDataRoot, toLocalUrl, type LogLineEntry } from "../../lib/api";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { blobToBase64 } from "../../lib/ocr-export";
+import { isBuiltinWatermarkId, normalizeDefaultWatermarkId } from "../../lib/watermark-builtin";
 import { refreshSettings, useClipboardStore } from "../../store/clipboard";
 import { useI18nStore } from "../../store/i18n";
 import { PALETTES, useThemeStore, type LogoColor, type Palette, type Theme } from "../../store/theme";
 import { useGlassStore, type GlassSkin } from "../../store/glass";
 import { useSurfaceStore, type Surface, FRESH_INSTALL_KEY } from "../../store/surface";
 import { useEditorPrefsStore } from "../../store/editorPrefs";
-import { BG_DEFAULTS, BG_PRESETS, useBackgroundStore } from "../../store/background";
+import { BG_DEFAULT_PRESET, BG_DEFAULTS, BG_PRESETS, useBackgroundStore } from "../../store/background";
 import { CUSTOM_DEFAULTS, useCustomStore, type CustomPalette } from "../../store/custom";
 import { useToastStore } from "../../store/toast";
 import type { BackgroundAsset, BackupStats, Settings, WatermarkAsset } from "../../types";
@@ -71,6 +75,15 @@ const SIZE_STATUS_TEXT: Record<SizeStatus, string> = {
   saved: "已保存",
 };
 
+/** 清空数据选项按 1→5 从左到右排列（2 列网格行优先） */
+const CLEAR_PART_LABEL = {
+  entries: "剪贴板数据",
+  ocr: "OCR 缓存数据",
+  cards: "信息卡片数据",
+  stash: "资料夹数据",
+  logs: "日志数据",
+} as const;
+
 function sizeStatusOf(s: Partial<Settings> | null | undefined, state: SizeState): SizeStatus {
   const e = explicitSizeFromSettings(s, state);
   const d = DEFAULT_SIZE[state];
@@ -85,6 +98,7 @@ import {
   KeycapRow,
   SECTION_GROUPS,
   Segmented,
+  SECTION_NAV,
   SettingRow,
   SettingSection,
   SliderRow,
@@ -94,26 +108,19 @@ import {
 
 /** 侧边栏图标：无彩色、随文字明暗，选中时继承强调色反白 */
 const NAV_ICONS: Record<SectionId, ReactNode> = {
-  "st-appearance": <PaletteIcon size={15} />,
-  "st-bg": <Image size={15} />,
-  "st-clipboard": <Clipboard size={15} />,
-  "st-stash": <Folder size={15} />,
-  "st-ocr": <ScanText size={15} />,
-  "st-translate": <Languages size={15} />,
-  "st-model": <Cube size={15} />,
-  "st-watermark": <Layers size={15} />,
-  "st-shortcuts": <Key size={15} />,
-  "st-data": <FolderOpen size={15} />,
-  "st-maintenance": <Wrench size={15} />,
-  "st-about": <Info size={15} />,
+  "sec-general": <Wrench size={15} />,
+  "sec-look": <PaletteIcon size={15} />,
+  "sec-models": <Cube size={15} />,
+  "sec-watermark": <Layers size={15} />,
+  "sec-keys": <Key size={15} />,
+  "sec-data": <Settings2 size={15} />,
+  "sec-about": <Info size={15} />,
 };
-
 const DEFAULT_SETTINGS: Settings = {
   mask_sensitive: true,
   stash_mask_sensitive: true,
   autohide: true,
   winv_takeover: true,
-  ocr_lang: "auto",
   autostart: false,
   default_watermark_id: "",
   default_watermark_mode: "tile",
@@ -183,6 +190,194 @@ const DEFAULT_ALT_KEYS = ["Alt+1", "Alt+2", "Alt+3", "Alt+4", "Alt+5", "Alt+6", 
 /** 可录制的快捷键目标；alt0…alt9 对应快速粘贴的第 1~10 条 */
 type RecTarget = "shot" | "show" | "stash" | "card" | "cardwide" | "pin" | `alt${number}`;
 
+type ModelSourceItem = { id: string; label: string; mirror: string; note: string };
+
+type ModelCatalogItem = {
+  id: string;
+  name: string;
+  params: string;
+  quant: string;
+  file: string;
+  size_mb: number;
+  size_bytes: number;
+  tier: string;
+  homepage: string;
+  hf_url: string;
+  hardware: string;
+  note: string;
+  source: string;
+  mirror: string;
+  sources: ModelSourceItem[];
+  downloaded: boolean;
+  active: boolean;
+  bundled: boolean;
+  path: string;
+};
+
+type EngineState = {
+  backend: "cuda" | "vulkan" | "cpu";
+  device: string;
+  reason: string;
+  runtime_gpu: boolean;
+  runtime_cuda: boolean;
+  runtime_vulkan: boolean;
+  force_cpu: boolean;
+  devices: { id: string; name: string; backend: string; total_mb: number; free_mb: number; discrete: boolean }[];
+  hybrid: boolean;
+  multi_gpu: boolean;
+  cpu_threads: number;
+  model_mb: number;
+  vram_free_mb: number;
+  ram_total_mb: number;
+  ram_avail_mb: number;
+};
+
+type OcrUpdateState = {
+  ok: boolean;
+  has_update: boolean;
+  current: string;
+  latest: string;
+  latest_date: string;
+  url: string;
+  hf_url: string;
+  builtin_model: string;
+  builtin_mmproj: string;
+  builtin_model_sha256: string;
+  builtin_mmproj_sha256: string;
+  builtin_bytes: number;
+  message: string;
+};
+
+const OCR_PROJECT_URL = "https://github.com/xiaomi-research/Xiaomi-OCR-0";
+const OCR_HF_URL = "https://huggingface.co/xiaomi-research/Xiaomi-OCR-0";
+const APP_RELEASES_URL = "https://github.com/CYWL01/InfoCard/releases";
+const MODEL_TIERS = ["轻量", "均衡", "高质量", "旗舰"] as const;
+const TIER_HINTS: Record<(typeof MODEL_TIERS)[number], string> = {
+  轻量: "随包或小体积，速度快，适合短句与低配机器",
+  均衡: "质量与速度平衡，大多数机器推荐",
+  高质量: "长文与正式文本更稳，需要更多显存或内存",
+  旗舰: "更强质量，体积大，请按本机显存与内存谨慎评估",
+};
+
+function tierSlug(tier: string): string {
+  if (tier === "轻量") return "light";
+  if (tier === "均衡") return "balanced";
+  if (tier === "高质量") return "quality";
+  if (tier === "旗舰") return "flagship";
+  return "other";
+}
+
+function engineBackendLabel(backend: EngineState["backend"]): string {
+  return backend === "cuda" ? "CUDA" : backend === "vulkan" ? "Vulkan" : "CPU";
+}
+
+/** Auto-planner outcome label shown in the engine strip. */
+function enginePlanLabel(engine: EngineState): string {
+  if (engine.force_cpu) return "手动锁定只用 CPU";
+  if (engine.backend === "cpu") return "CPU 兜底";
+  if (engine.multi_gpu) return `多卡 ${engineBackendLabel(engine.backend)}（${engine.devices.length} 张）`;
+  if (engine.hybrid) return "GPU + CPU 混合分层";
+  return `整卡 ${engineBackendLabel(engine.backend)}`;
+}
+
+function formatMb(mb: number, empty = "未知"): string {
+  if (!Number.isFinite(mb) || mb <= 0) return empty;
+  return formatBytes(mb * 1024 * 1024).text;
+}
+
+function modelBytes(m: Pick<ModelCatalogItem, "size_bytes" | "size_mb">): number {
+  return m.size_bytes > 0 ? m.size_bytes : Math.max(0, m.size_mb) * 1024 * 1024;
+}
+
+type ModelFit = {
+  level: "full" | "hybrid" | "cpu" | "low" | "pending";
+  label: string;
+  detail: string;
+};
+
+/** Evaluate a model against the current user's GPU/VRAM and system memory. */
+function evaluateModelFit(model: ModelCatalogItem, engine: EngineState | null): ModelFit {
+  if (!engine) {
+    return { level: "pending", label: "检测中…", detail: "等待读取当前硬件信息" };
+  }
+  const bytes = modelBytes(model);
+  const modelMb = Math.max(1, bytes / (1024 * 1024));
+  const modelText = formatBytes(bytes || modelMb * 1024 * 1024).text;
+  const ramTotal = engine.ram_total_mb || 0;
+  const ramAvail = engine.ram_avail_mb || ramTotal;
+  const gpus = engine.devices.filter(
+    (d) =>
+      d.discrete &&
+      ((d.backend === "cuda" && engine.runtime_cuda) || (d.backend === "vulkan" && engine.runtime_vulkan)),
+  );
+  const vramFree = gpus.reduce((sum, d) => sum + Math.max(0, d.free_mb), 0);
+  const vramTotal = gpus.reduce((sum, d) => sum + Math.max(0, d.total_mb), 0);
+  const cpuFit = (): ModelFit => {
+    if (ramTotal > 0 && ramTotal < modelMb + 1536) {
+      return {
+        level: "low",
+        label: "内存可能不足",
+        detail: `模型约 ${modelText}，当前系统内存 ${formatMb(ramTotal)}，可能无法加载或非常卡顿`,
+      };
+    }
+    if (ramTotal > 0 && ramAvail < modelMb + 1024) {
+      return {
+        level: "low",
+        label: "内存可能不足",
+        detail: `模型约 ${modelText}，当前可用内存仅 ${formatMb(ramAvail)}（总内存 ${formatMb(ramTotal)}），建议先关闭占内存的程序`,
+      };
+    }
+    return {
+      level: "cpu",
+      label: "纯 CPU",
+      detail: ramTotal > 0
+        ? `无可用独显或当前锁定 CPU，由 CPU 运行（可用内存 ${formatMb(ramAvail)}），速度较慢`
+        : "无可用独显或当前锁定 CPU，由 CPU 运行，速度较慢",
+    };
+  };
+
+  if (engine.force_cpu) {
+    const cpu = cpuFit();
+    return { ...cpu, detail: `已手动锁定「只用 CPU」；${cpu.detail}` };
+  }
+  if (gpus.length === 0 || vramFree <= 0) {
+    return cpuFit();
+  }
+  const backendName = engineBackendLabel(engine.backend === "cpu" ? "cpu" : engine.backend);
+  if (vramFree >= modelMb + 1280) {
+    return {
+      level: "full",
+      label: "整卡运行",
+      detail: `可用显存 ${formatMb(vramFree)}，可完整容纳约 ${modelText} 的模型（${backendName} 单卡/多卡）`,
+    };
+  }
+  const usableVram = Math.max(0, vramFree - 1024);
+  const spillMb = Math.max(modelMb - usableVram, 0);
+  const ramNeed = spillMb + 1024;
+  if (ramTotal > 0 && ramTotal < ramNeed + 512) {
+    return {
+      level: "low",
+      label: "内存可能不足",
+      detail: `可用显存 ${formatMb(vramFree)} 不足以整卡容纳约 ${modelText}，混合运行还需要系统内存约 ${formatMb(ramNeed)}，当前总内存仅 ${formatMb(ramTotal)}`,
+    };
+  }
+  if (ramAvail < ramNeed) {
+    return {
+      level: "low",
+      label: "内存可能不足",
+      detail: `可用显存 ${formatMb(vramFree)} 不足整卡，混合运行需要约 ${formatMb(ramNeed)} 可用内存，当前仅剩 ${formatMb(ramAvail)}`,
+    };
+  }
+  if (vramFree >= 1024 || vramTotal >= 2048) {
+    return {
+      level: "hybrid",
+      label: "GPU + CPU 混合",
+      detail: `可用显存 ${formatMb(vramFree)} 不足以整卡容纳约 ${modelText}，由显卡分担部分层、系统内存承担其余层（可用内存 ${formatMb(ramAvail)}）`,
+    };
+  }
+  return cpuFit();
+}
+
 export default function SettingsPage() {
   const t = useI18nStore((s) => s.t);
   const theme = useThemeStore((s) => s.theme);
@@ -200,7 +395,9 @@ export default function SettingsPage() {
   const bg = useBackgroundStore();
   const [customOpen, setCustomOpen] = useState(false);
   const [bgImporting, setBgImporting] = useState(false);
-  const [activeSection, setActiveSection] = useState<SectionId>("st-appearance");
+  /** 批量导入进度，如 3/8；空串表示没在导入 */
+  const [bgProgress, setBgProgress] = useState("");
+  const [activeSection, setActiveSection] = useState<SectionId>("sec-general");
   const paneRef = useRef<HTMLDivElement | null>(null);
   const [customDraft, setCustomDraft] = useState<CustomPalette>({ ...CUSTOM_DEFAULTS });
   const [customBefore, setCustomBefore] = useState<CustomPalette>({ ...CUSTOM_DEFAULTS });
@@ -220,6 +417,105 @@ export default function SettingsPage() {
   const [dataRoot, setDataRootState] = useState("");
   useEffect(() => {
     void getDataRoot().then(setDataRootState).catch(() => {});
+  }, []);
+  /** 日志目录：与数据目录同一套「路径 + 打开」行 */
+  const [logDir, setLogDir] = useState("");
+  useEffect(() => {
+    void api.getLogDir().then(setLogDir).catch(() => {});
+  }, []);
+  /** 顶部搜索：命中项跨域显示，不命中的行临时收起 */
+  const [query, setQuery] = useState("");
+  /** B3：命中数量，用于「N 项匹配」与无结果空态 */
+  const [searchHits, setSearchHits] = useState(0);
+  /** B3：Ctrl+F 直接聚焦顶部搜索框 */
+  const searchRef = useRef<HTMLInputElement | null>(null);
+  /** 模型中心（原「模型」分区）改成弹窗，从资料夹/编辑器/关于里按需打开 */
+  /** 检查更新：比对 GitHub Release 的 tag_name 与当前版本 */
+  const [updateState, setUpdateState] = useState<{
+    state: "idle" | "checking" | "latest" | "newer" | "error";
+    version?: string;
+    url?: string;
+    message?: string;
+  }>({ state: "idle" });
+  const checkUpdate = useCallback(async () => {
+    setUpdateState({ state: "checking" });
+    try {
+      const res = await api.checkUpdate();
+      if (!res.ok) {
+        setUpdateState({ state: "error", message: res.message ?? "无法连接 GitHub" });
+        return;
+      }
+      setUpdateState(
+        res.newer
+          ? { state: "newer", version: res.latest, url: res.url }
+          : { state: "latest", version: res.latest, url: res.url },
+      );
+    } catch (e) {
+      setUpdateState({ state: "error", message: String(e) });
+    }
+  }, []);
+  /**
+   * 顶部搜索：不另建索引，直接在已渲染的 DOM 上按行过滤——
+   * 命中行保留，未命中行隐藏；没有任何命中的块整块隐藏；有命中但不在当前域的块也显示出来。
+   */
+  useEffect(() => {
+    const root = paneRef.current;
+    if (!root) return;
+    const q = query.trim().toLowerCase();
+    const sections = Array.from(root.querySelectorAll<HTMLElement>(".st-pane-inner > .st-section"));
+    const ROW_SEL =
+      ".st-row, .st-appearance-modes, .st-about-hero, .st-about-link-row, .st-trans-notes, .st-glossary, .st-engine-strip, .st-model-card, .st-model-center, .st-winsize, .st-winsize-row, .st-palette-grid, .st-bg-grid, .st-bg-import-grid, .st-wm-grid, .st-wm-card, .st-wm-tools, .st-altpaste, .st-backup-panel, .st-ai-actions, .st-actions";
+    let total = 0;
+    for (const sec of sections) {
+      const rows = Array.from(sec.querySelectorAll<HTMLElement>(ROW_SEL));
+      if (!q) {
+        sec.classList.remove("is-search-on", "is-search-hit");
+        rows.forEach((r) => r.classList.remove("is-search-hidden", "is-search-match"));
+        continue;
+      }
+      let hits = 0;
+      for (const r of rows) {
+        const hit = (r.textContent ?? "").toLowerCase().includes(q);
+        r.classList.toggle("is-search-hidden", !hit);
+        r.classList.toggle("is-search-match", hit);
+        if (hit) hits += 1;
+      }
+      sec.classList.add("is-search-on");
+      sec.classList.toggle("is-search-hit", hits > 0);
+      total += hits;
+    }
+    setSearchHits(total);
+  }, [query, activeSection, dataRoot, logDir]);
+
+  /* B3：Ctrl+F 聚焦搜索，Esc 清空并退出；不影响各域自己的按键 */
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") {
+        e.preventDefault();
+        searchRef.current?.focus();
+        searchRef.current?.select();
+        return;
+      }
+      if (e.key === "Escape" && document.activeElement === searchRef.current) {
+        setQuery("");
+        searchRef.current?.blur();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  /* C4：Alt+1…7 直接跳到对应域（顺序与左栏一致） */
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!e.altKey || e.ctrlKey || e.metaKey) return;
+      const index = Number(e.key) - 1;
+      if (!Number.isInteger(index) || index < 0 || index >= SECTION_NAV.length) return;
+      e.preventDefault();
+      setActiveSection(SECTION_NAV[index][0]);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
   }, []);
   const chooseDataRoot = useCallback(async () => {
     try {
@@ -248,14 +544,35 @@ export default function SettingsPage() {
     } catch { /* 图库读取失败不阻断设置页 */ }
   }, []);
 
+  /**
+   * 图片壁纸的配色：由后端解码取主色，生成整套 5 色配色并切到「自定义」。
+   * 灰阶 / 低饱和图由后端回落到冷灰蓝；整张图读不出来时回落「冷灰」预设。
+   */
+  const applyImagePalette = useCallback(
+    async (path: string) => {
+      try {
+        const p = await api.extractPalette(path);
+        custom.patch(p);
+        setPalette("custom");
+        return true;
+      } catch {
+        setPalette("coolgray");
+        return false;
+      }
+    },
+    [custom, setPalette]
+  );
+
   const importBackground = useCallback(
     async (files: File[]) => {
       if (bgImporting || files.length === 0) return;
       setBgImporting(true);
+      setBgProgress(`0/${files.length}`);
       let added = 0;
       let lastPath = "";
       try {
-        for (const f of files) {
+        for (const [index, f] of files.entries()) {
+          setBgProgress(`${index + 1}/${files.length}`);
           if (f.size > 20 * 1024 * 1024) { push(`${f.name}：图片超过 20MB，已跳过`, "err"); continue; }
           const prepared = await prepareBackgroundImage(f);
           const version = Date.now();
@@ -265,25 +582,24 @@ export default function SettingsPage() {
         }
         if (added > 0) {
           const version = Date.now();
-          bg.patch({ kind: "image", imagePath: lastPath, version });
+          bg.patch({ kind: "image", imagePath: lastPath, version, accentManual: false });
           await loadGallery();
-          // 导入图即时取一套主色配色，用户之后仍可在外观里自行改。
-          try {
-            const p = await api.extractPalette(lastPath);
-            custom.patch(p);
-            setPalette("custom");
-            push(`已添加 ${added} 张背景图，已按图片自动配色`);
-          } catch {
-            push(`已添加 ${added} 张背景图，已设为当前`);
-          }
+          // 导入图即时取一套主色配色；取色失败时回落冷灰，不让配色停在上一张壁纸。
+          const ok = await applyImagePalette(lastPath);
+          push(
+            ok
+              ? `已添加 ${added} 张背景图，已按图片自动配色`
+              : `已添加 ${added} 张背景图，取色失败，已回落到冷灰配色`
+          );
         }
       } catch (err) {
         push(String(err), "err");
       } finally {
         setBgImporting(false);
+        setBgProgress("");
       }
     },
-    [bg, bgImporting, push, loadGallery, custom, setPalette]
+    [bg, bgImporting, push, loadGallery, applyImagePalette]
   );
 
   const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
@@ -333,36 +649,24 @@ export default function SettingsPage() {
     applied: boolean;
   } | null>(null);
   /** 运行后端：现在用显卡还是 CPU、为什么这么选 */
-  const [engine, setEngine] = useState<{
-    backend: "vulkan" | "cpu";
-    device: string;
-    reason: string;
-    runtime_gpu: boolean;
-    force_cpu: boolean;
-    devices: { id: string; name: string; free_mb: number; discrete: boolean }[];
-  } | null>(null);
-  /** 可选模型清单（内置 / 可从魔搭下载的升级档） */
-  const [models, setModels] = useState<
-    {
-      id: string;
-      name: string;
-      params: string;
-      quant: string;
-      file: string;
-      size_mb: number;
-      note: string;
-      source: string;
-      mirror: string;
-      downloaded: boolean;
-      active: boolean;
-      bundled: boolean;
-      path: string;
-    }[]
-  >([]);
+  const [engine, setEngine] = useState<EngineState | null>(null);
+  /** 可选模型清单（内置 / 可下载升级档） */
+  const [models, setModels] = useState<ModelCatalogItem[]>([]);
+  /** Remaining disk space (MB) on the model directory volume; hint only. */
+  const [diskFreeMb, setDiskFreeMb] = useState<number | null>(null);
+  /** Result of checking the official Xiaomi-OCR-0 upstream. */
+  const [ocrUpdate, setOcrUpdate] = useState<OcrUpdateState | null>(null);
+  const [ocrChecking, setOcrChecking] = useState(false);
   /** 正在下载的模型与进度（事件驱动，切页面也会继续） */
-  const [dl, setDl] = useState<{ id: string; percent: number; phase: string; message: string } | null>(null);
+  const [dl, setDl] = useState<{ id: string; source?: string; percent: number; phase: string; message: string } | null>(null);
+  /** Download panel target model id; null = closed */
+  const [dlPanelId, setDlPanelId] = useState<string | null>(null);
+  /** Per-model selected download source id (defaults to the first source) */
+  const [dlSources, setDlSources] = useState<Record<string, string>>({});
   const [confirmClear, setConfirmClear] = useState(false);
   const [busy, setBusy] = useState(false);
+  /** 能力与边界弹窗：按功能单独看（ocr / stash / trans） */
+  const [limitsFor, setLimitsFor] = useState<"ocr" | "stash" | "trans" | null>(null);
   const [backupOptions, setBackupOptions] = useState({ entries: true, cards: true, watermarks: true, background: true, stash: true });
   const [backupPanelOpen, setBackupPanelOpen] = useState(false);
   const [lastExportAt, setLastExportAt] = useState<string | null>(null);
@@ -376,8 +680,14 @@ export default function SettingsPage() {
   const [backupStatsLoading, setBackupStatsLoading] = useState(false);
   const [backupProgress, setBackupProgress] = useState<{ percent: number; phase: string; message?: string } | null>(null);
   const [wmAssets, setWmAssets] = useState<WatermarkAsset[]>([]);
+  /** 目录扫描时未导入的文件及原因（内嵌分组下方黄字提示，不弹窗） */
+  const [wmSkipped, setWmSkipped] = useState<string[]>([]);
+  const [bgSkipped, setBgSkipped] = useState<string[]>([]);
+  const [wmFilter, setWmFilter] = useState<"all" | "text" | "image">("all");
   const [wmName, setWmName] = useState("");
   const [wmText, setWmText] = useState("");
+  /** B5：空态「添加文字水印」按钮把焦点送到这个输入框 */
+  const wmTextRef = useRef<HTMLInputElement | null>(null);
   const [shotKey, setShotKey] = useState("Alt+Q");
   const [showKey, setShowKey] = useState("Win+V");
   const [stashKey, setStashKey] = useState("Win+W");
@@ -395,18 +705,44 @@ export default function SettingsPage() {
   const [logsLoading, setLogsLoading] = useState(false);
   const [logsError, setLogsError] = useState<string | null>(null);
   const [confirmClearLogs, setConfirmClearLogs] = useState(false);
+  const [clearParts, setClearParts] = useState<Record<"entries" | "cards" | "stash" | "logs" | "ocr", boolean>>({
+    entries: true, cards: false, stash: false, logs: false, ocr: true,
+  });
+  const [confirmSelectedClear, setConfirmSelectedClear] = useState(false);
 
+  /** 日志只保留最近 N 条，磁盘由后端按 2MB × 4 份轮转，内存不随操作累积 */
+  const LOG_LIMIT = 300;
   const loadLogs = useCallback(async () => {
     setLogsLoading(true);
     setLogsError(null);
     try {
-      setLogs(await api.getLogs(300));
+      setLogs(await api.getLogs(LOG_LIMIT));
     } catch (e) {
       setLogsError(String(e));
     } finally {
       setLogsLoading(false);
     }
   }, []);
+
+  // 进入数据与维护页立即读一次；仅窗口可见时每 3 秒静默刷新，
+  // 且内容未变化时不触发重新渲染，避免全量记录带来额外内存/CPU 开销。
+  useEffect(() => {
+    if (activeSection !== "sec-data") return;
+    void loadLogs();
+    void api.getBackupStats().then(setBackupStats).catch(() => {});
+    void api.ocrCacheStats().then(setOcrStats).catch(() => {});
+    const timer = window.setInterval(() => {
+      if (document.visibilityState !== "visible") return;
+      void api.getLogs(LOG_LIMIT).then((next) => {
+        setLogs((prev) => (
+          prev.length === next.length
+          && prev[0]?.ts === next[0]?.ts
+          && prev[0]?.detail === next[0]?.detail
+        ) ? prev : next);
+      }).catch(() => {});
+    }, 3000);
+    return () => window.clearInterval(timer);
+  }, [activeSection, loadLogs]);
 
   const clearLogs = useCallback(async () => {
     try {
@@ -583,15 +919,89 @@ export default function SettingsPage() {
     [altKeys, altConflictOf, push, hkOn.altpaste]
   );
 
-  const resetAltKeys = useCallback(() => {
+  const resetAltKey = useCallback(
+    (index: number) => {
+      const combo = DEFAULT_ALT_KEYS[index];
+      const next = [...altKeys];
+      next[index] = combo;
+      void api
+        .setAltPasteKeys(next, hkOn.altpaste)
+        .then(() => {
+          setAltKeys(next);
+          push(`快速粘贴第 ${index + 1} 条已恢复默认 ${combo}`);
+        })
+        .catch((e) => push(String(e), "err"));
+    },
+    [altKeys, push, hkOn.altpaste]
+  );
+
+  /** 10 个快速粘贴键位是否有偏离默认的值 */
+  const hasCustomAlt = altKeys.some((k, i) => k !== DEFAULT_ALT_KEYS[i]);
+
+  /** 一次性把 10 个键位全部恢复默认 */
+  const resetAllAltKeys = useCallback(() => {
+    const next = [...DEFAULT_ALT_KEYS];
     void api
-      .setAltPasteKeys(DEFAULT_ALT_KEYS, hkOn.altpaste)
+      .setAltPasteKeys(next, hkOn.altpaste)
       .then(() => {
-        setAltKeys(DEFAULT_ALT_KEYS);
-        push("快速粘贴按键已恢复默认");
+        setAltKeys(next);
+        push("快速粘贴 10 个键位已全部恢复默认");
       })
       .catch((e) => push(String(e), "err"));
   }, [push, hkOn.altpaste]);
+
+  // 设置页任意交互都记入运行日志（捕获阶段，覆盖所有按钮/开关/输入/下拉/卡片）
+  useEffect(() => {
+    const root = document.querySelector(".settings-window");
+    if (!root) return;
+    let lastKey = "";
+    let lastAt = 0;
+    let inputTimer: number | undefined;
+    const emit = (tag: string, detail: string) => {
+      const key = `${tag}|${detail}`;
+      const now = Date.now();
+      if (key === lastKey && now - lastAt < 300) return;
+      lastKey = key;
+      lastAt = now;
+      void api.logEvent(tag, detail).catch(() => {});
+    };
+    const pick = (target: EventTarget | null) => {
+      const el = target instanceof Element ? (target as HTMLElement) : null;
+      const hit = el?.closest<HTMLElement>(
+        'button, label, input, select, textarea, [role="switch"], .st-row-toggle, .st-wm-card, .st-bg-gallery-item, .st-about-link-row, .st-nav-item'
+      );
+      if (!hit) return null;
+      const raw = hit.getAttribute("aria-label") || hit.getAttribute("title")
+        || hit.textContent || hit.getAttribute("placeholder") || "";
+      const text = raw.replace(/\s+/g, " ").trim().slice(0, 48);
+      const scope = hit.classList.contains("st-nav-item") || hit.classList.contains("nav-item")
+        ? "导航"
+        : hit.closest(".st-block")?.querySelector(".st-block-head h3")?.textContent?.replace(/\s*\d+\s*$/, "").trim()
+          || hit.closest(".st-section")?.getAttribute("aria-label")
+          || "设置";
+      return { scope, text: text || hit.tagName.toLowerCase() };
+    };
+    const onAction = (e: Event) => {
+      const r = pick(e.target);
+      if (r) emit(r.scope, r.text);
+    };
+    const onInput = (e: Event) => {
+      const r = pick(e.target);
+      if (!r || !(e.target instanceof HTMLInputElement) || e.target.type === "range") return;
+      window.clearTimeout(inputTimer);
+      const { scope, text } = r;
+      inputTimer = window.setTimeout(() => emit(scope, `输入 ${text}`), 800);
+    };
+    root.addEventListener("click", onAction, true);
+    root.addEventListener("change", onAction, true);
+    root.addEventListener("input", onInput, true);
+    return () => {
+      root.removeEventListener("click", onAction, true);
+      root.removeEventListener("change", onAction, true);
+      root.removeEventListener("input", onInput, true);
+      window.clearTimeout(inputTimer);
+    };
+  }, []);
 
   useEffect(() => {
     void api.getLastExportAt().then(setLastExportAt).catch(() => {});
@@ -771,6 +1181,7 @@ export default function SettingsPage() {
     try {
       setEngine(await api.engineInfo());
       setModels(await api.modelCatalog());
+      void api.modelDiskFree().then(setDiskFreeMb).catch(() => {});
       const running = await api.modelDownloadState();
       setDl((cur) => cur ?? (running ? { id: running, percent: 0, phase: "progress", message: "正在下载" } : null));
     } catch {
@@ -850,9 +1261,14 @@ export default function SettingsPage() {
         stash_mask_sensitive: next.stash_mask_sensitive,
         autohide: next.autohide,
         winv_takeover: next.winv_takeover,
-        ocr_lang: next.ocr_lang,
         default_watermark_id: next.default_watermark_id,
         default_watermark_mode: next.default_watermark_mode,
+        clipboard_w: next.clipboard_w,
+        clipboard_h: next.clipboard_h,
+        infocard_narrow_w: next.infocard_narrow_w,
+        infocard_narrow_h: next.infocard_narrow_h,
+        infocard_wide_w: next.infocard_wide_w,
+        infocard_wide_h: next.infocard_wide_h,
       });
       void refreshSettings();
     } catch (e) {
@@ -910,8 +1326,31 @@ export default function SettingsPage() {
       setModels(await api.modelCatalog());
       setAiStatus(await api.textAiStatus());
       setEngine(await api.engineInfo());
+      void api.modelDiskFree().then(setDiskFreeMb).catch(() => {});
     } catch {
       /* 引擎未启动不影响清单展示 */
+    }
+  };
+
+  /** Refresh disk free space whenever the model manager panel opens. */
+  useEffect(() => {
+    if (dlPanelId === null) return;
+    void api.modelDiskFree().then(setDiskFreeMb).catch(() => {});
+  }, [dlPanelId]);
+
+  /** Check the official Xiaomi-OCR-0 repo for a possible newer commit / release. */
+  const checkOcrUpdate = async () => {
+    if (ocrChecking) return;
+    setOcrChecking(true);
+    try {
+      const res = await api.ocrModelCheckUpdate();
+      setOcrUpdate(res);
+      if (!res.ok) push("检查 OCR 模型更新失败，请查看卡片中的网络提示", "err");
+      else push(res.has_update ? "检测到上游可能有更新，请查看卡片说明" : "已检查：暂未发现 OCR 模型更新迹象", "info");
+    } catch (e) {
+      push(`检查 OCR 模型更新失败：${String(e).replace(/^Error:\s*/, "")}`, "err");
+    } finally {
+      setOcrChecking(false);
     }
   };
 
@@ -926,19 +1365,21 @@ export default function SettingsPage() {
   /** 下载进度事件：下载在后台线程里跑，切走分区再回来也能接着看 */
   useEffect(() => {
     let off: (() => void) | undefined;
-    void listen<{ id: string; phase: string; percent?: number; message?: string }>(
+    void listen<{ id: string; source?: string; phase: string; percent?: number; message?: string }>(
       "model-download",
       (e) => {
         const p = e.payload;
         if (p.phase === "done") {
           setDl(null);
           void refreshModels();
-          push("模型下载完成，点「使用」即可生效", "ok");
+          push("模型下载完成，可在「下载与管理模型」中启用", "ok");
           return;
         }
         if (p.phase === "error") {
           setDl(null);
-          push(p.message || "下载失败", "err");
+          const msg = p.message || "下载失败";
+          if (msg.includes("已取消")) push(msg, "info");
+          else push(`${msg}（若为网络受限，可切换魔搭 / HuggingFace 来源，或自备代理、加速环境）`, "err");
           return;
         }
         if (p.phase === "cancelled") {
@@ -946,7 +1387,7 @@ export default function SettingsPage() {
           push("已取消下载，进度已保留，下次接着下", "info");
           return;
         }
-        setDl({ id: p.id, percent: p.percent ?? 0, phase: p.phase, message: p.message ?? "" });
+        setDl({ id: p.id, source: p.source, percent: p.percent ?? 0, phase: p.phase, message: p.message ?? "" });
       },
     ).then((fn) => { off = fn; });
     return () => off?.();
@@ -966,7 +1407,7 @@ export default function SettingsPage() {
     try {
       const g = await api.translateGlossaryReload();
       setGlossary(g);
-      push(`术语表已重新载入：${g.lines} 条`, "ok");
+      push(`翻译术语表已重新载入：${g.lines} 条`, "ok");
     } catch (e) {
       push(String(e).replace(/^Error:\s*/, ""), "err");
     }
@@ -976,24 +1417,59 @@ export default function SettingsPage() {
   const resetGlossary = async () => {
     try {
       setGlossary(await api.translateGlossaryReset());
-      push("术语表已恢复默认", "ok");
+      push("翻译术语表已恢复默认", "ok");
     } catch (e) {
       push(String(e).replace(/^Error:\s*/, ""), "err");
     }
   };
 
-  /** 下载某个可选模型（魔搭镜像，支持断点续传） */
-  const downloadModel = async (id: string) => {
+  /** Download a model from the chosen static source (resumable). */
+  const downloadModel = async (id: string, source?: string) => {
     if (dl) return;
-    setDl({ id, percent: 0, phase: "start", message: "开始下载" });
+    const target = models.find((m) => m.id === id);
+    if (target) {
+      const needBytes = modelBytes(target);
+      const freeBytes = (diskFreeMb ?? 0) * 1024 * 1024;
+      if (diskFreeMb && diskFreeMb > 0 && needBytes > freeBytes) {
+        push(
+          `${target.name} 约 ${formatBytes(needBytes).text}，模型目录磁盘剩余 ${formatBytes(freeBytes).text}，空间可能不足；仍会继续下载，建议先清理空间`,
+          "info",
+        );
+      }
+    }
+    const sourceId = source ?? (target ? sourceFor(target) : "");
+    setDl({ id, source: sourceId, percent: 0, phase: "start", message: "开始下载" });
     try {
-      await api.modelDownload(id);
+      await api.modelDownload(id, sourceId || undefined);
     } catch (e) {
-      push(String(e).replace(/^Error:\s*/, ""), "err");
+      const msg = String(e).replace(/^Error:\s*/, "");
+      push(`${msg}（若为网络受限，可切换魔搭 / HuggingFace 来源，或自备代理、加速环境）`, "err");
     } finally {
       setDl(null);
       await refreshModels();
     }
+  };
+
+  const sourceFor = (m: ModelCatalogItem): string => {
+    const list = m.sources ?? [];
+    const picked = dlSources[m.id];
+    if (picked && list.some((s) => s.id === picked)) return picked;
+    return list[0]?.id ?? "";
+  };
+
+  const sourceLabel = (m: ModelCatalogItem, id?: string): string => {
+    const hit = (m.sources ?? []).find((s) => s.id === id);
+    return hit?.label ?? id ?? "";
+  };
+
+  /** Open the model manager panel focused on the relevant model. */
+  const openModelPanel = () => {
+    const target =
+      (dl && models.find((m) => m.id === dl.id)) ||
+      models.find((m) => m.active) ||
+      models.find((m) => !m.bundled && !m.downloaded) ||
+      models[0];
+    setDlPanelId(target?.id ?? "__catalog__");
   };
 
   /** 切换当前使用的文本模型 */
@@ -1030,7 +1506,12 @@ export default function SettingsPage() {
     try {
       await api.engineSetForceCpu(force);
       setEngine(await api.engineInfo());
-      push(force ? "已切换为只用 CPU" : "已恢复自动（有独显就用显卡）", "info");
+      push(
+        force
+          ? "已切换为只用 CPU（手动兜底，性能通常更慢）"
+          : "已恢复自动选择（按当前硬件规划最优后端）",
+        "info",
+      );
     } catch (e) {
       push(String(e), "err");
     } finally {
@@ -1045,7 +1526,7 @@ export default function SettingsPage() {
       await api.engineRedetect();
       setEngine(await api.engineInfo());
       await refreshModels();
-      push("已重新检测运行后端", "info");
+      push("已重新检测当前硬件与运行后端", "info");
     } catch (e) {
       push(String(e), "err");
     } finally {
@@ -1271,24 +1752,22 @@ export default function SettingsPage() {
     }
   };
 
-  const rebuild = async () => {
-    setBusy(true);
-    try {
-      await api.rebuildIndex();
-      push(t("rebuilt"));
-    } catch (e) {
-      push(String(e), "err");
-    } finally {
-      setBusy(false);
+  const runSelectedClear = async () => {
+    const parts = (Object.keys(clearParts) as Array<keyof typeof clearParts>).filter((k) => clearParts[k]);
+    if (!parts.length) {
+      push("请先勾选要清空的数据", "err");
+      return;
     }
-  };
-
-  const reclassify = async () => {
     setBusy(true);
     try {
-      const n = await api.reclassifyAll();
-      push(t("reclassifyDone", { n }));
-      void useClipboardStore.getState().refreshKinds();
+      await api.clearSelectedData(parts);
+      if (parts.includes("entries") || parts.includes("cards") || parts.includes("stash")) {
+        useClipboardStore.getState().clearState();
+      }
+      setConfirmSelectedClear(false);
+      push(`已清空：${parts.map((k) => CLEAR_PART_LABEL[k]).join("、")}`);
+      await refreshOcrStats();
+      await loadLogs();
     } catch (e) {
       push(String(e), "err");
     } finally {
@@ -1312,37 +1791,106 @@ export default function SettingsPage() {
     }
   };
 
+  /**
+   * 扫描水印目录：用户直接把 PNG / SVG 丢进文件夹时靠这里补进资源库。
+   * silent=false 表示用户手动点「刷新」，会有结果提示。
+   */
+  const scanWatermarks = async (silent = true) => {
+    try {
+      const r = await api.rescanWatermarks();
+      setWmSkipped(r.skipped);
+      if (r.added || r.removed) {
+        await reloadWm();
+        if (!silent) push(`水印目录已同步：新增 ${r.added} 个，移除 ${r.removed} 个`);
+      } else if (!silent) {
+        push(r.skipped.length ? "水印目录没有可导入的新文件" : "水印目录已是最新");
+      }
+    } catch (e) {
+      if (!silent) push(String(e), "err");
+    }
+  };
+
+  /** 扫描背景图目录，逻辑同上 */
+  const scanBackgrounds = async (silent = true) => {
+    try {
+      const r = await api.rescanBackgrounds();
+      setBgSkipped(r.skipped);
+      if (r.added || r.removed) {
+        await loadGallery();
+        if (!silent) push(`背景图目录已同步：新增 ${r.added} 张，移除 ${r.removed} 张`);
+      } else if (!silent) {
+        push(r.skipped.length ? "背景图目录没有可导入的新图片" : "背景图目录已是最新");
+      }
+    } catch (e) {
+      if (!silent) push(String(e), "err");
+    }
+  };
+
+  // 进设置页先扫一次目录；窗口从后台切回来也扫一次（用户可能刚往文件夹里丢了图）
+  useEffect(() => {
+    void scanWatermarks(true);
+    void scanBackgrounds(true);
+    const onFocus = () => {
+      void scanWatermarks(true);
+      void scanBackgrounds(true);
+    };
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+    // 只挂一次：两个扫描函数每次渲染都会重建，不放进依赖
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const addTextWm = async () => {
-    const name = wmName.trim() || wmText.trim().slice(0, 12);
+    const name = wmName.trim();
+    const text = wmText.trim();
+    if (!name || !text) {
+      push("请填写水印名称和水印文本", "err");
+      return;
+    }
     try {
       await api.saveTextWatermark(name, wmText);
       setWmName("");
       setWmText("");
       await reloadWm();
-      push("文字水印已添加");
+      push("文本水印已添加");
     } catch (e) {
       push(String(e), "err");
     }
   };
 
-  const addImageWm = async (file: File) => {
-    if (file.size > 12 * 1024 * 1024) {
-      push("图片不能超过 12MB", "err");
-      return;
+  /** 批量保存图片水印：一次可传多张，逐张读入，最后统一刷新与提示 */
+  const addImageWms = async (files: File[]) => {
+    if (files.length === 0) return;
+    const single = files.length === 1;
+    let added = 0;
+    const skipped: string[] = [];
+    for (const file of files) {
+      const isSvg = /\.svg$/i.test(file.name) || file.type === "image/svg+xml";
+      if (isSvg && file.size > 4 * 1024 * 1024) { skipped.push(`${file.name}（SVG 超过 4MB）`); continue; }
+      if (!isSvg && file.size > 12 * 1024 * 1024) { skipped.push(`${file.name}（超过 12MB）`); continue; }
+      if (!isSvg && /\.(jpe?g|webp|gif|bmp)$/i.test(file.name)) { skipped.push(`${file.name}（水印只收透明底 PNG / SVG）`); continue; }
+      try {
+        const dataUrl = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result || ""));
+          reader.onerror = () => reject(reader.error ?? new Error("读取图片失败"));
+          reader.readAsDataURL(file);
+        });
+        const name = single && wmName.trim() ? wmName.trim() : file.name.replace(/\.[^.]+$/, "");
+        await api.saveImageWatermark(name, dataUrl);
+        added += 1;
+      } catch {
+        skipped.push(file.name);
+      }
     }
-    try {
-      const dataUrl = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(String(reader.result || ""));
-        reader.onerror = () => reject(reader.error ?? new Error("读取图片失败"));
-        reader.readAsDataURL(file);
-      });
-      await api.saveImageWatermark(wmName.trim() || file.name.replace(/\.[^.]+$/, ""), dataUrl);
-      setWmName("");
-      await reloadWm();
-      push("图片水印已添加");
-    } catch (e) {
-      push(String(e), "err");
+    setWmName("");
+    if (added > 0) await reloadWm();
+    if (added > 0 && skipped.length === 0) {
+      push(single ? "图片水印已添加" : `已添加 ${added} 张图片水印`);
+    } else if (added > 0) {
+      push(`已添加 ${added} 张，跳过 ${skipped.length} 张：${skipped.slice(0, 3).join("、")}`, "err");
+    } else {
+      push(`没有可用图片：${skipped.slice(0, 3).join("、")}`, "err");
     }
   };
 
@@ -1430,23 +1978,22 @@ export default function SettingsPage() {
 
   return (
     <div className="settings-window">
-      <header className="st-titlebar" data-tauri-drag-region>
-        <span className="st-title" data-tauri-drag-region>{"设置"}</span>
+      <header className="titlebar st-titlebar" data-tauri-drag-region>
+        <h1 className="st-title" data-tauri-drag-region>{"设置"}</h1>
         <button className="icon-btn close-btn" onClick={hide} title={t("close")}>
           <X size={16} />
         </button>
       </header>
 
-      <div className="st-body">
-        <aside className="st-sidebar" aria-label={"设置分类"}>
+      <div className="body st-body">
+        <aside className="sidebar st-sidebar" aria-label={"设置分类"}>
           <div className="st-sidebar-groups">
             {SECTION_GROUPS.map((group) => (
               <div className="st-nav-group" key={group.title}>
-                <div className="st-nav-group-title">{group.title}</div>
                 {group.items.map(([id, label]) => (
                   <button
                     key={id}
-                    className={`st-nav-item ${activeSection === id ? "is-active" : ""}`}
+                    className={`nav-item st-nav-item ${activeSection === id ? "is-active" : ""}`}
                     onClick={() => selectSection(id)}
                     aria-current={activeSection === id ? "page" : undefined}
                   >
@@ -1458,105 +2005,195 @@ export default function SettingsPage() {
             ))}
           </div>
         </aside>
-        <main className="st-pane">
-          <div className="st-pane-scroll st-scroll" ref={paneRef}>
-            <div className="st-pane-inner" data-active={activeSection}>
-        {/* 外观 */}
-        <SettingSection id="st-appearance" active={activeSection === "st-appearance"} title="外观" desc="主题、材质、窗口尺寸与配色，决定整个应用的样子。">
-          <GroupTitle>{"主题与材质"}</GroupTitle>
-          <SettingRow label="主题" sub="明亮 / 暗色，与主题色自由组合">
-            <Segmented options={themeOptions} value={theme} onChange={setTheme} />
-          </SettingRow>
-          <SettingRow label="界面材质" sub="玻璃 = 液态毛玻璃；实色 = macOS 原生配色（明/暗各一套，主题色只决定强调色），跟随上方主题">
-            <Segmented
-              options={[
-                { id: "glass" as Surface, label: "玻璃" },
-                { id: "solid" as Surface, label: "实色" },
-              ]}
-              value={surface}
-              onChange={(v) => {
-                const next = v as Surface;
-                /* 全新安装第一次切到玻璃：壁纸与主题色一次性一起换成藕荷（preset-7 mauve + orchid），
-                   之后再切材质完全按用户自己的选择，不再干预。 */
-                if (next === "glass" && !localStorage.getItem("ic_glass_first_done")) {
-                  const fresh = localStorage.getItem(FRESH_INSTALL_KEY) === "1";
-                  if (fresh) {
-                    try {
-                      localStorage.setItem("ic_glass_first_done", "1");
-                    } catch {
-                      /* ignore */
-                    }
-                    bg.patch({ kind: "preset", preset: "mauve", followPalette: true });
-                    setPalette("orchid");
-                  }
-                }
-                setSurface(next);
-              }}
-            />
-          </SettingRow>
-          <GroupTitle>{"编辑器"}</GroupTitle>
+        <main className="main st-pane">
+          <div className="searchbar st-searchbar">
+            <div className="search-wrap">
+              <Search size={16} className="st-searchbar-icon" />
+              <input
+                ref={searchRef}
+                className="st-searchbar-input"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="搜索设置项…"
+                aria-label="搜索设置项"
+              />
+              {query ? (
+                <button className="search-clear show st-searchbar-clear" onClick={() => setQuery("")} title="清空搜索">
+                  <X size={15} />
+                </button>
+              ) : null}
+            </div>
+          </div>
+          <div className="scroll st-pane-scroll st-scroll" ref={paneRef}>
+            <div className="pane st-pane-inner" data-active={activeSection}>
+        {query.trim() && searchHits === 0 ? (
+          <div className="st-search-empty">
+            <span>{`没有匹配「${query.trim()}」的设置项`}</span>
+            <button className="btn btn-secondary btn-sm" onClick={() => setQuery("")}>清空搜索</button>
+          </div>
+        ) : null}
+        {/* 通用：常用行为开关集中在这里 */}
+        <SettingSection
+          id="blk-general"
+          active={activeSection === "sec-general"}
+          title="通用"
+        >
+          <div className="st-block">
+            <div className="st-block-head">
+              <h3>基础行为</h3>
+            </div>
+            <div className="st-block-body">
+          <div className="st-toggle-grid">
+          <Toggle
+            label={t("autostart")}
+            value={settings.autostart}
+            onChange={(v) => void toggleAutostart(v)}
+          />
+          <Toggle
+            label={t("autohide")}
+            value={settings.autohide}
+            onChange={(v) => void patch({ autohide: v }, { autohide: v })}
+          />
+          <Toggle
+            label={t("winvTakeover")}
+            value={settings.winv_takeover}
+            onChange={(v) => void patch({ winv_takeover: v }, { winv_takeover: v })}
+          />
+          <Toggle
+            label="贴图吸附窗口边缘"
+            value={settings.pin_snap_enabled !== false}
+            onChange={(v) => {
+              setSettings((s) => ({ ...s, pin_snap_enabled: v }));
+              void api
+                .setPinSnapEnabled(v)
+                .then(() => push(v ? "贴图吸附已开启" : "贴图吸附已关闭", "ok"))
+                .catch((e) => {
+                  setSettings((s) => ({ ...s, pin_snap_enabled: !v }));
+                  push(String(e), "err");
+                });
+            }}
+          />
           <Toggle
             label="编辑器显示行号"
-            sub="排版视图左侧显示段落序号；关闭后内容区更干净（OCR 表格场景推荐关闭）"
             value={showLineNumbers}
             onChange={setShowLineNumbers}
           />
-          <GroupTitle>{"窗口尺寸"}</GroupTitle>
-          <SettingRow
-            label="预设尺寸"
-            sub="剪贴板与资料夹共用第一组窗口尺寸；信息卡片分窄列 / 宽版两组（逻辑像素，宽 320–3840 / 高 400–2160）。手动拖动窗口会实时把当前尺寸写回这里并记为已保存；也可手动改完点保存立即生效；恢复默认只影响当前这一行。"
-            stack
-          >
+          </div>
+            </div>
+          </div>
+
+          <div className="st-block">
+            <div className="st-block-head">
+              <h3 title="按窗口当前状态分别记住尺寸">预设尺寸</h3>
+            </div>
+            <div className="st-block-body">
             <div className="st-winsize">
               {ALL_SIZE_STATES.map((state) => {
                 const draft = sizeDraft[state];
                 const def = DEFAULT_SIZE[state];
                 return (
                   <div className="st-winsize-row" key={state}>
-                    <span className="st-winsize-label">{SIZE_STATE_LABEL[state]}</span>
-                    <label className="st-winsize-field">
-                      宽
-                      <input
-                        type="number"
-                        min={W_MIN}
-                        max={W_MAX}
-                        value={draft.w}
-                        onChange={(e) => setSizeDraft((d) => ({ ...d, [state]: { ...d[state], w: e.target.value } }))}
-                        onKeyDown={(e) => { if (e.key === "Enter") void saveWindowSizeFor(state); }}
-                      />
-                      <i>px</i>
-                    </label>
-                    <label className="st-winsize-field">
-                      高
-                      <input
-                        type="number"
-                        min={H_MIN}
-                        max={H_MAX}
-                        value={draft.h}
-                        onChange={(e) => setSizeDraft((d) => ({ ...d, [state]: { ...d[state], h: e.target.value } }))}
-                        onKeyDown={(e) => { if (e.key === "Enter") void saveWindowSizeFor(state); }}
-                      />
-                      <i>px</i>
-                    </label>
-                    <button className="btn btn-primary btn-sm" onClick={() => void saveWindowSizeFor(state)}>保存</button>
-                    <button
-                      className="btn btn-secondary btn-sm"
-                      title={`恢复默认 ${def.w} × ${def.h}`}
-                      onClick={() => void resetWindowSizeFor(state)}
-                    >
-                      恢复默认
-                    </button>
-                    <span className={`st-winsize-state is-${sizeStatus[state]}`}>
-                      {SIZE_STATUS_TEXT[sizeStatus[state]]}
-                    </span>
-                    <span className="st-winsize-def">默认 {def.w} × {def.h}</span>
+                    <div className="st-winsize-head">
+                      <span className="st-winsize-label">{SIZE_STATE_LABEL[state]}</span>
+                      <span className={`st-winsize-status is-${sizeStatus[state] === "saved" ? "saved" : "default"}`}>
+                        {SIZE_STATUS_TEXT[sizeStatus[state]]}
+                      </span>
+                    </div>
+                    <div className="st-winsize-fields">
+                      <label className="st-winsize-field">
+                        <span>宽</span>
+                        <input
+                          type="number"
+                          min={W_MIN}
+                          max={W_MAX}
+                          value={draft.w}
+                          aria-label={`${SIZE_STATE_LABEL[state]}宽度`}
+                          onChange={(e) => setSizeDraft((d) => ({ ...d, [state]: { ...d[state], w: e.target.value } }))}
+                          onKeyDown={(e) => { if (e.key === "Enter") void saveWindowSizeFor(state); }}
+                        />
+                        <i>px</i>
+                      </label>
+                      <span className="st-winsize-x" aria-hidden="true">×</span>
+                      <label className="st-winsize-field">
+                        <span>高</span>
+                        <input
+                          type="number"
+                          min={H_MIN}
+                          max={H_MAX}
+                          value={draft.h}
+                          aria-label={`${SIZE_STATE_LABEL[state]}高度`}
+                          onChange={(e) => setSizeDraft((d) => ({ ...d, [state]: { ...d[state], h: e.target.value } }))}
+                          onKeyDown={(e) => { if (e.key === "Enter") void saveWindowSizeFor(state); }}
+                        />
+                        <i>px</i>
+                      </label>
+                    </div>
+                    <div className="st-winsize-btns">
+                      <button className="btn btn-secondary btn-sm st-winsize-save" onClick={() => void saveWindowSizeFor(state)}>保存</button>
+                      <button
+                        className="btn btn-secondary btn-sm st-winsize-reset"
+                        title={`恢复默认 ${def.w} × ${def.h}`}
+                        onClick={() => void resetWindowSizeFor(state)}
+                      >
+                        恢复默认
+                      </button>
+                    </div>
                   </div>
                 );
               })}
             </div>
-          </SettingRow>
-          <GroupTitle>{"主题色"}</GroupTitle>
-          <SettingRow label="配色方案" sub="12 套内置配色 + 自定义 · 与 12 张壁纸一一对应，全应用贯穿" stack>
+            </div>
+          </div>
+        </SettingSection>
+
+        {/* 外观 */}
+        <SettingSection
+          id="blk-appearance"
+          active={activeSection === "sec-look"}
+          title="外观"
+        >
+          <div className="st-block st-block-bare">
+            <div className="st-block-body">
+          <div className="st-appearance-modes">
+            <div className="st-appearance-mode">
+              <Segmented options={themeOptions} value={theme} onChange={setTheme} />
+            </div>
+            <div className="st-appearance-mode">
+              <Segmented
+                options={[
+                  { id: "glass" as Surface, label: "玻璃" },
+                  { id: "solid" as Surface, label: "实色" },
+                ]}
+                value={surface}
+                onChange={(v) => {
+                  const next = v as Surface;
+                  /* 全新安装第一次切到玻璃：壁纸与主题色一次性一起换成藕荷（preset-7 mauve + orchid），
+                     之后再切材质完全按用户自己的选择，不再干预。 */
+                  if (next === "glass" && !localStorage.getItem("ic_glass_first_done")) {
+                    const fresh = localStorage.getItem(FRESH_INSTALL_KEY) === "1";
+                    if (fresh) {
+                      try {
+                        localStorage.setItem("ic_glass_first_done", "1");
+                      } catch {
+                        /* ignore */
+                      }
+                      bg.patch({ kind: "preset", preset: "mauve", accentManual: false });
+                      setPalette("orchid");
+                    }
+                  }
+                  setSurface(next);
+                }}
+              />
+            </div>
+          </div>
+            </div>
+          </div>
+
+          <div className="st-block">
+            <div className="st-block-head">
+              <h3>配色方案</h3>
+            </div>
+            <div className="st-block-body">
             <div className="st-palette-grid">
               {PALETTES.map((p: (typeof PALETTES)[number]) => (
                 <ChoiceCard
@@ -1564,11 +2201,11 @@ export default function SettingsPage() {
                   variant="palette"
                   active={palette === p.id}
                   title={p.nameZh}
-                  desc={p.descZh}
+                  accentColor={p.swatch[2]}
                   onClick={() => {
                     setPalette(p.id as Palette);
-                    // 手动选配色 = 不再跟随壁纸，之后换壁纸不会覆盖这里的选择。
-                    if (bg.followPalette) bg.patch({ followPalette: false });
+                    // 手动选配色：只在当前这张壁纸上生效，下次换壁纸仍会被壁纸覆盖。
+                    bg.patch({ accentManual: true });
                     if (p.id === "custom") openCustom();
                   }}
                   media={
@@ -1581,27 +2218,27 @@ export default function SettingsPage() {
                 />
               ))}
             </div>
-          </SettingRow>
-          <SettingRow
-            label="Logo 底色"
-            sub="标题栏与关于页的品牌标记方块。默认固定品牌蓝，换主题色时 logo 保持不变；想让它与配色同步可选「跟随主题色」"
-          >
-            <Segmented
-              options={[
-                { id: "brand", label: "品牌蓝" },
-                { id: "accent", label: "跟随主题" },
-                { id: "dark", label: "中性深色" },
-              ]}
-              value={logoColor}
-              onChange={(v) => setLogoColor(v as LogoColor)}
-            />
-          </SettingRow>
+            </div>
+          </div>
           {surface === "glass" ? (
             <>
-              <GroupTitle>{"玻璃参数"}</GroupTitle>
+          <div className="st-block">
+            <div className="st-block-head">
+              <h3>玻璃质感</h3>
+              <div className="st-folder-actions">
+                <button
+                  className="btn btn-secondary btn-sm"
+                  title="把玻璃质感相关参数恢复为默认值"
+                  onClick={() => glass.reset()}
+                >
+                  <RefreshCw size={13} />
+                  {"恢复默认玻璃参数"}
+                </button>
+              </div>
+            </div>
+            <div className="st-block-body">
               <SettingRow
-                label="玻璃质感"
-                sub="厚重 = 现有配方原样保留；通透 = 面板更薄、模糊更少、卡片单层，背景更清楚"
+                label="质感"
               >
                 <Segmented
                   options={[
@@ -1614,7 +2251,6 @@ export default function SettingsPage() {
               </SettingRow>
               <SliderRow
                 label="内容表面不透明度"
-                sub="数值越低玻璃感越强；文字对比度会自动补偿"
                 value={Math.round(glass.contentOpacity * 100)}
                 min={12}
                 max={72}
@@ -1623,7 +2259,6 @@ export default function SettingsPage() {
               />
               <SliderRow
                 label="内容表面模糊"
-                sub="真实玻璃的背景模糊半径，0 为关闭"
                 value={glass.contentBlur}
                 min={0}
                 max={28}
@@ -1631,8 +2266,7 @@ export default function SettingsPage() {
                 onChange={(n) => glass.patch({ contentBlur: n })}
               />
               <SliderRow
-                label="导航/列表透明度"
-                sub="标题栏、工具栏、卡片列表、标签栏（与主界面共用一套）"
+                label={<span title="作用于标题栏、工具栏、卡片列表与标签栏，与主界面共用一套">{"导航/列表透明度"}</span>}
                 value={Math.round(glass.structOpacity * 100)}
                 min={5}
                 max={60}
@@ -1641,30 +2275,43 @@ export default function SettingsPage() {
               />
               <SliderRow
                 label="导航/列表模糊"
-                sub="导航层玻璃的背景模糊半径"
                 value={glass.structBlur}
                 min={0}
                 max={24}
                 format={(n) => `${n}px`}
                 onChange={(n) => glass.patch({ structBlur: n })}
               />
-              <ActionBar>
-                <button className="btn btn-secondary" onClick={() => glass.reset()}>
-                  <RefreshCw size={13} />
-                  {"恢复默认玻璃参数"}
-                </button>
-                {palette === "custom" && (
+              {palette === "custom" && (
+                <ActionBar>
                   <button className="btn btn-secondary" onClick={openCustom}>
                     {"编辑自定义颜色"}
                   </button>
-                )}
-              </ActionBar>
+                </ActionBar>
+              )}
+            </div>
+          </div>
             </>
           ) : null}
         </SettingSection>
 
-        {/* 背景 */}
-        <SettingSection id="st-bg" active={activeSection === "st-bg"} title="背景" desc="选择壁纸或自定义图片，并调节模糊与蒙版浓度。">
+        {/* 壁纸 */}
+        <SettingSection
+          id="blk-bg"
+          active={activeSection === "sec-look"}
+          title="壁纸"
+        >
+          <div className="st-block">
+            <div className="st-block-head">
+              <h3>预设背景</h3>
+              <div className="st-block-head-toggle">
+                <Toggle
+                  label="植物纹样"
+                  value={bg.showPlant}
+                  onChange={(v) => bg.patch({ showPlant: v })}
+                />
+              </div>
+            </div>
+            <div className="st-block-body">
           <div className="st-bg-grid">
             {BG_PRESETS.map((p) => (
               <ChoiceCard
@@ -1672,29 +2319,25 @@ export default function SettingsPage() {
                 variant="bg"
                 active={bg.kind === "preset" && bg.preset === p.id}
                 title={p.name}
-                checkSize={12}
-                titleAttr={p.name}
+                accentColor={PALETTES.find((x) => x.id === p.palette)?.swatch[2]}
                 onClick={() => {
-                  bg.patch({ kind: "preset", preset: p.id });
-                  if (bg.followPalette) {
-                    setPalette(p.palette);
-                    push(`已切换壁纸与配色：${p.name}`);
-                  }
+                  // 壁纸永远优先：选预设 = 清掉手选标记，配色切到该壁纸的配套色板。
+                  bg.patch({ kind: "preset", preset: p.id, accentManual: false });
+                  setPalette(p.palette);
+                  push(`已切换壁纸与配色：${p.name}`);
                 }}
-                media={<span className="st-bg-thumb" style={{ backgroundImage: `url("${p.file}")` }} />}
+                media={
+                  <span className="st-bg-thumb" style={{ backgroundImage: `url("${p.file}")` }}>
+                    {bg.showPlant && (
+                      <span className="st-bg-plant" style={{ backgroundImage: `url("/plants/plant-${p.id}.svg")` }} />
+                    )}
+                  </span>
+                }
               />
             ))}
           </div>
-          <Toggle
-            label="配色跟随壁纸"
-            sub="选中预设壁纸时自动切到配套配色；在外观里手动选过配色后会自动关闭，可在此重新打开"
-            value={bg.followPalette}
-            onChange={(v) => bg.patch({ followPalette: v })}
-          />
-          <GroupTitle>{"观感"}</GroupTitle>
           <SliderRow
             label="背景模糊"
-            sub="底图的磨砂程度；越大越抽象，越看不出原图"
             value={bg.blur}
             min={0}
             max={60}
@@ -1704,18 +2347,54 @@ export default function SettingsPage() {
           />
           <SliderRow
             label="背景蒙版浓度"
-            sub="压暗/提亮底图，控制文字对比度"
             value={Math.round(bg.scrim * 100)}
             min={0}
-            max={85}
+            max={100}
             format={(n) => `${n}%`}
             onChange={(n) => bg.patch({ scrim: n / 100 })}
             onReset={() => bg.patch({ scrim: BG_DEFAULTS.scrim })}
           />
+            </div>
+          </div>
+
+          <div className="st-block">
+            <div className="st-block-head">
+              <h3>我的图片</h3>
+              <span
+                className="st-wm-dir-tip"
+                title="只支持 PNG / JPG / WebP（单张不超过 20MB）；也可以直接把图片放进壁纸文件夹，回到这里会自动识别"
+              >
+                {"只支持 PNG / JPG / WebP（≤20MB），也可直接把图片丢进壁纸文件夹"}
+              </span>
+              <div className="st-folder-actions">
+                <button
+                  className="btn btn-secondary btn-sm"
+                  title="在资源管理器中打开背景图文件夹，可直接把图片放进去"
+                  onClick={() => {
+                    void api.openBackgroundFolder().catch((e) => push(String(e), "err"));
+                  }}
+                >
+                  <FolderOpen size={13} />
+                  {"打开文件夹"}
+                </button>
+                <button
+                  className="btn btn-secondary btn-sm"
+                  title="重新扫描文件夹，识别刚放进去的图片"
+                  onClick={() => void scanBackgrounds(false)}
+                >
+                  <RefreshCw size={13} />
+                  {"刷新"}
+                </button>
+              </div>
+            </div>
+            <div className="st-block-body">
           <div className="st-bg-import-grid">
-            <label className={`st-bg-import-card${bgImporting ? " is-busy" : ""}`}>
-              <ImagePlus size={18} />
-              <span>{bgImporting ? "导入中…" : "导入图片"}</span>
+            <label
+              className={`st-bg-import-card${bgImporting ? " is-busy" : ""}`}
+            >
+              <span className="st-bg-import-icon"><ImagePlus size={16} /></span>
+              <span>{bgImporting ? (bgProgress ? `导入中 ${bgProgress}` : "导入中…") : "导入图片"}</span>
+              <small>支持多选</small>
               <input
                 type="file"
                 accept="image/png,image/jpeg,image/webp"
@@ -1729,6 +2408,7 @@ export default function SettingsPage() {
                 }}
               />
             </label>
+
             {bgGallery.map((it) => (
               <div
                 key={it.id}
@@ -1740,12 +2420,15 @@ export default function SettingsPage() {
                   onClick={() => {
                     const version = Date.now();
                     void api.selectBackground(it.id, version).then(() => {
-                      bg.patch({ kind: "image", imagePath: it.path, version });
+                      bg.patch({ kind: "image", imagePath: it.path, version, accentManual: false });
                       setBgSelectedId(it.id);
+                      // 换图片壁纸 = 重新取色，手选配色被覆盖。
+                      void applyImagePalette(it.path);
                     }).catch((e) => push(String(e), "err"));
                   }}
                   style={{ backgroundImage: `url("${toLocalUrl(it.path)}")` }}
                 />
+                <div className="st-bg-gallery-meta">
                 {bgRenaming === it.id ? (
                   <input
                     className="st-bg-gallery-rename"
@@ -1787,11 +2470,14 @@ export default function SettingsPage() {
                       await loadGallery();
                       if (it.id === bgSelectedId) {
                         const list = await api.listBackgrounds();
-                        if (list.selected_id) {
-                          const sel = list.items.find((x) => x.id === list.selected_id);
-                          if (sel) bg.patch({ kind: "image", imagePath: sel.path, version });
+                        const sel = list.items.find((x) => x.id === list.selected_id);
+                        if (sel) {
+                          bg.patch({ kind: "image", imagePath: sel.path, version, accentManual: false });
+                          void applyImagePalette(sel.path);
                         } else {
-                          bg.patch({ kind: "preset", preset: BG_PRESETS[0].id, imagePath: null, version });
+                          // 图库已空：回落到默认预设壁纸，配色同步回该壁纸的配套色板
+                          bg.patch({ kind: "preset", preset: BG_DEFAULT_PRESET.id, imagePath: null, version, accentManual: false });
+                          setPalette(BG_DEFAULT_PRESET.palette);
                         }
                       }
                       push("已删除背景图");
@@ -1800,563 +2486,533 @@ export default function SettingsPage() {
                     <Trash2 size={11} />
                   </button>
                 </div>
+                </div>
               </div>
             ))}
           </div>
-        </SettingSection>
-
-        {/* 剪贴板 */}
-        <SettingSection id="st-clipboard" active={activeSection === "st-clipboard"} title="剪贴板" desc="敏感内容保护、Win+V 接管与开机自启等行为开关。">
-          <GroupTitle>{"行为"}</GroupTitle>
-          <Toggle
-            label={t("sensitive")}
-            sub={t("sensitiveSub")}
-            value={settings.mask_sensitive}
-            onChange={(v) => void patch({ mask_sensitive: v }, { mask_sensitive: v })}
-          />
-          <Toggle
-            label={t("autohide")}
-            sub={t("autohideSub")}
-            value={settings.autohide}
-            onChange={(v) => void patch({ autohide: v }, { autohide: v })}
-          />
-          <Toggle
-            label={t("winvTakeover")}
-            sub={t("winvTakeoverSub")}
-            value={settings.winv_takeover}
-            onChange={(v) => void patch({ winv_takeover: v }, { winv_takeover: v })}
-          />
-          <Toggle
-            label={t("autostart")}
-            sub={t("autostartSub")}
-            value={settings.autostart}
-            onChange={(v) => void toggleAutostart(v)}
-          />
-        </SettingSection>
-
-        {/* 资料区 */}
-        <SettingSection
-          id="st-stash"
-          active={activeSection === "st-stash"}
-          title="资料区"
-          desc="资料夹（收藏的资料、图片与文件）的相关设置。"
-        >
-          <GroupTitle>{"内容保护"}</GroupTitle>
-          <Toggle
-            label="默认打码"
-            sub="资料夹里的邮箱、手机号、卡号等默认以 * 显示；筛选栏源切换右侧的眼睛按钮可随时单独切换"
-            value={settings.stash_mask_sensitive}
-            onChange={(v) =>
-              void patch({ stash_mask_sensitive: v }, { stash_mask_sensitive: v })
-            }
-          />
-          <GroupTitle>{"智能整理"}</GroupTitle>
-          <SettingRow
-            label="使用的模型"
-            sub="MiniCPM5-2B（Q4_K_M，本地）· 完全离线，按需加载"
-          >
-            <span className="st-model-tag">本地模型</span>
-          </SettingRow>
-          <div className="st-func-notes">
-            <p>
-              把一大段粘进来的内容（微信联系人、地址、清单、会议纪要……）自动拆成字段、条目或要点，
-              按版式排好再存进资料区，之后可按分组、类型、日期检索。
-            </p>
-            <p className="st-func-hint">模型状态、来源与升级方式，见「设置 → 模型」。</p>
-          </div>
-        </SettingSection>
-
-        {/* OCR */}
-        <SettingSection
-          id="st-ocr"
-          active={activeSection === "st-ocr"}
-          title="OCR识别"
-          desc="从图片里读出内容：不只是文字，表格、公式、手写、版面结构都能保留。"
-        >
-          <GroupTitle>{"引擎"}</GroupTitle>
-          <SettingRow
-            label="使用的模型"
-            sub="Xiaomi-OCR-0（Q4_K_M，本地）· 完全离线，按需加载"
-          >
-            <span className="st-model-tag">本地模型</span>
-          </SettingRow>
-          <div className="st-func-notes">
-            <p>
-              截图、贴图、剪贴板图片、资料夹图片都能识别：普通段落按行还原，表格还原为 Markdown 表格，
-              公式与手写尽量保留原样，识别结果可直接进编辑器排版、翻译或复制。
-            </p>
-            <p className="st-func-hint">模型状态、来源与升级方式，见「设置 → 模型」。</p>
-          </div>
-        </SettingSection>
-
-        {/* 翻译 */}
-        <SettingSection
-          id="st-translate"
-          active={activeSection === "st-translate"}
-          title="翻译"
-          desc="用本机小模型做中英互译：截图、剪贴板、资料卡片、图片、OCR 结果都能译，译文只在编辑器里看，不改原文。"
-        >
-          <GroupTitle>{"模型"}</GroupTitle>
-          <SettingRow
-            label="使用的模型"
-            sub="MiniCPM5-2B（Q4_K_M，本地）· 与智能整理共用，完全离线，按需加载"
-          >
-            <span className="st-model-tag">本地模型</span>
-          </SettingRow>
-          <GroupTitle>{"术语表"}</GroupTitle>
-          <div className="st-glossary">
-            <div className="st-glossary-body">
-              <div className="st-glossary-head">
-                <span className="st-glossary-name">术语表.txt</span>
-                <span className="st-glossary-badge">
-                  {glossary ? `${glossary.lines} 条` : "读取中"}
-                </span>
-              </div>
-              <div className="st-glossary-path" title={glossary?.path ?? ""}>
-                {glossary?.path ?? "正在定位文件…"}
-              </div>
-              <p className="st-glossary-tip">
-                一行一条，写成 <code>原文=译法</code>，<code>#</code> 开头为注释。登记的词在翻译时会强制使用你给的写法，
-                不会一段叫 Library、一段叫 Resources。改完保存，点「重新加载」即刻生效，不用重启。
-              </p>
-              <div className="st-glossary-meta">
-                {glossary?.mtime
-                  ? `最后修改：${new Date(glossary.mtime * 1000).toLocaleString()}`
-                  : "文件尚未创建，点「恢复默认」会生成一份带注释的模板"}
-                <span className="st-glossary-dot">·</span>
-                内置 14 条已写入文件，可直接增删改
-              </div>
-            </div>
-            <div className="st-glossary-actions">
-              <button type="button" className="ghost" onClick={() => void openGlossary()}>
-                打开文件
-              </button>
-              <button type="button" className="ghost" onClick={() => void reloadGlossary()}>
-                重新加载
-              </button>
-              <button type="button" className="ghost" onClick={() => void resetGlossary()}>
-                恢复默认
-              </button>
+              {bgSkipped.length > 0 && (
+                <div className="st-dir-warn">
+                  {"以下文件未识别（只收 PNG / JPG / WebP，单张不超过 20MB）："}
+                  {bgSkipped.slice(0, 6).join("、")}
+                  {bgSkipped.length > 6 ? ` 等 ${bgSkipped.length} 个` : ""}
+                </div>
+              )}
             </div>
           </div>
-
-          <GroupTitle>{"能力与边界"}</GroupTitle>
-          <div className="st-trans-notes">
-            <p>
-              <b>能做什么</b>
-            </p>
-            <ul>
-              <li>中英双向互译（中文→英文、英文→中文），默认自动判断方向，也可手动指定。</li>
-              <li>
-                <b>格式原样保留</b>：翻译只换成文字，表格的行列、合并单元格、列宽表头，列表层级、标题级别、粗体与链接都不动；
-                翻完的表格还是可编辑的表格。
-              </li>
-              <li>长文本按块翻译，某块失败只保留该块原文并标注数量，可单独重翻，已译好的部分不重跑。</li>
-              <li>截图 / 图片先本地 OCR 再翻译（翻的是图里的文字，图片文件名与路径不动）；剪贴板条目、资料卡片右键即可翻译。</li>
-            </ul>
-            <p>
-              <b>做不到什么</b>
-            </p>
-            <ul>
-              <li>只有 2B 参数的小模型，属「本地机翻」，不追求出版级质量，别当专业译者的替代品。</li>
-              <li>合同、专利、医学、法律等正式文本请务必人工复核后再使用。</li>
-              <li>术语靠「术语表」统一，没登记的专有名词仍可能前后叫法不同。</li>
-              <li>除中英外的其他语种属实验性能力，可能出现乱译、漏译或原样返回。</li>
-              <li>结果仅供参考，代码、命令、专有名词请核对原文。</li>
-            </ul>
-            <p className="st-trans-privacy">
-              所有翻译都在本机完成：不联网、不上传内容、不留存译文到云端。模型状态见「设置 → 模型」。
-            </p>
-          </div>
         </SettingSection>
-
-        {/* 模型 */}
         <SettingSection
-          id="st-model"
-          active={activeSection === "st-model"}
-          title="模型"
-          desc="InfoCard 用到的全部 AI 模型都在本机运行，不联网、不上传内容。这里看它们是什么、从哪来、怎么升级、现在是什么状态。"
+          id="blk-watermark"
+          active={activeSection === "sec-watermark"}
+          title="水印资源"
         >
-          <GroupTitle>{"运行后端"}</GroupTitle>
-          <div className="st-model-card">
-            <div className="st-model-body">
-              <div className="st-model-name">
-                {engine ? (engine.backend === "vulkan" ? engine.device : "CPU 推理") : "检测中…"}
-                <span className="st-model-scope">
-                  {engine?.backend === "vulkan" ? "显卡加速 · Vulkan" : "CPU"}
-                </span>
-              </div>
-              <div className="st-model-meta">为什么这样用：{engine?.reason ?? "正在检测本机硬件…"}</div>
-              <div className="st-model-meta">
-                检测到的设备：
-                {engine?.devices?.length
-                  ? engine.devices.map((d) => `${d.name}（${d.discrete ? "独显" : "集显"}）`).join("、")
-                  : "没有 Vulkan 设备"}
-              </div>
-              <div className="st-model-meta">
-                显卡只决定快慢，不影响功能：没有独显、驱动太旧或显存被占满时自动改用 CPU，识别与翻译照常可用。
-              </div>
-            </div>
-            <div className={`st-model-status is-${engine?.backend === "vulkan" ? "running" : "idle"}`}>
-              <span className="st-model-dot" />
-              <span className="st-model-status-text">
-                {engine?.backend === "vulkan" ? "已启用显卡加速" : "使用 CPU 推理"}
+          <div className="st-block">
+            <div className="st-block-head">
+              <h3>新建水印</h3>
+              <span
+                className="st-wm-dir-tip"
+                title="只支持透明底 PNG / SVG；也可以直接把图片放进水印文件夹，回到这里会自动识别"
+              >
+                {"只支持透明底 PNG / SVG，也可直接把图片丢进水印文件夹"}
               </span>
-              <div className="st-model-actions">
-                <button onClick={() => void redetectEngine()} disabled={modelBusy}>重新检测</button>
-                <button className="ghost" onClick={() => void toggleForceCpu(!engine?.force_cpu)} disabled={modelBusy}>
-                  {engine?.force_cpu ? "恢复自动" : "只用 CPU"}
+              <div className="st-folder-actions">
+                <button
+                  className="btn btn-secondary btn-sm"
+                  title="在资源管理器中打开水印文件夹，可直接把透明底 PNG / SVG 放进去"
+                  onClick={() => {
+                    void api.openWatermarkFolder().catch((e) => push(String(e), "err"));
+                  }}
+                >
+                  <FolderOpen size={13} />
+                  {"打开文件夹"}
+                </button>
+                <button
+                  className="btn btn-secondary btn-sm"
+                  title="重新扫描文件夹，识别刚放进去的 PNG / SVG"
+                  onClick={() => void scanWatermarks(false)}
+                >
+                  <RefreshCw size={13} />
+                  {"刷新"}
                 </button>
               </div>
             </div>
-          </div>
-
-          <GroupTitle>{"按需加载"}</GroupTitle>
-          <div className="st-func-notes">
-            <p>
-              模型不在应用启动时载入，第一次用到对应功能才读进内存，闲置后自动释放。
-              所以「已就位 · 未加载」是正常状态，不代表坏了；第一次使用会多等一会儿。
-            </p>
-          </div>
-
-          <GroupTitle>{"OCR 模型"}</GroupTitle>
-          <div className="st-model-card">
-            <div className="st-model-body">
-              <div className="st-model-name">
-                {ocrInfo?.builtin === false ? ocrInfo.model : "Xiaomi-OCR-0"}
-                <span className="st-model-quant">Q4_K_M</span>
-                <span className="st-model-scope">{ocrInfo?.builtin === false ? "自定义 · 本地" : "内置 · 本地"}</span>
-              </div>
-              <div className="st-model-meta">
-                用于：OCR识别（截图 / 贴图 / 图片文字与表格识别）
-                {ocrInfo?.model_mb ? ` · 约 ${Math.round(ocrInfo.model_mb / 100) / 10} GB` : ""}
-              </div>
-              <div className="st-model-meta">
-                来源：Xiaomi-OCR-0（小米开源，llama.cpp mtmd 兼容 GGUF + mmproj）
-              </div>
-              <div className="st-model-links">
-                <button onClick={() => void api.openUrl("https://github.com/xiaomi-research/Xiaomi-OCR-0")}>GitHub</button>
-                <button onClick={() => void api.openUrl("https://www.modelscope.cn/models/SeerRay-Lab/Xiaomi-OCR-0")}>魔搭</button>
-                <button onClick={() => void api.openUrl("https://huggingface.co/SeerRay-Lab/Xiaomi-OCR-0")}>HF</button>
-              </div>
-              <div className="st-model-meta">
-                升级方式：安装新版 InfoCard 覆盖安装即可（内置模型随包更新，设置与数据保留）。
-                要换自己的模型，点右侧「更换模型」，需同时选主模型与视觉投影（mmproj）两个 .gguf。
-              </div>
-            </div>
-            <div className={`st-model-status is-${ocrState.level}`}>
-              <span className="st-model-dot" />
-              <span className="st-model-status-text">{ocrState.text}</span>
-              <div className="st-model-actions">
-                <button onClick={() => void refreshModelStatus()} disabled={modelBusy}>检测</button>
-                <button onClick={() => void unloadOcr()} disabled={modelBusy || !ocrInfo?.running}>卸载</button>
-                <button onClick={() => void pickOcrModel()} disabled={modelBusy}>更换模型</button>
-                {ocrInfo?.builtin === false && (
-                  <button className="ghost" onClick={() => void restoreOcrModel()} disabled={modelBusy}>恢复内置</button>
-                )}
-              </div>
-            </div>
-          </div>
-
-          <GroupTitle>{"文本模型（翻译 / 智能整理）"}</GroupTitle>
-          <div className="st-model-card">
-            <div className="st-model-body">
-              <div className="st-model-name">
-                {aiStatus?.model ? aiStatus.model.replace(/\.gguf$/i, "") : "MiniCPM5-2B"}
-                <span className="st-model-quant">Q4_K_M</span>
-                <span className="st-model-scope">{aiStatus?.builtin === false ? "自定义 · 本地" : "内置 · 本地"}</span>
-              </div>
-              <div className="st-model-meta">
-                用于：翻译（中英互译）、智能整理（资料区结构化）
-                {aiStatus?.model_mb ? ` · 约 ${Math.round(aiStatus.model_mb / 100) / 10} GB` : ""}
-              </div>
-              <div className="st-model-meta">
-                来源：MiniCPM5-2B（面壁智能开源，GGUF 量化版）
-              </div>
-              <div className="st-model-links">
-                <button onClick={() => void api.openUrl("https://huggingface.co/openbmb")}>HF</button>
-                <button onClick={() => void api.openUrl("https://www.modelscope.cn/organization/OpenBMB")}>魔搭</button>
-              </div>
-              <div className="st-model-versions">
-                {models.map((m) => (
-                  <div key={m.id} className={`st-model-ver${m.active ? " is-active" : ""}`}>
-                    <div className="st-model-ver-main">
-                      <div className="st-model-ver-title">
-                        <span className="st-model-ver-name">{m.name}</span>
-                        <span className="st-model-quant">{m.quant}</span>
-                        <span className="st-model-ver-params">{m.params}</span>
-                        {m.active && <span className="st-model-ver-tag">使用中</span>}
-                      </div>
-                      <div className="st-model-ver-note">{m.note}</div>
-                      <div className="st-model-ver-meta">
-                        {m.size_mb ? `约 ${Math.round(m.size_mb / 100) / 10} GB · ` : ""}
-                        {m.source}
-                      </div>
-                    </div>
-                    <div className="st-model-ver-actions">
-                      {dl?.id === m.id ? (
-                        <button className="ghost" onClick={() => void api.modelDownloadCancel()}>
-                          取消 {dl.percent}%
-                        </button>
-                      ) : m.active ? (
-                        <span className="st-model-ver-badge">已启用</span>
-                      ) : m.downloaded ? (
-                        <button onClick={() => void useModel(m.id)} disabled={modelBusy}>使用</button>
-                      ) : (
-                        <button onClick={() => void downloadModel(m.id)} disabled={modelBusy || !!dl}>
-                          下载
-                        </button>
-                      )}
-                      {!m.bundled && m.downloaded && !m.active && (
-                        <button className="ghost" onClick={() => void removeModel(m.id)} disabled={modelBusy}>
-                          删除
-                        </button>
-                      )}
-                    </div>
-                    {dl?.id === m.id && (
-                      <div className="st-dl-wrap">
-                        <div className="st-dl-track">
-                          <div className="st-dl-fill" style={{ width: `${Math.max(2, dl.percent)}%` }} />
-                        </div>
-                        <span className="st-dl-label">
-                          {dl.phase === "verify" ? "校验文件…" : `${dl.percent}% · ${dl.message}`}
-                        </span>
-                      </div>
-                    )}
-                  </div>
-                ))}
-              </div>
-              <div className="st-model-meta">
-                升级方式：点上面的「下载」——走魔搭（ModelScope）国内镜像，支持断点续传，
-                下完点「使用」立即生效，不用重装、不用重启；想回内置模型点「删除」再切回 MiniCPM5-2B 即可。
-              </div>
-              <div className="st-model-import">
-                <div className="st-model-import-head">
-                  <b>用别的模型</b>
-                  <span>
-                    任何 llama.cpp 兼容的 .gguf 都能导入，但必须是指令（Instruct / Chat）模型。
-                    导入时会读一次文件结构，再实跑三句中英试译，通过才设为当前模型。
-                  </span>
-                </div>
-                <div className="st-model-import-actions">
-                  <button
-                    type="button"
-                    className="primary"
-                    onClick={() => void importModel()}
-                    disabled={modelBusy || importProbing}
-                  >
-                    {importProbing ? "校验中…" : "导入本地模型…"}
-                  </button>
-                  {importPath && <span className="st-model-import-path" title={importPath}>{importPath.split(/[\\/]/).pop()}</span>}
-                </div>
-                {importResult && (
-                  <div className={`st-model-probe${importResult.ok ? " is-ok" : " is-bad"}`}>
-                    <div className="st-model-probe-title">
-                      {importResult.name}
-                      <span className="st-model-quant">{importResult.size_mb ? `约 ${Math.round(importResult.size_mb / 100) / 10} GB` : ""}</span>
-                      <span className="st-model-ver-tag">{importResult.applied ? "已启用" : "未启用"}</span>
-                    </div>
-                    {importResult.items.map((it, i) => (
-                      <div key={i} className={`st-model-probe-row${it.ok ? "" : " is-bad"}`}>
-                        <span className="st-model-probe-mark">{it.ok ? "✓" : "✕"}</span>
-                        <span className="st-model-probe-src">{it.src}</span>
-                        <span className="st-model-probe-out">{it.out || it.note}</span>
-                      </div>
-                    ))}
-                    <div className="st-model-probe-reason">{importResult.reason}</div>
-                    {!importResult.ok && (
-                      <div className="st-model-probe-risk">
-                        强制启用的后果：可能"翻完还是原文"、可能中途失败，导出/翻译结果需自己复核；该模型不会出现在推荐位。
-                        一次都没通过、或者根本不是指令模型的，即使强制启用也基本不能用。
-                        <button type="button" onClick={() => void importModel(true)} disabled={modelBusy || importProbing}>
-                          我知道风险，强制启用
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
-            </div>
-            <div className={`st-model-status is-${textState.level}`}>
-              <span className="st-model-dot" />
-              <span className="st-model-status-text">{textState.text}</span>
-              <div className="st-model-actions">
-                <button onClick={() => void refreshModelStatus()} disabled={modelBusy}>检测</button>
-                <button onClick={() => void unloadTextAi()} disabled={modelBusy || !aiStatus?.running}>卸载</button>
-                <button onClick={() => void pickAiModel()} disabled={modelBusy}>更换模型</button>
-                {aiStatus?.installed && !aiStatus.builtin && (
-                  <button className="ghost" onClick={() => void clearAiModel()} disabled={modelBusy}>恢复内置</button>
-                )}
-              </div>
-            </div>
-          </div>
-
-          <GroupTitle>{"升级与替换之后"}</GroupTitle>
-          <div className="st-func-notes">
-            <p>
-              内置模型：随安装包发布，覆盖安装即完成升级，旧设置、历史与资料都保留。
-              自定义模型：文件放在任意目录，路径记在本机设置里；换模型后识别 / 翻译的质量与速度由新模型决定，
-              InfoCard 不做保证，配错或起不来会自动回退内置并在这里提示。
-            </p>
-            <p className="st-func-hint">仅支持 llama.cpp 兼容的 .gguf；OCR 还必须有配套的 mmproj 视觉投影文件。</p>
-          </div>
-        </SettingSection>
-
-        {/* 水印资源 */}
-        <SettingSection id="st-watermark" active={activeSection === "st-watermark"} title="水印资源" desc="管理文字与图片水印，设置默认资源与排布方式。">
-          <GroupTitle>{"默认"}</GroupTitle>
-          <SettingRow label="默认水印资源">
-            <SelectField
-              className="st-input"
-              value={settings.default_watermark_id || ""}
-              onChange={(v) => {
-                void patch({ default_watermark_id: v }, { default_watermark_id: v });
-              }}
-              ariaLabel="默认水印资源"
-              options={[
-                { value: "", label: "InfoCard（内置）" },
-                ...wmAssets.map((a) => ({ value: a.id, label: a.name })),
-              ]}
-            />
-          </SettingRow>
-          <SettingRow label="水印默认模式">
-            <SelectField
-              className="st-input"
-              value={settings.default_watermark_mode === "single" ? "single" : "tile"}
-              onChange={(value) => {
-                const v = value === "single" ? "single" : "tile";
-                void patch({ default_watermark_mode: v }, { default_watermark_mode: v });
-              }}
-              ariaLabel="水印默认模式"
-              options={[
-                { value: "tile", label: "平铺（文档式排列）" },
-                { value: "single", label: "单独一个" },
-              ]}
-            />
-          </SettingRow>
-          <GroupTitle>{"资源列表"}</GroupTitle>
-          <div className="st-wm-tools">
-            <input
-              className="st-input"
-              placeholder={"名称（可留空）"}
-              value={wmName}
-              onChange={(e) => setWmName(e.target.value)}
-            />
-            <input
-              className="st-input"
-              placeholder={"水印文字"}
-              value={wmText}
-              onChange={(e) => setWmText(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && wmText.trim()) void addTextWm();
-              }}
-            />
-            <button
-              className="st-wm-add"
-              disabled={!wmText.trim()}
-              onClick={() => void addTextWm()}
-            >
-              <Plus size={13} />
-              {"添加文字"}
-            </button>
-            <label className="st-wm-add">
-              <ImagePlus size={13} />
-              {"上传图片"}
-              <input
-                type="file"
-                accept="image/png,image/jpeg,image/webp"
-                hidden
-                onChange={(e) => {
-                  const f = e.target.files?.[0];
-                  e.currentTarget.value = "";
-                  if (f) void addImageWm(f);
-                }}
-              />
-            </label>
-          </div>
-          {wmAssets.length === 0 ? (
-            <div className="st-wm-empty">
-              {"暂无资源，添加后可在截图/贴图水印工具中选择"}
-            </div>
-          ) : (
-            <div className="st-wm-grid">
-              {wmAssets.map((a) => (
-                <div
-                  className={`st-wm-card${settings.default_watermark_id === a.id ? " is-default" : ""}`}
-                  key={a.id}
-                >
-                  <div className="st-wm-thumb">
-                    {a.kind === "image" && a.data_url ? (
-                      <img src={a.data_url} alt="" />
-                    ) : (
-                      <span className="st-wm-thumb-text">{a.text?.slice(0, 2) || "文"}</span>
-                    )}
-                  </div>
-                  <div className="st-wm-meta">
-                    {wmRenaming === a.id ? (
+            <div className="st-block-body">
+              <div className="st-wm-tools">
+                <div className="st-wm-fields">
+                  <input
+                    className="st-input"
+                    placeholder={"名称（必填）"}
+                    aria-label="水印名称（必填）"
+                    aria-required="true"
+                    required
+                    value={wmName}
+                    onChange={(e) => setWmName(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key !== "Enter") return;
+                      if (wmName.trim() && wmText.trim()) void addTextWm();
+                      else if (wmName.trim()) wmTextRef.current?.focus();
+                    }}
+                  />
+                  <input
+                    ref={wmTextRef}
+                    className="st-input"
+                    placeholder={"水印文本（必填）"}
+                    aria-label="水印文本（必填）"
+                    aria-required="true"
+                    required
+                    value={wmText}
+                    onChange={(e) => setWmText(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && wmName.trim() && wmText.trim()) void addTextWm();
+                    }}
+                  />
+                  <div className="st-wm-add-row">
+                    <button
+                      className="st-wm-add btn-primary"
+                      disabled={!wmName.trim() || !wmText.trim()}
+                      title={!wmName.trim() || !wmText.trim() ? "请先填写水印名称和水印文本" : "添加文本水印"}
+                      onClick={() => void addTextWm()}
+                    >
+                      <Plus size={14} />
+                      {"添加文本"}
+                    </button>
+                    <label className="st-wm-add btn-secondary" title="可一次选择多张图片（按住 Ctrl/Shift 多选）">
+                      <ImagePlus size={14} />
+                      {"上传水印图片"}
                       <input
-                        className="st-input st-wm-rename"
-                        autoFocus
-                        value={wmRenameDraft}
-                        onChange={(e) => setWmRenameDraft(e.target.value)}
-                        onBlur={() => {
-                          const name = wmRenameDraft.trim();
-                          if (name) {
-                            void api.renameWatermark(a.id, name).then(() => {
-                              setWmAssets((list) => list.map((x) => x.id === a.id ? { ...x, name } : x));
-                              push("已重命名水印");
-                            }).catch((e) => push(String(e), "err"));
-                          }
-                          setWmRenaming(null);
-                        }}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter") e.currentTarget.blur();
-                          if (e.key === "Escape") { setWmRenameDraft(a.name); setWmRenaming(null); }
+                        type="file"
+                        accept="image/png,image/svg+xml"
+                        multiple
+                        hidden
+                        onChange={(e) => {
+                          const files = Array.from(e.target.files ?? []);
+                          e.currentTarget.value = "";
+                          if (files.length) void addImageWms(files);
                         }}
                       />
-                    ) : (
-                      <div
-                        className="st-wm-name"
-                        title="双击重命名"
-                        onDoubleClick={() => { setWmRenaming(a.id); setWmRenameDraft(a.name); }}
-                      >
-                        {a.name}
-                      </div>
-                    )}
-                    <div className="st-wm-kind">
-                      {a.kind === "image" ? "图片" : "文字"}
-                      {a.kind === "text" && a.text ? ` · ${a.text.slice(0, 18)}` : ""}
-                      {settings.default_watermark_id === a.id ? (
-                        <span className="st-wm-badge">{"默认"}</span>
-                      ) : null}
-                    </div>
+                    </label>
                   </div>
-                  <div className="st-wm-actions">
-                    <button
-                      className="icon-btn"
-                      title="重命名"
-                      onClick={() => { setWmRenaming(a.id); setWmRenameDraft(a.name); }}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div className="st-block">
+            <div className="st-block-head">
+              <h3>已有水印 <em>{wmAssets.length}</em></h3>
+              <div className="st-wm-mode">
+                <Segmented
+                  options={[
+                    { id: "tile" as const, label: "平铺" },
+                    { id: "single" as const, label: "单独一个" },
+                  ]}
+                  value={settings.default_watermark_mode === "single" ? "single" : "tile"}
+                  onChange={(v) => {
+                    void patch({ default_watermark_mode: v }, { default_watermark_mode: v });
+                  }}
+                />
+              </div>
+              <div className="st-wm-filter">
+                {([
+                  ["all", "全部"],
+                  ["text", "文本"],
+                  ["image", "图片"],
+                ] as const).map(([k, label]) => (
+                  <button
+                    key={k}
+                    type="button"
+                    className={`st-wm-filter-chip${wmFilter === k ? " active" : ""}`}
+                    onClick={() => setWmFilter(k)}
+                  >
+                    {label}
+                    <span>
+                      {k === "all"
+                        ? wmAssets.length
+                        : wmAssets.filter((a) => a.kind === k).length}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="st-block-body">
+              <div className="st-wm-grid">
+                {wmAssets
+                  .filter((a) => wmFilter === "all" || a.kind === wmFilter)
+                  .map((a) => (
+                    <div
+                      className={`st-wm-card${normalizeDefaultWatermarkId(settings.default_watermark_id) === a.id ? " is-default" : ""}`}
+                      key={a.id}
+                      title="点击设为默认水印"
+                      onClick={() => {
+                        if (normalizeDefaultWatermarkId(settings.default_watermark_id) === a.id) return;
+                        void patch({ default_watermark_id: a.id }, { default_watermark_id: a.id });
+                        push(`已把「${a.name}」设为默认水印`);
+                      }}
                     >
-                      <Pencil size={14} />
-                    </button>
-                    <button
-                      className="icon-btn"
-                      title={t("delete")}
-                      onClick={() => void delWm(a.id)}
-                    >
-                      <Trash2 size={14} />
+                      <div className="st-wm-top">
+                        {normalizeDefaultWatermarkId(settings.default_watermark_id) === a.id ? (
+                          <span className="st-wm-badge">默认</span>
+                        ) : null}
+                        <span className={`st-wm-type-tag is-${a.kind}`}>
+                          {a.kind === "image" ? "图片" : "文本"}
+                        </span>
+                      </div>
+                      <div className={`st-wm-thumb${isBuiltinWatermarkId(a.id) ? " is-badge" : ""}`}>
+                        {a.kind === "image" && a.data_url ? (
+                          <img src={a.data_url} alt="" />
+                        ) : (
+                          <span className="st-wm-thumb-text">{a.text?.slice(0, 2) || "文"}</span>
+                        )}
+                      </div>
+                      <div className="st-wm-meta">
+                        <div className="st-wm-name-row">
+                          {wmRenaming === a.id ? (
+                            <input
+                              className="st-input st-wm-rename"
+                              autoFocus
+                              onClick={(e) => e.stopPropagation()}
+                              value={wmRenameDraft}
+                              onChange={(e) => setWmRenameDraft(e.target.value)}
+                              onBlur={() => {
+                                const name = wmRenameDraft.trim();
+                                if (name) {
+                                  void api.renameWatermark(a.id, name).then(() => {
+                                    setWmAssets((list) => list.map((x) => x.id === a.id ? { ...x, name } : x));
+                                    push("已重命名水印");
+                                  }).catch((e) => push(String(e), "err"));
+                                }
+                                setWmRenaming(null);
+                              }}
+                              onKeyDown={(e) => {
+                                if (e.key === "Enter") e.currentTarget.blur();
+                                if (e.key === "Escape") { setWmRenameDraft(a.name); setWmRenaming(null); }
+                              }}
+                            />
+                          ) : (
+                            <div
+                              className="st-wm-name"
+                              title={
+                                isBuiltinWatermarkId(a.id)
+                                  ? "内置资源，随版本更新"
+                                  : a.kind === "text" && a.text && a.text !== a.name ? a.text : "双击重命名"
+                              }
+                              onClick={(e) => e.stopPropagation()}
+                              onDoubleClick={() => {
+                                if (isBuiltinWatermarkId(a.id)) return;
+                                setWmRenaming(a.id);
+                                setWmRenameDraft(a.name);
+                              }}
+                            >
+                              {a.name}
+                            </div>
+                          )}
+                          {isBuiltinWatermarkId(a.id) ? (
+                            <span className="st-wm-builtin">内置</span>
+                          ) : (
+                          <div className="st-wm-actions">
+                            <button
+                              className="icon-btn"
+                              title="重命名"
+                              onClick={(e) => { e.stopPropagation(); setWmRenaming(a.id); setWmRenameDraft(a.name); }}
+                            >
+                              <Pencil size={14} />
+                            </button>
+                            <button
+                              className="icon-btn is-danger"
+                              title={t("delete")}
+                              onClick={(e) => { e.stopPropagation(); void delWm(a.id); }}
+                            >
+                              <Trash2 size={14} />
+                            </button>
+                          </div>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+              </div>
+              {wmSkipped.length > 0 && (
+                <div className="st-dir-warn">
+                  {"以下文件未导入（只收透明底 PNG / SVG，SVG 需为纯图形）："}
+                  {wmSkipped.slice(0, 6).join("、")}
+                  {wmSkipped.length > 6 ? ` 等 ${wmSkipped.length} 个` : ""}
+                </div>
+              )}
+            </div>
+          </div>
+        </SettingSection>
+
+        {/* 模型 ① 功能与模型：一屏看完谁在用哪个模型 */}
+        <SettingSection
+          id="blk-models"
+          active={activeSection === "sec-models"}
+          title="模型与功能"
+        >
+          <div className="st-block">
+            <div className="st-block-head">
+              <h3>模型与功能</h3>
+              <button className="btn btn-primary btn-sm" disabled={modelBusy} onClick={() => void refreshModelStatus()}>
+                <RefreshCw size={13} />
+                {"检测模型状态"}
+              </button>
+            </div>
+            <div className="st-block-body">
+              <div
+                className="st-engine-strip"
+                title="推理引擎是本地模型运行的加速后端（CUDA / Vulkan / CPU），只影响运行速度，不影响文字识别与翻译质量。"
+              >
+                <div className="st-engine-top">
+                  <div className="st-engine-heading">
+                    <span className="st-engine-label">推理引擎</span>
+                    <span className="st-engine-desc">
+                      本地推理加速 · 默认自动选择，按当前显卡与内存规划后端；只用 CPU 仅作手动兜底
+                    </span>
+                  </div>
+                  <div className="st-engine-controls">
+                    <div className="st-engine-mode" role="group" aria-label="推理引擎模式">
+                      <button
+                        type="button"
+                        className={engine && !engine.force_cpu ? "is-active" : ""}
+                        aria-pressed={!!engine && !engine.force_cpu}
+                        onClick={() => {
+                          if (engine?.force_cpu) void toggleForceCpu(false);
+                        }}
+                        disabled={modelBusy || !engine}
+                        title="自动按当前硬件选择 CUDA / Vulkan / GPU+CPU 混合 / CPU 兜底"
+                      >
+                        自动选择
+                      </button>
+                      <button
+                        type="button"
+                        className={engine?.force_cpu ? "is-active" : ""}
+                        aria-pressed={!!engine?.force_cpu}
+                        onClick={() => {
+                          if (engine && !engine.force_cpu) void toggleForceCpu(true);
+                        }}
+                        disabled={modelBusy || !engine}
+                        title="仅作为显卡兼容排查或手动兜底，性能通常更慢"
+                      >
+                        只用 CPU
+                      </button>
+                    </div>
+                    <button className="st-engine-redetect" onClick={() => void redetectEngine()} disabled={modelBusy}>
+                      <RefreshCw size={12} />
+                      重新检测
                     </button>
                   </div>
                 </div>
-              ))}
+                {engine ? (
+                  <div className="st-engine-meta">
+                    <span className="st-engine-chip is-primary">设备：{engine.device}</span>
+                    <span className="st-engine-chip">后端：{engineBackendLabel(engine.backend)}</span>
+                    <span className="st-engine-chip">自动规划：{enginePlanLabel(engine)}</span>
+                    <span className="st-engine-chip">CPU 线程：{engine.cpu_threads}</span>
+                    <span className="st-engine-chip">
+                      内存：{formatMb(engine.ram_avail_mb)} 可用 / {formatMb(engine.ram_total_mb)}
+                    </span>
+                    <span className="st-engine-chip">
+                      运行时：CUDA {engine.runtime_cuda ? "可用" : "无"} · Vulkan {engine.runtime_vulkan ? "可用" : "无"}
+                    </span>
+                    <span className="st-engine-reason">{engine.reason}</span>
+                  </div>
+                ) : (
+                  <div className="st-engine-meta">
+                    <span className="st-engine-reason">正在检测当前显卡、显存与系统内存…</span>
+                  </div>
+                )}
+              </div>
+
+              <div className="st-model-card">
+                <div className="st-model-head">
+                  <div className="st-model-identity">
+                    <div className="st-model-name">
+                      <span className="st-model-title">{ocrInfo?.builtin === false ? ocrInfo.model : "Xiaomi-OCR-0"}</span>
+                      <span className="st-model-scope">{ocrInfo?.builtin === false ? "来源：自定义本地" : "来源：内置本地"}</span>
+                      <span className="st-model-quant">Q4_K_M</span>
+                    </div>
+                    <div className="st-model-purpose">截图文字识别 / 图片转文字</div>
+                  </div>
+                  <div className="st-model-head-actions">
+                    <button className="st-fn-more" onClick={() => setLimitsFor("ocr")}>能力与边界</button>
+                    <button className="st-model-main-btn" onClick={() => void pickOcrModel()} disabled={modelBusy}>更换模型</button>
+                  </div>
+                </div>
+                <div className={`st-model-status is-${ocrState.level}`}>
+                  <span className="st-model-dot" />
+                  <span className="st-model-status-text">{ocrState.text}</span>
+                  <div className="st-model-actions">
+                    <button className="ghost" onClick={() => void unloadOcr()} disabled={modelBusy || !ocrInfo?.running}>卸载</button>
+                    {ocrInfo?.builtin === false && (
+                      <button className="ghost" onClick={() => void restoreOcrModel()} disabled={modelBusy}>恢复内置</button>
+                    )}
+                  </div>
+                </div>
+                <div className="st-ocr-extra">
+                  <div className="st-ocr-links">
+                    <button
+                      type="button"
+                      className="st-text-link"
+                      onClick={() => void api.openUrl(OCR_PROJECT_URL).catch((e) => push(String(e), "err"))}
+                    >
+                      <Github size={13} />
+                      项目主页（GitHub）
+                    </button>
+                    <button
+                      type="button"
+                      className="st-text-link"
+                      onClick={() => void api.openUrl(OCR_HF_URL).catch((e) => push(String(e), "err"))}
+                    >
+                      <ExternalLink size={13} />
+                      HuggingFace 模型页
+                    </button>
+                    <button
+                      type="button"
+                      className="st-ocr-check-btn"
+                      onClick={() => void checkOcrUpdate()}
+                      disabled={modelBusy || ocrChecking}
+                    >
+                      <RefreshCw size={12} />
+                      {ocrChecking ? "检测中…" : "检测模型更新"}
+                    </button>
+                  </div>
+                  {ocrUpdate && (
+                    <div
+                      className={`st-ocr-update-result ${
+                        !ocrUpdate.ok ? "is-error" : ocrUpdate.has_update ? "is-warn" : "is-ok"
+                      }`}
+                    >
+                      <div className="st-ocr-update-title">
+                        {!ocrUpdate.ok ? "检查失败" : ocrUpdate.has_update ? "可能有更新" : "暂未发现更新迹象"}
+                        {ocrUpdate.current ? <span> · 当前：{ocrUpdate.current}</span> : null}
+                      </div>
+                      <div className="st-ocr-update-msg">{ocrUpdate.message}</div>
+                      {ocrInfo?.builtin === false && (
+                        <div className="st-ocr-update-msg">
+                          当前正在使用自定义 OCR 模型；更新检测只针对官方 Xiaomi-OCR-0。
+                        </div>
+                      )}
+                    </div>
+                  )}
+                  <div className="st-net-note">
+                    <Info size={13} />
+                    <span>
+                      项目主页与更新检测依赖 GitHub（HuggingFace 为备用参考）。部分网络环境下可能需要自备代理或加速工具；若自动检测失败，可直接手动打开项目主页查看。内置模型不会自动替换：如确认有新权重，请自行下载后成对更换主模型与 mmproj。
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="st-model-card">
+                <div className="st-model-head">
+                  <div className="st-model-identity">
+                    <div className="st-model-name">
+                      <span className="st-model-title">
+                        {(aiStatus?.model ? aiStatus.model.replace(/\.gguf$/i, "") : "MiniCPM5-2B").replace(/[-_]Q4_K_M$/i, "")}
+                      </span>
+                      <span className="st-model-scope">{aiStatus?.builtin === false ? "来源：自定义本地" : "来源：内置本地"}</span>
+                      <span className="st-model-quant">Q4_K_M</span>
+                    </div>
+                    <div className="st-model-purpose">资料夹智能整理 / 翻译</div>
+                  </div>
+                  <div className="st-model-head-actions">
+                    <button className="st-fn-more" onClick={() => setLimitsFor("stash")}>整理边界</button>
+                    <button className="st-fn-more" onClick={() => setLimitsFor("trans")}>翻译边界</button>
+                    <button className={`st-model-download-btn${dl ? " is-active" : ""}`} onClick={openModelPanel}>
+                      {dl ? `下载中 ${dl.percent}%` : "下载与管理模型"}
+                    </button>
+                    <button className="st-model-main-btn" onClick={() => void pickAiModel()} disabled={modelBusy}>更换模型</button>
+                  </div>
+                </div>
+                <div className={`st-model-status is-${textState.level}`}>
+                  <span className="st-model-dot" />
+                  <span className="st-model-status-text">{textState.text}</span>
+                  <div className="st-model-actions">
+                    <button className="ghost" onClick={() => void unloadTextAi()} disabled={modelBusy || !aiStatus?.running}>卸载</button>
+                    {aiStatus?.installed && !aiStatus.builtin && (
+                      <button className="ghost" onClick={() => void clearAiModel()} disabled={modelBusy}>恢复内置</button>
+                    )}
+                  </div>
+                </div>
+                <div className="st-model-import">
+                  <div className="st-model-import-actions">
+                    <button
+                      type="button"
+                      className="primary"
+                      onClick={() => void importModel()}
+                      disabled={modelBusy || importProbing}
+                    >
+                      {importProbing ? "校验中…" : "导入本地模型…"}
+                    </button>
+                    {importPath && <span className="st-model-import-path" title={importPath}>{importPath.split(/[\\/]/).pop()}</span>}
+                  </div>
+                  {importResult && (
+                    <div className={`st-model-probe${importResult.ok ? " is-ok" : " is-bad"}`}>
+                      <div className="st-model-probe-title">
+                        {importResult.name}
+                        <span className="st-model-quant">{importResult.size_mb ? `约 ${Math.round(importResult.size_mb / 100) / 10} GB` : ""}</span>
+                        <span className="st-model-ver-tag">{importResult.applied ? "已启用" : "未启用"}</span>
+                      </div>
+                      {importResult.items.map((it, i) => (
+                        <div key={i} className={`st-model-probe-row${it.ok ? "" : " is-bad"}`}>
+                          <span className="st-model-probe-mark">{it.ok ? "✓" : "✕"}</span>
+                          <span className="st-model-probe-src">{it.src}</span>
+                          <span className="st-model-probe-out">{it.out || it.note}</span>
+                        </div>
+                      ))}
+                      <div className="st-model-probe-reason">{importResult.reason}</div>
+                      {!importResult.ok && (
+                        <div className="st-model-probe-risk">
+                          强制启用的后果：可能"翻完还是原文"、可能中途失败，导出/翻译结果需自己复核；该模型不会出现在推荐位。
+                          一次都没通过、或者根本不是指令模型的，即使强制启用也基本不能用。
+                          <button type="button" onClick={() => void importModel(true)} disabled={modelBusy || importProbing}>
+                            我知道风险，强制启用
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+                <div className="st-glossary">
+                  <div className="st-glossary-body">
+                    <div className="st-glossary-head">
+                      <span className="st-glossary-name">翻译术语表</span>
+                      <span className="st-glossary-badge">
+                        {glossary ? `${glossary.lines} 条` : "读取中"}
+                      </span>
+                    </div>
+                    <div className="st-glossary-path" title={glossary?.path ?? ""}>
+                      {glossary?.path ?? "正在定位文件…"}
+                    </div>
+                  </div>
+                  <div className="st-glossary-actions">
+                    <button type="button" className="ghost" onClick={() => void openGlossary()}>
+                      打开文件
+                    </button>
+                    <button type="button" className="ghost" onClick={() => void reloadGlossary()}>
+                      重新加载
+                    </button>
+                    <button type="button" className="ghost" onClick={() => void resetGlossary()}>
+                      恢复默认
+                    </button>
+                  </div>
+                </div>
+              </div>
             </div>
-          )}
+          </div>
         </SettingSection>
+
 
 
         {/* 快捷键 */}
-        <SettingSection id="st-shortcuts" active={activeSection === "st-shortcuts"} title="快捷键" desc="截图、唤出剪贴板、打开资料夹与信息卡片的全局按键。每行左侧开关关闭后该组合不再被拦截。">
-          <GroupTitle>{"全局快捷键"}</GroupTitle>
+<SettingSection
+          id="blk-shortcuts"
+          active={activeSection === "sec-keys"}
+          title="快捷键"
+        >
+          <div className="st-block">
+            <div className="st-block-head">
+              <h3>主要功能</h3>
+            </div>
+            <div className="st-block-body">
           <KeycapRow
             keys={shotKey.split("+")}
             recording={recording === "shot"}
@@ -2415,21 +3071,21 @@ export default function SettingsPage() {
             onToggle={(v) => toggleHotkey("pin", v)}
             onBlocked={() => push("贴图快捷键已关闭，先打开左侧开关", "err")}
             onStartRecord={() => setRecording("pin")}
-            onReset={() => savePinShortcut("Ctrl+O")}
-          />
-          <p className="st-shortcut-hint">
-            {"一个键双向切换：第一次按把桌面上的全部贴图收起来（位置、缩放、标注都保留），再按一次原样放回。关闭开关后 Ctrl+O 交还前台程序。"}
-          </p>
-          {/* Alt+1 ~ Alt+0：总开关 + 10 个可改键的键位，行样式与上方快捷键一致 */}
-          <SettingRow
-            label="Alt+1 ~ Alt+0 快速粘贴"
-            sub="直接把剪贴板历史第 1–10 条粘贴到当前窗口（Alt+0 是第 10 条）。顺序按当前列表算（含搜索与筛选），用掉某条不会改变历史顺序、也不会新增记录；停留在资料夹时同样作用于剪贴板历史。"
-            className="st-row-altpaste"
-          >
-            <div className="st-kbd-line">
+                onReset={() => savePinShortcut("Ctrl+O")}
+              />
+            </div>
+          </div>
+          <div className="st-block st-altpaste-block">
+            <div className="st-block-head st-altpaste-head">
+              <h3>Alt+1 ~ Alt+0 快速粘贴</h3>
+              <div className="st-altpaste-toolbar">
+            <div
+              className="st-altpaste-master"
+              title="把剪贴板历史第 1–10 条直接粘贴到当前窗口（Alt+0 是第 10 条）。开启后会抢占其他软件的 Alt+数字，全屏应用（游戏、全屏视频）运行时自动暂停。"
+            >
               <button
                 type="button"
-                className={`switch${hkOn.altpaste ? " on" : ""} st-kbd-switch`}
+                className={`switch${hkOn.altpaste ? " on" : ""}`}
                 aria-pressed={hkOn.altpaste}
                 aria-label="快速粘贴总开关"
                 title={
@@ -2441,295 +3097,209 @@ export default function SettingsPage() {
               >
                 <i />
               </button>
-              <button
-                type="button"
-                className="st-shortcut-reset"
-                onClick={resetAltKeys}
-                disabled={!hkOn.altpaste}
-              >
-                {"恢复默认"}
-              </button>
             </div>
-          </SettingRow>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm st-altpaste-reset-all"
+              disabled={!hkOn.altpaste || !hasCustomAlt}
+              title="一次性把 10 个键位恢复为 Alt+1…Alt+9、Alt+0"
+              onClick={resetAllAltKeys}
+            >
+              全部恢复默认
+            </button>
+          </div>
+            </div>
+            <div className="st-block-body">
           <div
             className={`st-altpaste${hkOn.altpaste ? "" : " is-off"}`}
             aria-label="快速粘贴键位"
           >
             {altKeys.map((k, i) => (
-              <button
-                type="button"
+              <div
                 key={i}
                 className={`st-altpaste-item${recording === `alt${i}` ? " recording" : ""}${k ? "" : " off"}`}
-                title={
-                  k
-                    ? `${k} · 点击改键；录制时按 Backspace 可停用该位`
-                    : "未设置，点击添加按键"
-                }
-                onClick={() => setRecording(`alt${i}`)}
               >
-                {recording === `alt${i}` ? (
-                  <span className="st-kbd">按下按键…</span>
-                ) : k ? (
-                  k.split("+").map((part) => (
-                    <span className="st-kbd" key={part}>
-                      {part}
-                    </span>
-                  ))
-                ) : (
-                  <span className="st-kbd">未设置</span>
-                )}
-                <span className="st-altpaste-desc">第 {i + 1} 条</span>
-              </button>
+                <button
+                  type="button"
+                  className="st-altpaste-key"
+                  title={
+                    k
+                      ? `${k} · 点击改键；录制时按 Backspace 可停用该位`
+                      : "未设置，点击添加按键"
+                  }
+                  onClick={() => setRecording(`alt${i}`)}
+                >
+                  {recording === `alt${i}` ? (
+                    <span className="st-kbd">按下按键…</span>
+                  ) : k ? (
+                    k.split("+").map((part) => (
+                      <span className="st-kbd" key={part}>
+                        {part}
+                      </span>
+                    ))
+                  ) : (
+                    <span className="st-kbd">未设置</span>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  className="st-altpaste-reset"
+                  title={`第 ${i + 1} 条恢复默认 ${DEFAULT_ALT_KEYS[i]}`}
+                  disabled={!hkOn.altpaste}
+                  onClick={() => resetAltKey(i)}
+                >
+                  恢复默认
+                </button>
+              </div>
             ))}
           </div>
-          <p className="st-shortcut-hint">
-            {"默认关闭。开启后在整个系统生效，会抢占其他软件（如 Photoshop、部分 IDE）的 Alt+数字；检测到全屏应用（游戏、全屏视频）运行时自动暂停，按键交还前台程序。窗口开着时按下快捷键，会先把焦点还给进入 InfoCard 之前的窗口再粘贴。"}
-          </p>
-          {!hkOn.shot && !settings.winv_takeover && !hkOn.stash && !hkOn.card && !hkOn.cardwide && !hkOn.altpaste ? (
+            </div>
+          </div>
+                    {!hkOn.shot && !settings.winv_takeover && !hkOn.stash && !hkOn.card && !hkOn.cardwide && !hkOn.altpaste ? (
             <p className="st-shortcut-hint">全部快捷键已关闭，只能从主界面按钮或托盘菜单进入各功能。</p>
           ) : null}
-          <GroupTitle>{"贴图"}</GroupTitle>
-          <Toggle
-            label="贴图吸附窗口边缘"
-            sub="拖动贴图时，靠近屏幕边缘、其他窗口或别的贴图 12px 内自动吸齐；按住 Alt 可临时关闭吸附"
-            value={settings.pin_snap_enabled !== false}
-            onChange={(v) => {
-              setSettings((s) => ({ ...s, pin_snap_enabled: v }));
-              void api
-                .setPinSnapEnabled(v)
-                .then(() => push(v ? "贴图吸附已开启" : "贴图吸附已关闭", "ok"))
-                .catch((e) => {
-                  setSettings((s) => ({ ...s, pin_snap_enabled: !v }));
-                  push(String(e), "err");
-                });
-            }}
-          />
         </SettingSection>
 
-        {/* 数据目录 */}
-        <SettingSection id="st-data" active={activeSection === "st-data"} title="数据目录" desc="数据库、图片、索引与日志的存放位置。">
-          <GroupTitle>{"存储位置"}</GroupTitle>
-          <SettingRow
-            label="当前数据目录"
-            sub="数据库、图片、索引、日志、WebView 配置都保存在这里；不使用 %APPDATA%"
-            stack
-          >
-            <div className="st-data-root" title={dataRoot}>{dataRoot || "读取中…"}</div>
-          </SettingRow>
-          <ActionRow label="目录操作">
-            <button className="btn btn-secondary" onClick={() => void chooseDataRoot()}>
-              自定义目录…
-            </button>
-            <button className="btn btn-secondary" onClick={() => void resetDataRoot()}>
-              恢复安装根 data
-            </button>
-          </ActionRow>
-        </SettingSection>
-
-
-        {/* 维护 */}
-        <SettingSection id="st-maintenance" active={activeSection === "st-maintenance"} title="维护" desc="备份、索引重建、图标修复与数据清理。">
-          <GroupTitle>{"备份"}</GroupTitle>
-          <ActionRow
-            label="数据备份"
-            sub="导出为单个 JSON（可勾选记录 / 卡片 / 水印 / 背景 / 资料夹）；导入为合并模式，只增不删"
-          >
-            <button className="btn btn-secondary" disabled={busy} onClick={() => {
-              setBackupPanelOpen((v) => {
-                if (!v) {
-                  setBackupStatsLoading(true);
-                  void api.getBackupStats().then(setBackupStats).catch(() => setBackupStats(null))
-                    .finally(() => setBackupStatsLoading(false));
-                }
-                return !v;
-              });
-            }}>
-              <Download size={13} />
-              {"导出备份"}
-            </button>
-            <label className="btn btn-secondary st-wm-upload">
-              <Upload size={13} />
-              {"导入备份"}
-              <input
-                type="file"
-                accept="application/json,.json"
-                hidden
-                onChange={(e) => {
-                  const f = e.target.files?.[0];
-                  e.currentTarget.value = "";
-                  if (f) void doImportBackup(f);
-                }}
-              />
-            </label>
-          </ActionRow>
-          {backupPanelOpen && (
-            <div className="st-backup-panel">
-              <div className="st-backup-panel-title">选择要导出的内容（默认全选）</div>
-              {backupStatsLoading && <div className="st-backup-stats-loading">统计中…</div>}
-              {([
-                ["entries", "剪贴板记录（含富文本插图）", "entries"],
-                ["cards", "信息卡片", "cards"],
-                ["watermarks", "水印（文字与图片，含元数据）", "watermarks"],
-                ["background", "背景图（自定义图库，可多张）", "background"],
-                ["stash", "资料夹（条目 + 顺序/星标/排版）", "stash"],
-              ] as const).map(([key, label, statKey]) => {
-                const stat = backupStats?.[statKey];
-                return (
-                  <div key={key} className="st-backup-option-wrap">
-                    <label className="st-backup-option">
-                      <input
-                        type="checkbox"
-                        checked={backupOptions[key]}
-                        onChange={(e) => setBackupOptions((o) => ({ ...o, [key]: e.target.checked }))}
-                      />
-                      <span className="st-backup-option-label">{label}</span>
-                      {stat && (
-                        <span className="st-backup-option-stat">
-                          {stat.count} {key === "entries" ? "条" : key === "background" ? "张" : "个"} · {formatBytesApprox(stat.bytes)}
-                        </span>
-                      )}
-                    </label>
-                    {stat && stat.parts.length > 1 && stat.count > 0 && (
-                      <div className="st-backup-option-parts">
-                        {stat.parts.map((p) => (
-                          <span key={p.key}>{p.label} {p.count} · {formatBytes(p.bytes).text}</span>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-              {backupStats && (
-                <div className="st-backup-total">
-                  已选 {Object.values(backupOptions).filter(Boolean).length} 项，预计约{" "}
-                  {formatBytes(
-                    (backupOptions.entries ? backupStats.entries.bytes : 0)
-                    + (backupOptions.cards ? backupStats.cards.bytes : 0)
-                    + (backupOptions.watermarks ? backupStats.watermarks.bytes : 0)
-                    + (backupOptions.background ? backupStats.background.bytes : 0)
-                    + (backupOptions.stash ? backupStats.stash.bytes : 0)
-                  ).text}
-                </div>
-              )}
-              {backupStats && (
-                (backupOptions.entries ? backupStats.entries.bytes : 0)
-                + (backupOptions.cards ? backupStats.cards.bytes : 0)
-                + (backupOptions.watermarks ? backupStats.watermarks.bytes : 0)
-                + (backupOptions.background ? backupStats.background.bytes : 0)
-                + (backupOptions.stash ? backupStats.stash.bytes : 0) > 64 * 1024 * 1024
-              ) && <div className="st-backup-bigwarn">备份较大，导出可能需要一点时间。</div>}
-              {backupProgress && (
-                <div className="st-backup-progress">
-                  <div className="st-backup-progress-bar">
-                    <div className="st-backup-progress-fill" style={{ width: `${backupProgress.percent}%` }} />
-                  </div>
-                  <div className="st-backup-progress-label">
-                    {backupProgress.message ?? (backupProgress.phase === "start" ? "准备中…" : `导出中 ${backupProgress.percent}%`)}
-                  </div>
-                </div>
-              )}
-              <div className="st-backup-actions">
-                <button className="btn btn-primary" disabled={busy} onClick={() => void doExportBackup()}>
-                  开始导出
+        {/* 数据目录与日志目录 */}
+        <SettingSection
+          id="blk-data"
+          active={activeSection === "sec-data"}
+          title="数据与日志"
+        >
+          <div className="st-block">
+            <div className="st-block-head">
+              <h3>存储路径</h3>
+            </div>
+            <div className="st-block-body">
+          <div className="st-data-paths">
+            <div className="st-data-path-row">
+              <span className="st-data-path-label">数据目录（剪贴板 · 信息卡片 · 资料夹）</span>
+              <div className="st-data-path-controls">
+                <div className="st-data-root" title={dataRoot}>{dataRoot || "读取中…"}</div>
+                <button
+                  className="btn btn-secondary btn-sm"
+                  disabled={!dataRoot}
+                  onClick={() => void api.openDir(dataRoot).catch((e) => push(String(e), "err"))}
+                  title="在资源管理器中打开数据目录"
+                >
+                  <FolderOpen size={13} />
+                  {"打开"}
                 </button>
-                {busy && (
-                  <button className="btn btn-secondary" onClick={() => void api.cancelBackup()}>
-                    取消导出
-                  </button>
-                )}
+                <button className="btn btn-secondary btn-sm" onClick={() => void chooseDataRoot()}>修改路径</button>
+                <button className="btn btn-secondary btn-sm" onClick={() => void resetDataRoot()}>恢复默认路径</button>
+                <button
+                  className="btn btn-primary btn-sm"
+                  disabled={busy}
+                  onClick={() => {
+                    setBackupPanelOpen(true);
+                    setBackupStatsLoading(true);
+                    void api.getBackupStats().then(setBackupStats).catch(() => setBackupStats(null))
+                      .finally(() => setBackupStatsLoading(false));
+                  }}
+                >
+                  <Download size={13} />
+                  {"导出"}
+                </button>
+                <label className="btn btn-secondary btn-sm st-wm-upload" title="导入备份">
+                  <Upload size={13} />
+                  {"导入"}
+                  <input
+                    type="file"
+                    accept="application/json,.json"
+                    hidden
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      e.currentTarget.value = "";
+                      if (f) void doImportBackup(f);
+                    }}
+                  />
+                </label>
               </div>
             </div>
-          )}
-          <div className="st-backup-note">
-            <div><strong>备份内容</strong>（导出时可勾选）：剪贴板记录（含富文本插图）、信息卡片、水印（文字与图片）、背景图、资料夹（含顺序/星标/排版状态）。</div>
-            <div><strong>不包含</strong>：偏好设置与快捷键。</div>
-            <div><strong>注意</strong>：敏感内容（令牌、密码等）只在本应用内打码显示，数据库与备份文件<strong>都是明文</strong>，资料夹里可能存密码、证件照，请勿上传公共网盘或转发他人。</div>
-            <div><strong>导入为合并模式</strong>：只增不删；同名信息卡片以备份版本覆盖，背景图追加到图库并设为当前，不删除已有背景。</div>
-            {lastExportAt ? (
-              <div className="st-backup-last">上次导出：{new Date(lastExportAt).toLocaleString("zh-CN")}</div>
-            ) : (
-              <div className="st-backup-last st-backup-warn">尚未导出过备份，建议尽快导出一份。</div>
-            )}
+            <div className="st-data-path-row">
+              <span className="st-data-path-label">日志目录</span>
+              <div className="st-data-path-controls">
+                <div className="st-data-root" title={logDir}>{logDir || "读取中…"}</div>
+                <button
+                  className="btn btn-secondary btn-sm"
+                  disabled={!logDir}
+                  onClick={() => void api.openDir(logDir).catch((e) => push(String(e), "err"))}
+                  title="在资源管理器中打开日志目录"
+                >
+                  <FolderOpen size={13} />
+                  {"打开"}
+                </button>
+                <button className="btn btn-danger btn-sm" onClick={() => setConfirmClearLogs(true)}>清空</button>
+              </div>
+            </div>
           </div>
-          <GroupTitle>{"索引与图标"}</GroupTitle>
-          <ActionRow
-            label="索引与分类"
-            sub="内容大改或类型判定有更新时执行；耗时随记录量增长"
-          >
-            <button className="btn btn-secondary" disabled={busy} onClick={() => void rebuild()}>
-              <RefreshCw size={13} />
-              {t("rebuild")}
-            </button>
-            <button className="btn btn-secondary" disabled={busy} onClick={() => void reclassify()}>
-              <ListRestart size={13} />
-              {"重新分类历史条目"}
-            </button>
-          </ActionRow>
-          <ActionRow
-            label="桌面/任务栏图标"
-            sub="切换主题色后同步快捷方式图标；图标缓存没刷新时可手动修复"
-          >
-            <button
-              className="btn btn-secondary"
-              disabled={busy}
-              onClick={() => {
-                void api
-                  .setAppIcon(palette, true)
-                  .then(() => push("桌面/任务栏图标已刷新", "ok"))
-                  .catch((e) => push(String(e), "err"));
-              }}
-            >
-              <RefreshCw size={13} />
-              {"修复桌面/任务栏图标"}
-            </button>
-          </ActionRow>
-          <GroupTitle>{"危险操作"}</GroupTitle>
-          <ActionRow
-            label="OCR 缓存"
-            sub={
-              ocrStats
-                ? `本地识别结果缓存：${ocrStats.entries} 条 · ${formatBytes(ocrStats.sourceBytes).text}。缓存用来让同一张图二次识别秒出结果，删掉不影响功能，只是下次要重新识别。`
-                : "统计本地识别结果缓存占用的空间（读取中…）"
-            }
-          >
-            <button
-              className="btn btn-secondary"
-              disabled={busy}
-              onClick={() => {
-                void api.ocrCacheClear()
-                  .then(() => {
-                    push("OCR 缓存已清空", "ok");
-                    // 清完立刻重算一次，统计行不给用户留旧数字
-                    return refreshOcrStats();
-                  })
-                  .catch((e) => push(String(e), "err"));
-              }}
-            >
-              <Trash2 size={13} />
-              {"清理 OCR 缓存"}
-            </button>
-          </ActionRow>
-          <DangerRow
-            label="清空数据"
-            sub="删除全部剪贴板记录并清空 OCR 缓存（不可恢复）"
-            disabled={busy}
-            onConfirm={() => setConfirmClear(true)}
-            icon={<Eraser size={13} />}
-          />
-          <GroupTitle>{"操作日志"}</GroupTitle>
-          <ActionRow
-            label="运行记录"
-            sub="记录剪贴板入库、删除、清空、备份与各类设置操作；仅保存类型、来源与短摘要，敏感内容打码"
-          >
-            <button className="btn btn-secondary" disabled={logsLoading} onClick={() => void loadLogs()}>
-              <RefreshCw size={13} />
-              {"刷新日志"}
-            </button>
-            <button className="btn btn-danger" disabled={logsLoading} onClick={() => setConfirmClearLogs(true)}>
-              <Trash2 size={13} />
-              {"清空日志"}
-            </button>
-          </ActionRow>
+            </div>
+          </div>
+        </SettingSection>
+
+        {/* 维护 */}
+        <SettingSection
+          id="blk-maintenance"
+          active={activeSection === "sec-data"}
+          title="维护"
+        >
+          <div className="st-block">
+            <div className="st-block-head st-clear-head">
+              <h3>清空数据</h3>
+              <div className="st-clear-head-actions">
+                <button
+                  className="btn btn-danger btn-sm"
+                  disabled={busy || !Object.values(clearParts).some(Boolean)}
+                  onClick={() => setConfirmSelectedClear(true)}
+                >
+                  <Eraser size={13} />
+                  {"一键清空"}
+                </button>
+              </div>
+            </div>
+            <div className="st-block-body">
+          <div className="st-clear-panel">
+            <div className="st-clear-panel-title">选择要清空的数据</div>
+            <div className="st-clear-options">
+              {(Object.keys(CLEAR_PART_LABEL) as Array<keyof typeof CLEAR_PART_LABEL>).map((k) => {
+                const count = k === "entries" ? backupStats?.entries.count
+                  : k === "cards" ? backupStats?.cards.count
+                  : k === "stash" ? backupStats?.stash.count
+                  : k === "logs" ? logs.length
+                  : ocrStats?.entries;
+                const unit = k === "cards" || k === "stash" ? "个" : "条";
+                return (
+                  <button
+                    type="button"
+                    className={`st-clear-option${clearParts[k] ? " is-selected" : ""}`}
+                    key={k}
+                    aria-pressed={clearParts[k]}
+                    onClick={() => setClearParts((prev) => ({ ...prev, [k]: !prev[k] }))}
+                  >
+                    <span>{CLEAR_PART_LABEL[k]}</span>
+                    {count != null ? <em>{count} {unit}</em> : null}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+            </div>
+          </div>
+          <div className="st-block">
+            <div className="st-block-head st-log-head">
+              <h3>运行日志</h3>
+              <div className="st-data-log-actions">
+                <button className="btn btn-secondary btn-sm" disabled={logsLoading} onClick={() => void loadLogs()}>
+                  <RefreshCw size={13} />
+                  {"刷新日志"}
+                </button>
+                <button className="btn btn-danger btn-sm" disabled={logsLoading} onClick={() => setConfirmClearLogs(true)}>
+                  <Trash2 size={13} />
+                  {"清空日志"}
+                </button>
+              </div>
+            </div>
+            <div className="st-block-body">
           {logsError && <div className="st-log-error">{"日志读取失败：" + logsError}</div>}
           <div className="st-log-list" role="log">
             {logsLoading && logs.length === 0 ? (
@@ -2742,71 +3312,248 @@ export default function SettingsPage() {
                   <span className="st-log-ts">{l.ts}</span>
                   <span className={`st-log-level ${l.level}`}>{l.level === "error" ? "错误" : "信息"}</span>
                   <span className="st-log-action">{l.action}</span>
-                  <span className="st-log-detail">{l.detail}</span>
+                  <span className="st-log-detail" title={l.detail}>{l.detail}</span>
                 </div>
               ))
             )}
           </div>
+            </div>
+          </div>
         </SettingSection>
 
         {/* 关于 */}
-        <SettingSection id="st-about" active={activeSection === "st-about"} title="关于" desc="版本、作者与项目信息。">
-          <GroupTitle>{"信息"}</GroupTitle>
-          <SettingRow label="使用说明" sub="按当前版本功能编写，浏览器打开，可离线查看或转发">
-            <button
-              className="btn btn-secondary"
-              onClick={() => {
-                void api.openManual().catch((e) => push(String(e), "err"));
-              }}
-            >
-              <FileText size={13} />
-              {"打开使用说明"}
-            </button>
-          </SettingRow>
-          <SettingRow label="官网" sub="在线介绍页，含下载地址与版本说明">
-            <button
-              className="btn btn-secondary"
-              style={{ whiteSpace: "nowrap" }}
-              onClick={() => {
-                void api
-                  .openUrl("https://cywl01.github.io/infocard.html")
-                  .catch((e) => push(String(e), "err"));
-              }}
-            >
-              <ExternalLink size={13} />
-              {"cywl01.github.io/infocard"}
-            </button>
-          </SettingRow>
-          <SettingRow label="作者" sub="CYWL01 · InfoCard 的设计与开发">
-            <button
-              className="btn btn-secondary"
-              onClick={() => {
-                void api.openUrl("https://github.com/CYWL01").catch((e) => push(String(e), "err"));
-              }}
-            >
-              <Github size={13} />
-              {"CYWL01 · GitHub"}
-            </button>
-          </SettingRow>
-          <SettingRow label="GitHub 仓库" sub="查看源码、更新日志与问题反馈">
-            <button
-              className="btn btn-secondary"
-              onClick={() => {
-                void api.openUrl("https://github.com/CYWL01/InfoCard").catch((e) => push(String(e), "err"));
-              }}
-            >
-              <Github size={13} />
-              {"GitHub 仓库"}
-            </button>
-          </SettingRow>
-          <SettingRow label="版本" sub="InfoCard · 本地优先的剪贴板与信息卡片工具">
-            <span className="st-about-version">v2.1.0</span>
-          </SettingRow>
-        </SettingSection>
+        <SettingSection
+          id="blk-about"
+          active={activeSection === "sec-about"}
+          title="关于"
+        >
+          <div className="st-about-hero">
+            <div className="st-about-hero-main">
+              <BrandMark size={46} className="st-about-brand" />
+              <div className="st-about-hero-text">
+                <div className="st-about-title-row">
+                  <h2>InfoCard</h2>
+                  <span className="st-about-ver-pill">v2.1.0</span>
+                  <span
+                    className={`st-update-tag ${
+                      updateState.state === "error"
+                        ? "is-error"
+                        : updateState.state === "newer"
+                          ? "is-newer"
+                          : "is-latest"
+                    }`}
+                  >
+                    {updateState.state === "checking"
+                      ? "检查中…"
+                      : updateState.state === "error"
+                        ? "检查失败"
+                        : updateState.state === "newer"
+                          ? "有新版本"
+                          : "已是最新"}
+                  </span>
+                </div>
+                <p className="st-about-tagline">
+                  {"本地优先的 Windows 效率套件：剪贴板 · 截图标注 · 贴图 · 信息卡片"}
+                </p>
+              </div>
             </div>
+            <div className="st-about-hero-actions">
+              <button
+                className="btn btn-primary btn-sm"
+                disabled={updateState.state === "checking"}
+                onClick={() => void checkUpdate()}
+              >
+                <RefreshCw size={13} />
+                {updateState.state === "checking" ? "检查中…" : "检查更新"}
+              </button>
+              <button
+                className="btn btn-secondary btn-sm"
+                onClick={() => {
+                  void api.openManual().catch((e) => push(String(e), "err"));
+                }}
+              >
+                <FileText size={13} />
+                {"使用说明"}
+              </button>
+            </div>
+            {(updateState.state === "newer" || updateState.state === "error") && (
+              <div className={`st-about-status${updateState.state === "error" ? " is-error" : ""}`}>
+                <span className="st-about-status-text">
+                  {updateState.state === "error"
+                    ? `检查更新失败：${updateState.message ?? "未知原因"}（GitHub 访问可能需要自备代理或加速环境）`
+                    : `发现新版本 ${updateState.version ?? ""}`}
+                </span>
+                {updateState.state === "newer" && updateState.url ? (
+                  <button
+                    className="btn btn-primary btn-sm"
+                    onClick={() => void api.openUrl(updateState.url!).catch((e) => push(String(e), "err"))}
+                  >
+                    <ExternalLink size={13} />
+                    {"打开 Release 页"}
+                  </button>
+                ) : null}
+              </div>
+            )}
+            <div className="st-net-note st-about-net-note">
+              <Info size={13} />
+              <span>
+                检查更新与 GitHub 链接依赖 GitHub 服务；部分网络环境下可能需要自备代理或加速工具。若自动检查失败，可手动打开 GitHub Releases 查看最新版本与下载方式。
+              </span>
+              <button
+                type="button"
+                className="st-text-link"
+                onClick={() => void api.openUrl(APP_RELEASES_URL).catch((e) => push(String(e), "err"))}
+              >
+                <ExternalLink size={13} />
+                手动打开发布页
+              </button>
+            </div>
+          </div>
+          <div className="st-block">
+            <div className="st-block-head">
+              <h3>相关链接</h3>
+            </div>
+            <div className="st-block-body">
+              <div className="st-about-link-list">
+                <button
+                  type="button"
+                  className="st-about-link-row"
+                  aria-label="打开官网"
+                  onClick={() => {
+                    void api.openUrl("https://cywl01.github.io/infocard.html").catch((e) => push(String(e), "err"));
+                  }}
+                >
+                  <span className="st-about-link-icon"><Globe size={18} /></span>
+                  <span className="st-about-link-text">
+                    <span className="st-about-link-label">官网</span>
+                    <span className="st-about-link-value">cywl01.github.io/infocard</span>
+                  </span>
+                  <ExternalLink size={15} className="st-about-link-arrow" />
+                </button>
+                <button
+                  type="button"
+                  className="st-about-link-row"
+                  aria-label="打开作者主页"
+                  onClick={() => {
+                    void api.openUrl("https://github.com/CYWL01").catch((e) => push(String(e), "err"));
+                  }}
+                >
+                  <span className="st-about-link-icon"><User size={18} /></span>
+                  <span className="st-about-link-text">
+                    <span className="st-about-link-label">作者</span>
+                    <span className="st-about-link-value">CYWL01</span>
+                  </span>
+                  <ExternalLink size={15} className="st-about-link-arrow" />
+                </button>
+                <button
+                  type="button"
+                  className="st-about-link-row"
+                  aria-label="打开 GitHub 仓库"
+                  onClick={() => {
+                    void api.openUrl("https://github.com/CYWL01/InfoCard").catch((e) => push(String(e), "err"));
+                  }}
+                >
+                  <span className="st-about-link-icon"><Github size={18} /></span>
+                  <span className="st-about-link-text">
+                    <span className="st-about-link-label">GitHub 仓库</span>
+                    <span className="st-about-link-value">CYWL01/infocard</span>
+                  </span>
+                  <ExternalLink size={15} className="st-about-link-arrow" />
+                </button>
+              </div>
+            </div>
+          </div>
+        </SettingSection>
+
+        </div>
           </div>
         </main>
       </div>
+
+      <Modal
+        open={limitsFor !== null}
+        title={
+          limitsFor === "ocr"
+            ? "截图文字识别 · 能做什么，做不到什么"
+            : limitsFor === "stash"
+              ? "资料夹智能整理 · 能做什么，做不到什么"
+              : "翻译 · 能做什么，做不到什么"
+        }
+        onClose={() => setLimitsFor(null)}
+        footer={
+          <button className="btn btn-secondary" onClick={() => setLimitsFor(null)}>
+            关闭
+          </button>
+        }
+      >
+        {limitsFor === "ocr" ? (
+<div className="st-trans-notes">
+            <p>
+              <b>能做什么</b>
+            </p>
+            <ul>
+              <li>截图、贴图、剪贴板图片、资料夹图片四类来源都能识别，结果可直接进编辑器排版、翻译或复制。</li>
+              <li>普通段落按行还原；表格转成 Markdown 表格，行列与表头保留。</li>
+              <li>公式、手写、图文混排尽量按原结构输出；中英混排不用指定语言。</li>
+            </ul>
+            <p>
+              <b>做不到什么</b>
+            </p>
+            <ul>
+              <li>靠视觉模型认字，小字、低分辨率、强噪点、艺术字的准确率会明显下降。</li>
+              <li>合并单元格多、层级复杂的表格可能与原版对不上；图表里的数值不会被读出来。</li>
+              <li>不保证逐字正确，密钥、卡号、公式这类关键内容请对照原图核对。</li>
+            </ul>
+          </div>
+        ) : null}
+        {limitsFor === "stash" ? (
+<div className="st-trans-notes">
+            <p>
+              <b>能做什么</b>
+            </p>
+            <ul>
+              <li>把一大段粘进来的内容（微信联系人、地址、清单、会议纪要……）拆成字段、条目或要点，按版式排好再存进资料区。</li>
+              <li>存好之后可按分组、类型、日期检索。</li>
+            </ul>
+            <p>
+              <b>做不到什么</b>
+            </p>
+            <ul>
+              <li>依赖原文本身的结构；图片要先 OCR 再整理，直接丢截图进去效果差。</li>
+              <li>长文本分块处理，跨块的信息关联较弱；专业领域的判断不做担保。</li>
+            </ul>
+          </div>
+        ) : null}
+        {limitsFor === "trans" ? (
+<div className="st-trans-notes">
+            <p>
+              <b>能做什么</b>
+            </p>
+            <ul>
+              <li>中英双向互译（中文→英文、英文→中文），默认自动判断方向，也可手动指定。</li>
+              <li>
+                <b>格式原样保留</b>：翻译只换成文字，表格的行列、合并单元格、列宽表头，列表层级、标题级别、粗体与链接都不动；
+                翻完的表格还是可编辑的表格。
+              </li>
+              <li>长文本按块翻译，某块失败只保留该块原文并标注数量，可单独重翻，已译好的部分不重跑。</li>
+              <li>截图 / 图片先本地 OCR 再翻译（翻的是图里的文字，图片文件名与路径不动）；剪贴板条目、资料卡片右键即可翻译。</li>
+            </ul>
+            <p>
+              <b>做不到什么</b>
+            </p>
+            <ul>
+              <li>只有 2B 参数的小模型，属「本地机翻」，不追求出版级质量，别当专业译者的替代品。</li>
+              <li>合同、专利、医学、法律等正式文本请务必人工复核后再使用。</li>
+              <li>术语靠「翻译术语表」统一，没登记的专有名词仍可能前后叫法不同。</li>
+              <li>除中英外的其他语种属实验性能力，可能出现乱译、漏译或原样返回。</li>
+              <li>结果仅供参考，代码、命令、专有名词请核对原文。</li>
+            </ul>
+            <p className="st-trans-privacy">
+              所有翻译都在本机完成：不联网、不上传内容、不留存译文到云端。模型状态见「打开模型中心」。
+            </p>
+          </div>
+        ) : null}
+      </Modal>
 
       <Modal
         open={customOpen}
@@ -2834,11 +3581,10 @@ export default function SettingsPage() {
             ["secondary", "次强调色", "外发光、次标签、Toast 图标"],
             ["text", "文字色", "标题、正文、字段值"],
           ].map(([key, label, desc]) => (
-            <label className="st-custom-color-row" key={key}>
+            <label className="st-custom-color-row" key={key} title={desc}>
               <span className="st-color-preview" style={{ background: (customDraft as any)[key] }} />
               <span className="st-row-main">
                 <span className="st-row-label">{label}</span>
-                <span className="st-row-sub">{desc}</span>
               </span>
               <input
                 type="color"
@@ -2869,12 +3615,133 @@ export default function SettingsPage() {
               {t("cancel")}
             </button>
             <button className="btn btn-danger" disabled={busy} onClick={() => void clearAll()}>
-              {t("confirm")}
+              {"清空全部记录"}
             </button>
           </>
         }
       >
-        <p style={{ fontSize: 13, color: "var(--text-2)" }}>{t("clearConfirm")}</p>
+        <p style={{ fontSize: 13, color: "var(--text-2)", lineHeight: 1.7 }}>
+          {"会清空：全部剪贴板记录、信息卡片、资料夹条目与 OCR 识别缓存，数据库和图片文件一并删除，无法恢复。偏好设置、水印资源与背景图不受影响。"}
+        </p>
+      </Modal>
+
+      <Modal
+        open={confirmSelectedClear}
+        title={"一键清空"}
+        onClose={() => setConfirmSelectedClear(false)}
+        footer={
+          <>
+            <button className="btn btn-secondary" onClick={() => setConfirmSelectedClear(false)}>
+              {t("cancel")}
+            </button>
+            <button className="btn btn-danger" disabled={busy} onClick={() => void runSelectedClear()}>
+              {"确认清空"}
+            </button>
+          </>
+        }
+      >
+        <p style={{ fontSize: 13, color: "var(--text-2)", lineHeight: 1.7 }}>
+          {`将清空已勾选的：${(Object.keys(clearParts) as Array<keyof typeof clearParts>).filter((k) => clearParts[k]).map((k) => CLEAR_PART_LABEL[k]).join("、") || "（未勾选）"}。此操作不可恢复。`}
+        </p>
+      </Modal>
+
+      <Modal
+        open={backupPanelOpen}
+        title={"备份导出"}
+        wide
+        esc
+        onClose={() => setBackupPanelOpen(false)}
+        footer={
+          <>
+            <button className="btn btn-secondary" onClick={() => setBackupPanelOpen(false)}>
+              {t("cancel")}
+            </button>
+            {busy ? (
+              <button className="btn btn-secondary" onClick={() => void api.cancelBackup()}>
+                取消导出
+              </button>
+            ) : (
+              <button className="btn btn-primary" onClick={() => void doExportBackup()}>
+                开始导出
+              </button>
+            )}
+          </>
+        }
+      >
+        <div className="st-export-panel">
+          <div className="st-export-panel-title">选择要导出的内容（默认全选）</div>
+          {backupStatsLoading ? (
+            <div className="st-backup-stats-loading">统计中…</div>
+          ) : (
+            <div className="st-export-options">
+              {([
+                ["entries", "剪贴板记录", "entries", "剪贴板历史记录，含富文本与插图"],
+                ["cards", "信息卡片", "cards", "已保存的信息卡片"],
+                ["watermarks", "水印", "watermarks", "水印资源，文本与图片，含元数据"],
+                ["background", "背景图", "background", "自定义背景图库，可多张"],
+                ["stash", "资料夹", "stash", "资料夹条目，含顺序 / 星标 / 排版状态"],
+              ] as const).map(([key, label, statKey, tip]) => {
+                const stat = backupStats?.[statKey];
+                const unit = key === "entries" ? "条" : key === "background" ? "张" : "个";
+                return (
+                  <button
+                    type="button"
+                    key={key}
+                    className={`st-export-option${backupOptions[key] ? " is-selected" : ""}`}
+                    aria-pressed={backupOptions[key]}
+                    title={tip}
+                    onClick={() =>
+                      setBackupOptions((o) => ({ ...o, [key]: !o[key] }))
+                    }
+                  >
+                    <span className="st-export-option-label">{label}</span>
+                    {stat ? (
+                      <span className="st-export-option-stat">
+                        {stat.count} {unit} · {formatBytesApprox(stat.bytes)}
+                      </span>
+                    ) : null}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+          {backupStats ? (
+            <div className="st-export-total">
+              已选 {Object.values(backupOptions).filter(Boolean).length} 项，预计约{" "}
+              {formatBytes(
+                (backupOptions.entries ? backupStats.entries.bytes : 0)
+                + (backupOptions.cards ? backupStats.cards.bytes : 0)
+                + (backupOptions.watermarks ? backupStats.watermarks.bytes : 0)
+                + (backupOptions.background ? backupStats.background.bytes : 0)
+                + (backupOptions.stash ? backupStats.stash.bytes : 0)
+              ).text}
+            </div>
+          ) : null}
+          {backupStats &&
+            (backupOptions.entries ? backupStats.entries.bytes : 0)
+              + (backupOptions.cards ? backupStats.cards.bytes : 0)
+              + (backupOptions.watermarks ? backupStats.watermarks.bytes : 0)
+              + (backupOptions.background ? backupStats.background.bytes : 0)
+              + (backupOptions.stash ? backupStats.stash.bytes : 0) > 64 * 1024 * 1024 ? (
+              <div className="st-backup-bigwarn">备份较大，导出可能需要一点时间。</div>
+            ) : null}
+          {backupProgress ? (
+            <div className="st-backup-progress">
+              <div className="st-backup-progress-bar">
+                <div className="st-backup-progress-fill" style={{ width: `${backupProgress.percent}%` }} />
+              </div>
+              <div className="st-backup-progress-label">
+                {backupProgress.message ??
+                  (backupProgress.phase === "start" ? "准备中…" : `导出中 ${backupProgress.percent}%`)}
+              </div>
+            </div>
+          ) : null}
+          {lastExportAt ? (
+            <div className="st-export-last">
+              上次导出：{new Date(lastExportAt).toLocaleString("zh-CN")}
+            </div>
+          ) : null}
+        </div>
       </Modal>
 
       <Modal
@@ -2894,7 +3761,7 @@ export default function SettingsPage() {
                 void clearLogs();
               }}
             >
-              {t("confirm")}
+              {"清空日志"}
             </button>
           </>
         }
@@ -2904,9 +3771,219 @@ export default function SettingsPage() {
         </p>
       </Modal>
 
+      <Modal
+        open={dlPanelId !== null}
+        title="下载与管理模型"
+        onClose={() => setDlPanelId(null)}
+        esc
+        footer={
+          <button className="btn btn-secondary" onClick={() => setDlPanelId(null)}>
+            关闭
+          </button>
+        }
+      >
+        <div className="st-dl-panel">
+          <div className="st-dl-panel-note">
+            管理全部本地文本模型：内置模型随安装包提供，可下载模型支持魔搭 ModelScope 与 HuggingFace 来源，保存到本机数据目录；关闭面板不会中断下载。
+          </div>
+          <div className="st-dl-guide">
+            <div className="st-dl-guide-title">模型选择要求</div>
+            <ul>
+              <li>文本模型同时承担「翻译」与「资料夹智能整理」；需要是 llama.cpp 可加载的 GGUF 指令/对话模型（带 chat template）。</li>
+              <li>清单只列出可选档位，不内置、不限制下载，是否使用由你按本机显存与内存自行决定；每个模型下方会按当前硬件动态显示「整卡运行 / GPU + CPU 混合 / 纯 CPU / 内存可能不足」。</li>
+              <li>拿不准时建议先用内置 2B 或「均衡」档；也可以直接导入本地 GGUF，应用会做结构校验与试译后再启用。</li>
+              <li>OCR 主模型与 mmproj 必须版本匹配；关闭本面板不会中断下载，重新打开可继续查看进度。</li>
+            </ul>
+          </div>
+          <div className="st-net-note">
+            <Info size={13} />
+            <span>
+              网络提示：魔搭 ModelScope 国内通常可直接下载；HuggingFace 来源与 GitHub 相关页面 / 更新检测在部分网络环境下可能需要自备代理或加速工具。下载失败可切换来源，或打开项目主页手动获取模型后通过本地导入 / 更换模型使用。
+            </span>
+          </div>
+          {diskFreeMb !== null && diskFreeMb > 0 && (
+            <div className="st-dl-disk">
+              模型目录所在磁盘剩余约 {formatMb(diskFreeMb)}；下载前会检查空间，只提示不阻止下载。
+            </div>
+          )}
+          {models.length === 0 ? (
+            <div className="st-dl-panel-empty">正在读取模型清单…</div>
+          ) : (
+            MODEL_TIERS.map((tier) => {
+              const list = models.filter((m) => m.tier === tier);
+              if (list.length === 0) return null;
+              return (
+                <div className="st-dl-tier-group" key={tier}>
+                  <div className="st-dl-tier-head">
+                    <span className={`st-dl-tier is-${tierSlug(tier)}`}>{tier}</span>
+                    <span className="st-dl-tier-hint">{TIER_HINTS[tier]}</span>
+                  </div>
+                  {list.map((m) => {
+                    const isDl = dl?.id === m.id;
+                    const sourceId = sourceFor(m);
+                    const sources = m.sources ?? [];
+                    const shownSource =
+                      sources.find((s) => s.id === (isDl && dl?.source ? dl.source : sourceId)) ??
+                      sources[0];
+                    const fit = evaluateModelFit(m, engine);
+                    const sizeBytes = modelBytes(m);
+                    const sizeText = formatBytes(sizeBytes).text;
+                    const diskShort =
+                      !m.downloaded &&
+                      !m.bundled &&
+                      !!diskFreeMb &&
+                      diskFreeMb > 0 &&
+                      sizeBytes > diskFreeMb * 1024 * 1024;
+                    return (
+                      <div
+                        key={m.id}
+                        className={`st-dl-model${m.id === dlPanelId ? " is-focus" : ""}${m.active ? " is-active" : ""}`}
+                      >
+                        <div className="st-dl-model-head">
+                          <div className="st-dl-model-title">
+                            <span className="st-dl-model-name">{m.name}</span>
+                            <span className="st-model-quant">{m.quant}</span>
+                            <span className="st-model-ver-params">{m.params}</span>
+                            {m.bundled && <span className="st-model-ver-params">内置</span>}
+                            {m.active && <span className="st-model-ver-tag">使用中</span>}
+                          </div>
+                          <div className="st-dl-model-actions">
+                            {isDl ? (
+                              <button className="btn btn-secondary btn-sm" onClick={() => void api.modelDownloadCancel()}>
+                                取消下载
+                              </button>
+                            ) : m.active ? (
+                              <span className="st-model-ver-badge">已启用</span>
+                            ) : m.downloaded ? (
+                              <>
+                                <button className="btn btn-primary btn-sm" onClick={() => void useModel(m.id)} disabled={modelBusy}>
+                                  使用
+                                </button>
+                                {!m.bundled && (
+                                  <button className="btn btn-secondary btn-sm" onClick={() => void removeModel(m.id)} disabled={modelBusy}>
+                                    删除
+                                  </button>
+                                )}
+                              </>
+                            ) : m.bundled ? (
+                              <span className="st-model-ver-badge">随安装包内置</span>
+                            ) : (
+                              <button
+                                className="btn btn-primary btn-sm"
+                                onClick={() => void downloadModel(m.id, sourceId)}
+                                disabled={modelBusy || !!dl}
+                              >
+                                下载
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                        <div className={`st-model-fit is-${fit.level}`} title={fit.detail}>
+                          <span className="st-model-fit-label">本机适配：{fit.label}</span>
+                          <span className="st-model-fit-detail">{fit.detail}</span>
+                        </div>
+                        {m.note && <div className="st-dl-model-note">{m.note}</div>}
+                        {m.hardware && (
+                          <div className="st-dl-model-hardware">
+                            <b>建议硬件</b> {m.hardware}
+                          </div>
+                        )}
+                        {!m.bundled && sources.length > 0 && !isDl && (
+                          <div className="st-dl-sources">
+                            <span className="st-dl-sources-label">下载来源</span>
+                            <div className="st-dl-source-opts">
+                              {sources.map((s) => (
+                                <button
+                                  key={s.id}
+                                  type="button"
+                                  className={`st-dl-source-btn${sourceId === s.id ? " is-active" : ""}`}
+                                  title={s.note}
+                                  onClick={() => setDlSources((prev) => ({ ...prev, [m.id]: s.id }))}
+                                  disabled={!!dl}
+                                >
+                                  {s.label}
+                                  <span>{s.mirror}</span>
+                                </button>
+                              ))}
+                            </div>
+                            {sources.find((s) => s.id === sourceId)?.note && (
+                              <div className="st-dl-source-note">{sources.find((s) => s.id === sourceId)?.note}</div>
+                            )}
+                          </div>
+                        )}
+                        <div className="st-dl-model-meta">
+                          <span>
+                            <b>来源</b> {m.bundled ? "随安装包内置" : shownSource ? `${shownSource.label}（${shownSource.mirror}）` : m.source}
+                          </span>
+                          {sizeBytes > 0 && (
+                            <span>
+                              <b>大小</b> 约 {sizeText}
+                            </span>
+                          )}
+                          {m.downloaded && <span><b>状态</b> 已下载</span>}
+                        </div>
+                        {diskShort && (
+                          <div className="st-dl-disk-warn">
+                            模型目录磁盘剩余约 {formatMb(diskFreeMb ?? 0)}，小于模型体积 {sizeText}，空间可能不足（仍可下载，建议先清理空间）。
+                          </div>
+                        )}
+                        {(m.homepage || m.hf_url) && (
+                          <div className="st-dl-model-links">
+                            {m.homepage && (
+                              <button
+                                type="button"
+                                className="st-text-link"
+                                onClick={() => void api.openUrl(m.homepage).catch((e) => push(String(e), "err"))}
+                              >
+                                <ExternalLink size={12} />
+                                项目主页（ModelScope）
+                              </button>
+                            )}
+                            {m.hf_url && (
+                              <button
+                                type="button"
+                                className="st-text-link"
+                                onClick={() => void api.openUrl(m.hf_url).catch((e) => push(String(e), "err"))}
+                              >
+                                <Github size={12} />
+                                HuggingFace 模型页
+                              </button>
+                            )}
+                          </div>
+                        )}
+                        {m.downloaded && m.path && (
+                          <div className="st-dl-model-path" title={m.path}>
+                            已保存到：{m.path}
+                          </div>
+                        )}
+                        {isDl && (
+                          <div className="st-dl-wrap">
+                            <div className="st-dl-track">
+                              <div className="st-dl-fill" style={{ width: `${Math.max(2, dl.percent)}%` }} />
+                            </div>
+                            <span className="st-dl-label">
+                              {dl.phase === "verify" ? "校验文件…" : `${dl.percent}% · ${dl.message}`}
+                              {dl.source ? ` · ${sourceLabel(m, dl.source)}` : ""}
+                            </span>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              );
+            })
+          )}
+        </div>
+      </Modal>
+
       <Toasts />
     </div>
   );
 }
+
+
+
+
 
 

@@ -522,6 +522,13 @@ pub fn run() {
             let index_path = paths.index_path.clone();
             let clips_path = paths.clips_dir.clone();
             std::fs::create_dir_all(&clips_path)?;
+            // dev / 首启没有安装器预建的目录：db、images、index 必须自己补，
+            // 否则 rusqlite 直接报 "unable to open database file"（安装版由 installer 的 [Dirs] 建好）
+            if let Some(db_dir) = db_path.parent() {
+                std::fs::create_dir_all(db_dir)?;
+            }
+            let _ = std::fs::create_dir_all(&paths.images_dir);
+            let _ = std::fs::create_dir_all(&index_path);
 
             let db = Arc::new(std::sync::Mutex::new(
                 match db::Db::open(&db_path) {
@@ -615,6 +622,8 @@ pub fn run() {
                 }
                 let wallpapers = crate::paths::wallpapers_dir();
                 let _ = std::fs::create_dir_all(&wallpapers);
+                // 首装把内置示例壁纸播种进用户图库（一次性；用户删除后不再出现）
+                crate::commands::bg_seed_builtin();
                 match scope.allow_directory(&wallpapers, true) {
                     Ok(()) => crate::log::log(&format!(
                         "[scope] allow_directory {:?} ok (wallpapers)",
@@ -718,6 +727,22 @@ pub fn run() {
                     .build()?;
             }
 
+            // dev 下主窗偶发停在 about:blank（JS 从未挂载 → 整窗空白，自愈 reload 也救不回来）。
+            // 原因是从配置建窗时若 dev 服务器尚未就绪，主窗 URL 会落到空白页；
+            // 这里在 debug 构建里显式再导航一次到 devUrl，保证主窗一定加载到前端页面。
+            if cfg!(debug_assertions) {
+                if let (Some(win), Some(dev_url)) = (
+                    app.get_webview_window("main"),
+                    app.config().build.dev_url.clone(),
+                ) {
+                    if let Err(e) = win.navigate(dev_url) {
+                        crate::log::log(&format!("[app] main 导航到 devUrl 失败: {e}"));
+                    } else {
+                        crate::log::log("[app] main 已显式导航到 devUrl");
+                    }
+                }
+            }
+
             // 「新建资料」窗口点右上角 X：只隐藏不销毁，否则下次「新建」会点不动
             if let Some(new_win) = app.get_webview_window("stash-new") {
                 let w = new_win.clone();
@@ -767,8 +792,23 @@ pub fn run() {
             // 若迟迟未挂载则 reload 自愈（最多 4 次）。
             {
                 let wh = app.handle().clone();
+                // dev 下主窗有时会退化成 about:blank（dev 服务器还没起来就导航了），
+                // 此时 reload() 只是重载空白页，救不回来；这种情况必须重新导航到 devUrl。
+                let dev_url = if cfg!(debug_assertions) {
+                    app.config().build.dev_url.clone()
+                } else {
+                    None
+                };
                 std::thread::spawn(move || {
-                    std::thread::sleep(std::time::Duration::from_millis(2500));
+                    // dev 模式首屏要现编几千个模块（冷缓存常 >10s），沿用生产环境的
+                    // 2.5s 判定会把正在加载的页面中途 reload 掉 → 反复重来、整窗空白。
+                    // 所以 debug 构建给足等待时间，生产仍用紧凑的 2.5s / 3s。
+                    let (first_wait_ms, attempt_wait_ms) = if cfg!(debug_assertions) {
+                        (20000u64, 20000u64)
+                    } else {
+                        (2500u64, 3000u64)
+                    };
+                    std::thread::sleep(std::time::Duration::from_millis(first_wait_ms));
                     if MAIN_VISIBLE.load(Ordering::SeqCst) {
                         return;
                     }
@@ -778,10 +818,25 @@ pub fn run() {
                                 "[app] main 未确认可见（mounted={}），自愈重载 #{attempt}",
                                 MAIN_PAGE_LOADED.load(Ordering::SeqCst)
                             ));
-                            let _ = w.reload();
+                            let cur = w.url().ok();
+                            let is_blank = cur
+                                .as_ref()
+                                .map(|u| u.as_str() == "about:blank")
+                                .unwrap_or(true);
+                            if is_blank {
+                                if let Some(u) = dev_url.clone() {
+                                    let _ = w.navigate(u);
+                                    crate::log::log("[app] main 在空白页，重新导航到 devUrl");
+                                } else {
+                                    let _ = w.reload();
+                                }
+                            } else {
+                                let _ = w.reload();
+                            }
                             nudge_repaint(&w);
                         }
-                        for _ in 0..12 {
+                        let ticks = attempt_wait_ms / 250;
+                        for _ in 0..ticks {
                             std::thread::sleep(std::time::Duration::from_millis(250));
                             if MAIN_VISIBLE.load(Ordering::SeqCst) {
                                 return;
@@ -1246,10 +1301,12 @@ pub fn run() {
             model_store::model_download_state,
             model_store::model_use,
             model_store::model_remove,
+            model_store::model_disk_free,
             commands::get_entries,
             commands::delete_entry,
             commands::favorite_entry,
             commands::clear_all,
+            commands::clear_selected_data,
             commands::get_entry_text,
             commands::get_entry_content,
             commands::save_entry_text,
@@ -1294,6 +1351,7 @@ pub fn run() {
             commands::set_settings,
             commands::set_autostart,
             commands::log_line,
+            commands::log_event,
             commands::get_logs,
             commands::clear_logs,
             commands::export_backup,
@@ -1348,12 +1406,19 @@ pub fn run() {
             commands::set_entry_kind,
             commands::open_url,
             commands::open_manual,
+            commands::get_log_dir,
+            commands::open_dir,
+            commands::check_update,
             commands::get_image_edge_color,
             commands::get_all_tags,
             commands::list_watermarks,
             commands::save_text_watermark,
             commands::save_image_watermark,
             commands::delete_watermark,
+            commands::open_watermark_dir,
+            commands::open_background_dir,
+            commands::rescan_watermarks,
+            commands::rescan_backgrounds,
             commands::set_app_icon,
             commands::show_toast,
             commands::get_last_toast,
@@ -1379,6 +1444,7 @@ pub fn run() {
             shot::start_shot,
             shot::shot_ready,
             shot::take_shot_init,
+            shot::drop_shot_frame,
             shot::cancel_shot,
             shot::finish_shot,
             shot::finish_shot_image,
@@ -1398,6 +1464,7 @@ pub fn run() {
             ocr_vlm::ocr_vlm_clear_model,
             ocr_vlm::ocr_vlm_unload,
             ocr_vlm::ocr_vlm_cancel,
+            ocr_vlm::ocr_model_check_update,
             ocr_vlm::ocr_copy_text,
             ocr_vlm::ocr_copy_rich,
             ocr_cache::ocr_cache_get,

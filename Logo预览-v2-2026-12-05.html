@@ -80,7 +80,33 @@
   </section>
 
   <section class="card">
-    <h2>03 · 小尺寸识别</h2>
+    <h2>03 · 横排锁定图</h2>
+    <div class="row">
+      <div class="tile light"><img src="src/assets/brand/logo/logo-lockup.png" width="320" alt="横排锁定图·浅色背景"><span>浅色背景 · logo-lockup</span></div>
+      <div class="tile dark"><img src="src/assets/brand/logo/logo-lockup-dark.png" width="320" alt="横排锁定图·深色背景"><span>深色背景 · logo-lockup-dark</span></div>
+    </div>
+    <p class="note">标记与字标按墨迹边界对齐（不是按 512 画布外框）：标记墨迹高 = 字标大写高 × 1.5，间距 = 标记高的 24%，四边留白 24 / 1055。纯矢量，无字体依赖。</p>
+    <div class="sizes">
+      <figure><img src="src/assets/brand/logo/logo-lockup.png" width="340" alt="340 宽"><figcaption>340 宽</figcaption></figure>
+      <figure><img src="src/assets/brand/logo/logo-lockup.png" width="220" alt="220 宽"><figcaption>220 宽</figcaption></figure>
+      <figure><img src="src/assets/brand/logo/logo-lockup.png" width="150" alt="150 宽"><figcaption>150 宽</figcaption></figure>
+      <figure><img src="src/assets/brand/logo/logo-lockup.png" width="96" alt="96 宽"><figcaption>96 宽</figcaption></figure>
+    </div>
+    <p class="note">最小使用宽度建议 120 px（96 px 起「InfoCard」仍可辨认，但不再作为正式尺寸）。四周清空区 ≥ 标记高度的 1/4（即 54 px @ 1055 画布）。</p>
+  </section>
+
+  <section class="card">
+    <h2>04 · 徽标（带副标，水印用）</h2>
+    <div class="row">
+      <div class="tile light"><img src="src/assets/brand/watermark/wm-badge.svg" width="300" alt="徽标·带副标·浅色背景"><span>浅色截图 · wm-badge.svg</span></div>
+      <div class="tile dark"><img src="src/assets/brand/watermark/wm-badge-dark.svg" width="300" alt="徽标·带副标·深色背景"><span>深色截图 · wm-badge-dark.svg</span></div>
+    </div>
+    <p class="note">标记 + 字标 + 副标「截图信息标注工具」。<strong>单色</strong>（浅底 <code>#3A3D42</code> / 深底纯白），标记、字标、副标同色同透明度；副标与字标<strong>等宽</strong>（墨迹左右两端与「InfoCard」对齐）。<strong>纯矢量 SVG</strong>，文字已全部转曲，文件里没有任何 <code>@font-face</code>、位图或脚本，换机器、换系统都不会变形；画布 1231×370（紧贴墨迹边界，四边留 4 px），放大到任意尺寸都不糊。</p>
+    <p class="note">截图/贴图水印的三个内置资源即 <code>wm-badge.svg</code>（带副标，出厂默认）、<code>wm-badge-plain.svg</code>（不带副标）与 <code>wm-badge-dark.svg</code>（反白版，深色截图用），默认高度 56 px，用户可在设置页三选一；设置页里反白版卡片用深底缩略格显示。</p>
+  </section>
+
+  <section class="card">
+    <h2>05 · 小尺寸识别</h2>
     <div class="sizes">
       <figure><img src="src/assets/brand/app-icon-128.png" width="128" height="128" alt="128px"><figcaption>128 px</figcaption></figure>
       <figure><img src="src/assets/brand/app-icon-64.png" width="64" height="64" alt="64px"><figcaption>64 px</figcaption></figure>
@@ -91,7 +117,7 @@
   </section>
 
   <section class="card">
-    <h2>04 · 色板</h2>
+    <h2>06 · 色板</h2>
     <div class="swatches">
       <div class="swatch"><i style="background:#007AFF"></i><div>主蓝<code>#007AFF</code></div></div>
       <div class="swatch"><i style="background:#64D2FF"></i><div>定位点 / 冰青<code>#64D2FF</code></div></div>
@@ -101,13 +127,23 @@
   </section>
 
   <section class="card">
-    <h2>05 · 已接入位置</h2>
+    <h2>07 · 已接入位置</h2>
     <div class="row">
       <div class="tile light"><img src="src/assets/brand/app-icon-512.png" width="112" height="112" alt="应用图标"><span>应用图标 / Tauri 打包</span></div>
       <div class="tile light"><img src="public/favicon.png" width="32" height="32" alt="favicon"><span>网页与窗口 favicon</span></div>
       <div class="tile light"><img src="src/assets/brand/wordmark.png" width="240" height="82" alt="字标"><span>官网与品牌字标</span></div>
+      <div class="tile light"><img src="src/assets/brand/logo/logo-lockup.png" width="240" alt="横排锁定图"><span>截图水印 / 页脚标识</span></div>
     </div>
-    <p class="note">旧版苔绿 iC 图标资源已全部移除；矢量真源位于 <code>src/assets/brand/</code>，各尺寸 logo（含深色版）集中在 <code>src/assets/brand/logo/</code>。</p>
+    <p class="note">旧版苔绿 iC 图标资源已全部移除；矢量真源位于 <code>src/assets/brand/</code>，各尺寸 logo（含深色版）集中在 <code>src/assets/brand/logo/</code>，水印徽标在 <code>src/assets/brand/watermark/</code>（内置水印资源，代码见 <code>src/lib/watermark-builtin.ts</code>）。</p>
+
+    <h3 style="margin:28px 0 6px;font-size:15px;color:var(--ink-2)">使用规范</h3>
+    <p class="note" style="margin-top:0">
+      ✔ 只用矢量源（<code>.svg</code>）缩放，位图仅作预览与打包导出，不放大使用。<br>
+      ✔ 标记蓝 <code>#007AFF</code>、定位点 <code>#64D2FF</code>、字标墨色 <code>#0E2140</code> 三色固定，深色背景用通体纯白版。<br>
+      ✔ 「InfoCard」字标是自绘路径（<code>wordmark.svg</code>，700×240，纯 path），不是排字，可自由缩放、换色、商用，不涉及任何字体授权。<br>
+      ✔ 副标「截图信息标注工具」取自 Noto Sans SC（OFL 1.1，可商用、可嵌入/转曲），导出前已轮廓化。<br>
+      ✘ 不拉伸、不加描边/阴影/渐变、不改变标记与字标的高度比例和间距，不把标记单独裁切变形。
+    </p>
   </section>
 </div>
 </body>

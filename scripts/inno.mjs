@@ -5,8 +5,8 @@
  * 加起来已经超过。Inno Setup 没有这个限制，产物仍是单个 exe 安装包。
  *
  * 用法：
- *   npm run installer                 # 完整版（含翻译模型，约 2.2 GB）
- *   npm run installer -- --lite       # 轻量版（只含 OCR + 运行时，约 760 MB）
+ *   npm run installer                 # 完整版（含翻译模型，约 2.6 GB）
+ *   npm run installer -- --lite       # 轻量版（只含 OCR + 运行时 + GPU 运行时，约 1.1 GB）
  *   npm run installer -- --out "D:\x"
  */
 import { spawnSync } from "node:child_process";
@@ -40,7 +40,12 @@ function checkModels() {
   const need = [
     ["OCR 主权重", path.join(res, "vlm", "models", "Xiaomi-OCR-0.Q4_K_M.gguf"), "504.8 MB"],
     ["OCR 视觉投影层", path.join(res, "vlm", "models", "Xiaomi-OCR-0.mmproj-bf16.gguf"), "197.7 MB"],
-    ["llama.cpp 运行时", path.join(res, "vlm", "bin", "llama-server.exe"), "106 MB 整套"],
+    ["llama.cpp 运行时", path.join(res, "vlm", "bin", "llama-server.exe"), "llama-server 与 CPU/Vulkan/CUDA 后端"],
+    ["Vulkan 后端", path.join(res, "vlm", "bin", "ggml-vulkan.dll"), "约 41 MB"],
+    ["CUDA 推理内核", path.join(res, "vlm", "bin", "ggml-cuda.dll"), "llama.cpp CUDA 12.4 构建"],
+    ["CUDA Runtime", path.join(res, "vlm", "bin", "cudart64_12.dll"), "cudart-llama cuda 12.4 包"],
+    ["CUDA cuBLAS", path.join(res, "vlm", "bin", "cublas64_12.dll"), "cudart-llama cuda 12.4 包"],
+    ["CUDA cuBLASLt", path.join(res, "vlm", "bin", "cublasLt64_12.dll"), "约 470 MB，cudart-llama cuda 12.4 包"],
   ];
   if (!lite) {
     need.unshift([

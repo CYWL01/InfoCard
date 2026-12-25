@@ -49,6 +49,9 @@ export default defineConfig({
   ],
   clearScreen: false,
   server: {
+    // 显式绑 IPv4：Windows 上 localhost 有时只解析到 ::1，WebView2 走 127.0.0.1
+    // 就会 ERR_CONNECTION_REFUSED（主窗口空白 + 自愈重载失败）。
+    host: "127.0.0.1",
     port: 1420,
     strictPort: true,
   },

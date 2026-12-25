@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Editor } from "@tiptap/react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { listen } from "@tauri-apps/api/event";
@@ -34,6 +34,19 @@ import "./editor.css";
 
 /** 统一编辑器来源：条目编辑 / OCR 识别结果 / 资料夹条目 / 翻译（同一窗口，仅标题与按钮不同） */
 type Source = "entry" | "ocr" | "stash" | "translate";
+
+/**
+ * 文本 → 段落 HTML（文本视图是无格式视图）：
+ * 逐行转义后包成 <p>，空行留一个空段落撑开间距，不解析任何 Markdown 记号。
+ */
+function plainToHtml(text: string): string {
+  const esc = (s: string) =>
+    s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  return text
+    .split(/\r?\n/)
+    .map((line) => `<p>${line.trim() ? esc(line) : "<br>"}</p>`)
+    .join("");
+}
 /** 归一化后的进度 state：VLM 用 progress 百分比，det/rec 用 attempt/total 归一化 */
 type Progress = { phase: string; stage: string; progress: number; elapsedMs: number };
 type VlmProgressPayload = {
@@ -193,6 +206,59 @@ const LANG_MAP: Record<string, string> = {
   php: "php",
 };
 
+const escapeDocLine = (line: string) =>
+  line.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+/* 源码 / 文本视图共用的可编辑面：和排版视图同一套结构 ——
+   contenteditable 的分块正文 + CSS counter 行号，
+   不再是原生 <textarea>，所以没有浏览器自绘的边框/焦点框；
+   行号逻辑也同排版：一个逻辑行一个块一个号，折行不产生新号。 */
+function DocRichArea({
+  value,
+  onChange,
+  className,
+  ariaLabel,
+}: {
+  value: string;
+  onChange: (v: string) => void;
+  className: string;
+  ariaLabel: string;
+}) {
+  const ref = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    // 正在输入时不重建，否则光标会跳
+    if (document.activeElement === el) return;
+    const html =
+      value
+        .split("\n")
+        .map((line) => `<div>${escapeDocLine(line)}</div>`)
+        .join("") || "<div></div>";
+    if (el.innerHTML !== html) el.innerHTML = html;
+  }, [value]);
+
+  return (
+    <div
+      ref={ref}
+      className={`ee-doc-blocks ${className}`}
+      contentEditable
+      suppressContentEditableWarning
+      spellCheck={false}
+      role="textbox"
+      aria-multiline="true"
+      aria-label={ariaLabel}
+      onInput={(e) => onChange(e.currentTarget.innerText.replace(/\r/g, ""))}
+      onPaste={(e) => {
+        e.preventDefault();
+        const text = e.clipboardData.getData("text/plain");
+        document.execCommand("insertText", false, text);
+      }}
+    />
+  );
+}
+
 export default function EntryEditorPage() {
   const t = useI18nStore((s) => s.t);
   const push = useToastStore((s) => s.push);
@@ -313,6 +379,12 @@ export default function EntryEditorPage() {
       setOcrMode(payload.mode ?? "faithful");
       setOcrBox(payload.box ?? null);
       setOcrPending(!!payload.pending);
+      // 空占位：先把进度条点亮到「准备识别」，之后由 vlm-progress 事件推进
+      if (payload.pending) {
+        setProgress({ phase: "start", stage: "准备识别", progress: 2, elapsedMs: 0 });
+      } else {
+        setProgress(null);
+      }
       // 外部投递带 requestId 时，用它过滤进度（空占位阶段进度条可显示）
       if (payload.requestId) activeRequestIdRef.current = payload.requestId;
       setId(null);
@@ -511,6 +583,7 @@ export default function EntryEditorPage() {
       if (!alive || !activeRequestIdRef.current) return;
       const p = e.payload;
       if (p.requestId !== activeRequestIdRef.current) return;
+      if (p.phase === "done" || p.phase === "fail") setOcrPending(false);
       setProgress({
         phase: p.phase,
         stage: phaseText[p.stage] ?? p.stage ?? "识别中",
@@ -618,6 +691,8 @@ export default function EntryEditorPage() {
   /** 源码↔排版无损往返：未修改源码时用快照 HTML 精确还原，避免使用有损 Markdown 解析 */
   const sourceSnapshotRef = useRef("");
   const htmlSnapshotRef = useRef("");
+  /** 行号开关（设置 → 编辑器）；关闭后三视图都不画行号栏 */
+  const showLineNumbers = useEditorPrefsStore((s) => s.showLineNumbers);
 
   /* ---------------- 翻译（本地文本模型，中英双向） ----------------
    * 产品口径：翻译按钮与编辑器一体，译文写进编辑区，顶部「原文 / 译文」切换；
@@ -975,34 +1050,55 @@ export default function EntryEditorPage() {
     transEditedRef.current = null;
   }, [richEditor, content, mode, id]);
 
+  /**
+   * 三视图切换（排版 · 源码 · 文本，三者内容互通）
+   * - 排版 ⇄ 源码：方案 B，谁改谁赢；源码未改动时用进源码前的 HTML 快照精确还原（表格合并/对齐/代码块不丢）
+   * - 排版 → 文本：单向出口。文本是纯文本视图，编辑会丢掉全部格式；只能回排版（回排版时按纯文本重建版式）
+   * - 源码 → 文本：把 Markdown 渲染后取纯文本；文本 → 源码不允许（按钮置灰）
+   */
   const switchRichView = useCallback((next: "layout" | "plain" | "source") => {
     if (next === richView) return;
-    // 回排版：编辑器此时已卸载（richEditor 为 null），不能拿实例做守卫，否则按钮会"点不动"
+    if (richView === "plain" && next === "source") return;
+    // 排版视图下 richEditor 才有实例；其余视图一律用 layoutHtml 兜底，不做实例守卫（否则按钮假死）
+    const html = richEditor ? richEditor.getHTML() : layoutHtml;
     if (next === "layout") {
       if (richView === "source") {
-        // 源码未改动 → 用进入源码前的 HTML 快照精确还原（表格合并/对齐/代码块/嵌套列表不丢）
-        const html = sourceMd === sourceSnapshotRef.current && htmlSnapshotRef.current
+        const restored = sourceMd === sourceSnapshotRef.current && htmlSnapshotRef.current
           ? htmlSnapshotRef.current
           : markdownToHtml(sourceMd);
-        setLayoutHtml(html);
-        richEditor?.commands.setContent(html, { emitUpdate: false });
+        setLayoutHtml(restored);
+      } else if (richView === "plain") {
+        const rebuilt = plainToHtml(plainText);
+        const md = htmlToMarkdown(rebuilt);
+        setLayoutHtml(rebuilt);
+        setSourceMd(md);
+        sourceSnapshotRef.current = md;
+        htmlSnapshotRef.current = rebuilt;
       }
       setRichView("layout");
       return;
     }
-    if (!richEditor) return;
-    const html = richEditor.getHTML();
-    if (next === "source") {
-      const md = htmlToMarkdown(html);
-      setSourceMd(md);
-      sourceSnapshotRef.current = md;
-      htmlSnapshotRef.current = html;
-    } else {
-      setPlainText(htmlToPlainText(html));
+    if (richView === "layout") {
+      if (next === "source") {
+        const md = htmlToMarkdown(html);
+        setSourceMd(md);
+        sourceSnapshotRef.current = md;
+        htmlSnapshotRef.current = html;
+      } else {
+        setPlainText(htmlToPlainText(html));
+      }
+      setLayoutHtml(html);
+      setRichView(next);
+      return;
     }
-    setLayoutHtml(html);
-    setRichView(next);
-  }, [richEditor, richView, sourceMd]);
+    // 源码 → 文本
+    const srcHtml = sourceMd === sourceSnapshotRef.current && htmlSnapshotRef.current
+      ? htmlSnapshotRef.current
+      : markdownToHtml(sourceMd);
+    setPlainText(htmlToPlainText(srcHtml));
+    setRichView("plain");
+  }, [richEditor, richView, sourceMd, layoutHtml, plainText]);
+
 
   const doSave = useCallback(async () => {
     if (id === null || saving) return;
@@ -1017,6 +1113,10 @@ export default function EntryEditorPage() {
       } else if (richView === "source") {
         html = stripClipboardHeader(markdownToHtml(sourceMd));
         text = htmlToPlainText(html);
+      } else if (richView === "plain") {
+        // 文本视图：内容本身就是纯文本，按行重建段落 HTML，不再解析 Markdown
+        text = stripPlainHeader(plainText);
+        html = stripClipboardHeader(plainToHtml(plainText));
       } else {
         html = stripClipboardHeader(richEditor ? richEditor.getHTML() : layoutHtml);
         text = stripPlainHeader(richEditor ? richEditor.getText() : htmlToPlainText(layoutHtml));
@@ -1527,7 +1627,7 @@ export default function EntryEditorPage() {
         </div>
       </header>
 
-      {source === "ocr" && busy && (
+      {source === "ocr" && (busy || ocrPending) && progress && (
         <div className="ee-progress">
           <div className="ee-progress-bar" style={{ width: `${Math.max(4, progress.progress)}%` }} />
           <span className="ee-progress-label">{progress.stage} · {progress.progress}%</span>
@@ -1664,16 +1764,17 @@ export default function EntryEditorPage() {
                 ><FileText size={13} /><span>排版</span></button>
                 <button
                   type="button"
-                  className={richView === "plain" ? "on" : ""}
-                  title="纯文本"
-                  onClick={() => switchRichView("plain")}
-                ><AlignLeft size={13} /><span>文本</span></button>
-                <button
-                  type="button"
                   className={richView === "source" ? "on" : ""}
-                  title="源码"
+                  title={richView === "plain" ? "文本视图是无格式出口，不能再切到源码" : "源码（Markdown）"}
+                  disabled={richView === "plain"}
                   onClick={() => switchRichView("source")}
                 ><CodeIcon size={13} /><span>源码</span></button>
+                <button
+                  type="button"
+                  className={richView === "plain" ? "on" : ""}
+                  title="文本（纯文本，编辑会去掉所有格式）"
+                  onClick={() => switchRichView("plain")}
+                ><AlignLeft size={13} /><span>文本</span></button>
               </div>
             </div>
             {mode === "rich" && richView === "layout" && richEditor?.isActive("table") && (
@@ -1697,9 +1798,16 @@ export default function EntryEditorPage() {
                 )}
               </div>
             )}
+            {/* 文本视图的常驻提示条：独立区域，在滚动区之外，正文永远压不到它下面 */}
+            {richView === "plain" && (
+              <div className="ee-plain-note">
+                纯文本视图 · 在此编辑会去掉所有格式（粗体、表格、列表、公式），返回排版时按纯文本重建
+              </div>
+            )}
             <div className="ee-rich-scroll">
               <div
                 className="ee-rich-zoom"
+                data-view={richView}
                 style={{
                   fontSize: `${17.5 * richZoom}px`,
                   lineHeight: 1.8,
@@ -1725,15 +1833,23 @@ export default function EntryEditorPage() {
                     onImageError={(msg) => push(msg, "err")}
                   />
                 ) : richView === "source" ? (
-                  <textarea
-                    className="ee-source-editor"
-                    value={sourceMd}
-                    onChange={(e) => setSourceMd(e.target.value)}
-                    spellCheck={false}
-                    aria-label="Markdown 源码"
-                  />
+                  <div className="ee-src-wrap">
+                    <DocRichArea
+                      value={sourceMd}
+                      onChange={setSourceMd}
+                      className="ee-source-editor"
+                      ariaLabel="Markdown 源码"
+                    />
+                  </div>
                 ) : (
-                  <pre className="ee-plain-editor">{plainText}</pre>
+                  <div className="ee-plain-wrap">
+                    <DocRichArea
+                      value={plainText}
+                      onChange={setPlainText}
+                      className="ee-plain-editor"
+                      ariaLabel="纯文本"
+                    />
+                  </div>
                 )}
               </div>
             </div>

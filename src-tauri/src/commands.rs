@@ -79,8 +79,27 @@ fn bg_gallery_dir() -> std::path::PathBuf {
     dir
 }
 
+/// 图库索引放在 gallery 目录**外面**：用户打开的那个文件夹里只有图片，
+/// 索引不会被顺手删掉，也不会混进目录扫描结果。
+/// 老版本把索引写在 gallery\index.json，首次访问时搬到上层并清掉残留。
 fn bg_index_path() -> std::path::PathBuf {
-    bg_gallery_dir().join("index.json")
+    bg_index_path_for(&crate::paths::wallpapers_dir())
+}
+
+/// 索引路径解析（可传入任意 wallpapers 根，便于单测）：老版本把索引写在
+/// `gallery\index.json`，首次访问时搬到上层并清掉残留。
+fn bg_index_path_for(base: &std::path::Path) -> std::path::PathBuf {
+    let path = base.join("gallery-index.json");
+    let old = base.join("gallery").join("index.json");
+    if old.is_file() {
+        if !path.exists() {
+            let _ = std::fs::rename(&old, &path);
+        }
+        if path.exists() {
+            let _ = std::fs::remove_file(&old);
+        }
+    }
+    path
 }
 
 fn bg_index_load() -> BackgroundIndex {
@@ -104,11 +123,19 @@ fn new_bg_id() -> String {
     format!("bg_{}_{}", Utc::now().timestamp_millis(), SEQ.fetch_add(1, Ordering::Relaxed))
 }
 
-/// 旧单槽位 bg.* 幂等迁移到图库（用 .migrated 标记文件，不依赖 db state）
+/// 旧单槽位 bg.* 幂等迁移到图库（用标记文件，不依赖 db state）
 fn bg_migrate_legacy() {
     let dir = crate::paths::wallpapers_dir();
     let gallery = bg_gallery_dir();
-    let marker = gallery.join(".migrated");
+    let marker = dir.join(".gallery-migrated");
+    // 老版本标记在 gallery\.migrated，先搬出来，否则会重复迁移
+    let old_marker = gallery.join(".migrated");
+    if old_marker.exists() {
+        if !marker.exists() {
+            let _ = std::fs::write(&marker, b"1");
+        }
+        let _ = std::fs::remove_file(&old_marker);
+    }
     if marker.exists() {
         return;
     }
@@ -142,6 +169,67 @@ fn bg_migrate_legacy() {
     if migrated {
         crate::log::log("[bg] legacy bg.* migrated into gallery");
     }
+}
+
+/* ---------- 内置示例壁纸：编进 exe，首装播种进用户图库（可删、删后不复活） ---------- */
+
+/// 素材随程序分发：编译期写进 exe，clone 后自行构建也一定带得上。
+const BUILTIN_BG: &[u8] = include_bytes!("../assets/wallpapers/bg-default.webp");
+const BUILTIN_BG_NAME: &str = "初音未来・冬日";
+
+/// 只在首次运行时把内置壁纸写进 `<wallpapers>\gallery\` 并追加索引。
+/// 一次性标记 `.gallery-seeded` 放在 gallery 目录**外面**（与 `gallery-index.json`、
+/// `.gallery-migrated` 同规范），所以用户删掉这张图之后不会再次出现。
+/// 不设置 selected_id：内置图只进图库，背景仍由用户自己选（默认外观不变）。
+pub(crate) fn bg_seed_builtin() {
+    let dir = crate::paths::wallpapers_dir();
+    let _ = std::fs::create_dir_all(&dir);
+    if bg_seed_builtin_into(&dir) {
+        crate::log::log("[bg] builtin wallpaper seeded");
+    }
+}
+
+/// 播种的可测试实现：只依赖传入的 wallpapers 根目录，不碰全局路径。
+/// 返回 true 表示本次确实写入了新图。
+fn bg_seed_builtin_into(dir: &std::path::Path) -> bool {
+    let marker = dir.join(".gallery-seeded");
+    if marker.exists() {
+        return false;
+    }
+    let gallery = dir.join("gallery");
+    if std::fs::create_dir_all(&gallery).is_err() {
+        return false;
+    }
+    let id = new_bg_id();
+    let file = format!("{id}.webp");
+    // 写失败（目录只读等）就不落标记，下次启动再试
+    if std::fs::write(gallery.join(&file), BUILTIN_BG).is_err() {
+        return false;
+    }
+    let idx_path = bg_index_path_for(dir);
+    let mut idx: BackgroundIndex = std::fs::read_to_string(&idx_path)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default();
+    if !idx.items.iter().any(|x| x.file == file) {
+        idx.items.push(BackgroundAsset {
+            id,
+            file,
+            size: BUILTIN_BG.len() as i64,
+            name: BUILTIN_BG_NAME.to_string(),
+            added_at: Utc::now().timestamp_millis(),
+        });
+        let data = match serde_json::to_string_pretty(&idx) {
+            Ok(d) => d,
+            Err(_) => return false,
+        };
+        let tmp = idx_path.with_extension("json.tmp");
+        if std::fs::write(&tmp, data).is_err() || std::fs::rename(&tmp, &idx_path).is_err() {
+            return false;
+        }
+    }
+    let _ = std::fs::write(&marker, b"1");
+    true
 }
 
 fn bg_selected_path() -> Option<std::path::PathBuf> {
@@ -378,6 +466,10 @@ pub fn list_backgrounds() -> Result<serde_json::Value, String> {
     let idx = bg_index_load();
     let mut files = Vec::new();
     for it in &idx.items {
+        // 文件被用户在资源管理器里删了就不返回，避免列表里出现裂图
+        if !bg_gallery_dir().join(&it.file).is_file() {
+            continue;
+        }
         files.push(serde_json::json!({
             "id": it.id, "file": it.file, "size": it.size, "name": it.name, "added_at": it.added_at,
             "path": bg_gallery_dir().join(&it.file).to_string_lossy().to_string(),
@@ -448,6 +540,8 @@ pub fn rename_background(id: String, name: String) -> Result<(), String> {
 #[tauri::command]
 pub fn clear_background_image(app: tauri::AppHandle, version: i64) -> Result<(), String> {
     let dir = bg_gallery_dir();
+    // 索引在 gallery 的上一层，必须一起清，否则会留下指向已删文件的条目
+    let _ = std::fs::remove_file(bg_index_path());
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::create_dir_all(&dir);
     let _ = app.emit("bg-changed", serde_json::json!({
@@ -803,6 +897,133 @@ pub fn open_manual(app: tauri::AppHandle) -> Result<(), String> {
     crate::clipboard::open_external(Path::new(&file).to_string_lossy().as_ref())
 }
 
+/// 日志目录绝对路径（设置页「数据与日志」用它显示路径）
+#[tauri::command]
+pub fn get_log_dir() -> Result<String, String> {
+    Ok(crate::paths::log_dir().to_string_lossy().to_string())
+}
+
+/// 用资源管理器打开一个目录。只接受真实存在的目录，避免把任意字符串交给 ShellExecute。
+#[tauri::command]
+pub fn open_dir(path: String) -> Result<(), String> {
+    let p = PathBuf::from(path.trim());
+    if !p.is_dir() {
+        return Err("目录不存在或已被移动".into());
+    }
+    crate::clipboard::open_external(p.to_string_lossy().as_ref())
+}
+
+#[derive(serde::Serialize)]
+pub struct UpdateCheck {
+    pub ok: bool,
+    pub newer: bool,
+    pub current: String,
+    pub latest: String,
+    pub url: String,
+    pub message: Option<String>,
+}
+
+/// 从 JSON 文本里取第一个 `"key":"..."` 的字符串值（只为读 Release 的两个字段，不引入 JSON 依赖）
+fn json_str_field(body: &str, key: &str) -> Option<String> {
+    let pat = format!("\"{}\":\"", key);
+    let start = body.find(&pat)? + pat.len();
+    let rest = &body[start..];
+    let end = rest.find('"')?;
+    Some(rest[..end].to_string())
+}
+
+/// 版本号比较：去掉前缀 v，按 . 分段的数字逐段比；段数不同时缺的按 0 处理。
+fn version_newer(latest: &str, current: &str) -> bool {
+    fn parts(v: &str) -> Vec<u64> {
+        v.trim()
+            .trim_start_matches(['v', 'V'])
+            .split(['.', '-', '+'])
+            .map(|s| s.parse::<u64>().unwrap_or(0))
+            .collect()
+    }
+    let a = parts(latest);
+    let b = parts(current);
+    let n = a.len().max(b.len());
+    for i in 0..n {
+        let x = *a.get(i).unwrap_or(&0);
+        let y = *b.get(i).unwrap_or(&0);
+        if x != y {
+            return x > y;
+        }
+    }
+    false
+}
+
+/// 检查更新：读 GitHub Release 的最新 tag 与当前版本比较，只比对不下载、不安装。
+#[tauri::command]
+pub fn check_update() -> Result<UpdateCheck, String> {
+    const API: &str = "https://api.github.com/repos/CYWL01/InfoCard/releases/latest";
+    let current = env!("CARGO_PKG_VERSION").to_string();
+    // 用系统自带的 curl（Windows 10+ 内置）取 JSON：项目没有 HTTP 依赖，
+    // 也为避免 WebView 里跨域被 api.github.com 拦住。
+    let out = std::process::Command::new("curl.exe")
+        .args([
+            "-sL",
+            "--ssl-no-revoke",
+            "--max-time",
+            "15",
+            "-H",
+            "User-Agent: InfoCard-UpdateCheck",
+            "-H",
+            "Accept: application/vnd.github+json",
+            API,
+        ])
+        .output();
+    let body = match out {
+        Ok(o) if o.status.success() => String::from_utf8_lossy(&o.stdout).to_string(),
+        Ok(o) => {
+            return Ok(UpdateCheck {
+                ok: false,
+                newer: false,
+                current,
+                latest: String::new(),
+                url: String::new(),
+                message: Some(format!("请求失败（curl 退出码 {:?}）", o.status.code())),
+            })
+        }
+        Err(e) => {
+            return Ok(UpdateCheck {
+                ok: false,
+                newer: false,
+                current,
+                latest: String::new(),
+                url: String::new(),
+                message: Some(format!("无法调用 curl：{e}")),
+            })
+        }
+    };
+    let tag = json_str_field(&body, "tag_name").unwrap_or_default();
+    if tag.is_empty() {
+        let msg = json_str_field(&body, "message")
+            .unwrap_or_else(|| "Release 信息解析失败（可能是网络受限）".to_string());
+        return Ok(UpdateCheck {
+            ok: false,
+            newer: false,
+            current,
+            latest: String::new(),
+            url: String::new(),
+            message: Some(msg),
+        });
+    }
+    let url = json_str_field(&body, "html_url")
+        .unwrap_or_else(|| "https://github.com/CYWL01/InfoCard/releases".to_string());
+    let newer = version_newer(&tag, &current);
+    crate::log::log(&format!("[update] 当前 {current}，最新 {tag}，有新版本={newer}"));
+    Ok(UpdateCheck {
+        ok: true,
+        newer,
+        current,
+        latest: tag,
+        url,
+        message: None,
+    })
+}
+
 #[tauri::command]
 pub fn delete_entry(state: State<AppState>, id: i64) -> Result<(), String> {
     // 先取出图片路径，再物理删除条目（审计 B9/B2：删除不能只在 DB 里“假删”）
@@ -913,6 +1134,81 @@ pub fn clear_all(state: State<AppState>) -> Result<(), String> {
     ));
     crate::log::flush();
     notify_clipboard(&state);
+    Ok(())
+}
+
+/// 按勾选类别清空数据：entries / cards / stash / logs / ocr
+#[tauri::command]
+pub fn clear_selected_data(state: State<AppState>, parts: Vec<String>) -> Result<(), String> {
+    let want = |k: &str| parts.iter().any(|p| p == k);
+    let mut cleared: Vec<&str> = Vec::new();
+
+    if want("entries") {
+        let image_paths = {
+            let db = state.db.lock().map_err(|e| e.to_string())?;
+            let image_paths = db.clear_all().map_err(|e| e.to_string())?;
+            if let Err(e) = state.search.rebuild_from_db(&db) {
+                crate::log::log(&format!("[clear_selected_data] 重建搜索索引失败: {e}"));
+            }
+            image_paths
+        };
+        for p in &image_paths {
+            let _ = std::fs::remove_file(p);
+        }
+        let images_dir = crate::paths::images_dir();
+        let cutoff = std::time::SystemTime::now()
+            .checked_sub(std::time::Duration::from_secs(120))
+            .unwrap_or(std::time::UNIX_EPOCH);
+        let mut protected: std::collections::HashSet<String> = std::collections::HashSet::new();
+        if let Ok(rd) = std::fs::read_dir(&images_dir) {
+            for ent in rd.flatten() {
+                let p = ent.path();
+                let is_own = p.file_name().and_then(|n| n.to_str())
+                    .map(|n| n.starts_with("ic_clip_")).unwrap_or(false);
+                if !is_own { continue; }
+                let recent = ent.metadata().and_then(|m| m.modified()).map(|t| t >= cutoff).unwrap_or(false);
+                if recent { protected.insert(p.to_string_lossy().into_owned()); }
+            }
+        }
+        crate::paths::gc_orphan_images(&images_dir, &protected);
+        notify_clipboard(&state);
+        cleared.push("entries");
+    }
+
+    if want("cards") {
+        let db = state.db.lock().map_err(|e| e.to_string())?;
+        db.conn().execute("DELETE FROM cards", []).map_err(|e| e.to_string())?;
+        cleared.push("cards");
+    }
+
+    if want("stash") {
+        let db = state.db.lock().map_err(|e| e.to_string())?;
+        db.conn().execute("DELETE FROM stash", []).map_err(|e| e.to_string())?;
+        db.conn().execute("DELETE FROM stash_group", []).map_err(|e| e.to_string())?;
+        cleared.push("stash");
+        let dir = crate::paths::stash_dir();
+        if dir.exists() {
+            let _ = std::fs::remove_dir_all(&dir);
+            let _ = std::fs::create_dir_all(&dir);
+        }
+        notify_clipboard(&state);
+    }
+
+    if want("logs") {
+        clear_logs()?;
+        cleared.push("logs");
+    }
+
+    if want("ocr") {
+        crate::ocr_cache::clear_files().map_err(|e| e.to_string())?;
+        if let Some(app) = state.app_handle.lock().ok().and_then(|g| g.clone()) {
+            let _ = app.emit("ocr-cache-updated", serde_json::json!({ "cacheKey": null }));
+        }
+        cleared.push("ocr");
+    }
+
+    crate::log::log(&format!("[clear_selected_data] 已清空：{}", cleared.join(", ")));
+    crate::log::flush();
     Ok(())
 }
 
@@ -1307,7 +1603,6 @@ pub fn get_settings(_state: State<AppState>) -> Result<serde_json::Value, String
         "stash_mask_sensitive": s.stash_mask_sensitive,
         "autohide": s.autohide,
         "winv_takeover": s.winv_takeover,
-        "ocr_lang": s.ocr_lang,
         "autostart": crate::autostart::is_enabled(),
         "default_watermark_id": s.default_watermark_id,
         "default_watermark_mode": s.default_watermark_mode,
@@ -1317,6 +1612,9 @@ pub fn get_settings(_state: State<AppState>) -> Result<serde_json::Value, String
         "infocard_narrow_h": s.infocard_narrow_h,
         "infocard_wide_w": s.infocard_wide_w,
         "infocard_wide_h": s.infocard_wide_h,
+        // 快速粘贴的 10 个自定义键位：设置页刷新后要能还原用户改过的组合
+        "alt_paste_keys": s.alt_paste_keys,
+        "alt_paste_enabled": s.alt_paste_enabled,
     }))
 }
 
@@ -1328,7 +1626,6 @@ pub fn set_settings(
     stash_mask_sensitive: Option<bool>,
     autohide: Option<bool>,
     winv_takeover: Option<bool>,
-    ocr_lang: Option<String>,
     default_watermark_id: Option<String>,
     default_watermark_mode: Option<String>,
     clipboard_w: Option<i64>,
@@ -1375,9 +1672,6 @@ pub fn set_settings(
         }
         if let Some(v) = autohide {
             s.autohide = v;
-        }
-        if let Some(v) = ocr_lang {
-            s.ocr_lang = v;
         }
         if let Some(v) = default_watermark_id {
             s.default_watermark_id = v;
@@ -1426,6 +1720,12 @@ pub fn log_line(msg: String) {
     if msg.contains("App visible label=main") {
         crate::MAIN_VISIBLE.store(true, std::sync::atomic::Ordering::SeqCst);
     }
+}
+
+/// 前端业务操作日志：写入 app.log，供设置页「日志显示区」读取
+#[tauri::command]
+pub fn log_event(tag: String, detail: String) {
+    crate::log::log(&format!("[{tag}] {detail}"));
 }
 
 #[derive(serde::Serialize, Clone)]
@@ -1477,20 +1777,28 @@ pub fn get_logs(limit: Option<usize>) -> Result<Vec<LogLine>, String> {
             }
         }
     }
+    // app.log 为当前文件，其后 .1/.2/.3 依次更旧
     files.sort_by_key(|p| p.file_name().map(|n| n.to_string_lossy().to_string()));
-    let mut lines: Vec<String> = Vec::new();
+    let limit = limit.unwrap_or(300).min(1000);
+    // 只保留最近 limit 条：从最新文件末尾倒着读，凑够即停，
+    // 避免每次轮询把全部轮转文件（最多 8MB）整体读进内存再反转。
+    let mut lines: Vec<String> = Vec::with_capacity(limit);
     for f in files {
+        if lines.len() >= limit {
+            break;
+        }
         if let Ok(content) = std::fs::read_to_string(&f) {
-            for l in content.lines() {
+            for l in content.lines().rev() {
                 if !l.trim().is_empty() {
                     lines.push(l.to_string());
+                    if lines.len() >= limit {
+                        break;
+                    }
                 }
             }
         }
     }
-    lines.reverse();
-    let limit = limit.unwrap_or(300);
-    Ok(lines.into_iter().take(limit).map(|l| parse_log_line(&l)).collect())
+    Ok(lines.into_iter().map(|l| parse_log_line(&l)).collect())
 }
 
 /// 清空全部日志文件（保留文件本身，截断内容）。
@@ -1606,7 +1914,7 @@ pub fn get_backup_stats(state: State<AppState>) -> Result<BackupStats, String> {
     // 3. 水印：图片文件数 / 文字数 + 各自体积
     {
         let dir = crate::paths::images_dir().join("watermarks");
-        let list: Vec<serde_json::Value> = std::fs::read_to_string(dir.join("index.json"))
+        let list: Vec<serde_json::Value> = std::fs::read_to_string(wm_index_path())
             .ok().and_then(|x| serde_json::from_str(&x).ok()).unwrap_or_default();
         let mut img_count = 0i64; let mut img_bytes = 0i64;
         let mut txt_count = 0i64; let mut txt_bytes = 0i64;
@@ -1828,7 +2136,7 @@ pub fn export_backup(
     if want_watermarks {
         let mut arr = Vec::new();
         let dir = crate::paths::images_dir().join("watermarks");
-        if let Ok(index) = std::fs::read_to_string(dir.join("index.json")) {
+        if let Ok(index) = std::fs::read_to_string(wm_index_path()) {
             if let Ok(list) = serde_json::from_str::<Vec<serde_json::Value>>(&index) {
                 for wm in list {
                     let mut j = wm.clone();
@@ -2131,7 +2439,7 @@ pub fn import_backup(state: State<AppState>, json: String) -> Result<ImportResul
     if let Some(watermarks) = &payload.watermarks {
         let wm_dir = crate::paths::images_dir().join("watermarks");
         let _ = std::fs::create_dir_all(&wm_dir);
-        let mut existing: Vec<serde_json::Value> = std::fs::read_to_string(wm_dir.join("index.json"))
+        let mut existing: Vec<serde_json::Value> = std::fs::read_to_string(wm_index_path())
             .ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
         for (idx, wm) in watermarks.iter().enumerate() {
             let id = wm.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
@@ -2158,10 +2466,11 @@ pub fn import_backup(state: State<AppState>, json: String) -> Result<ImportResul
                 existing.push(j);
             }
         }
-        let tmp = wm_dir.join("index.json.tmp");
+        let idx_path = wm_index_path();
+        let tmp = idx_path.with_extension("json.tmp");
         if serde_json::to_string_pretty(&existing).ok()
             .and_then(|s| std::fs::write(&tmp, s).ok())
-            .and_then(|_| std::fs::rename(&tmp, wm_dir.join("index.json")).ok()).is_none() {
+            .and_then(|_| std::fs::rename(&tmp, &idx_path).ok()).is_none() {
             res.failed += 1;
             res.failures.push(ImportFailure { index: -1, name: "水印索引".into(), reason: "写入 index.json 失败".into() });
         }
@@ -3157,7 +3466,19 @@ fn wm_dir() -> std::path::PathBuf {
 }
 
 fn wm_index_path() -> std::path::PathBuf {
-    wm_dir().join("index.json")
+    let base = crate::paths::images_dir();
+    let path = base.join("watermarks-index.json");
+    // 老版本索引在水印目录里，搬到上层，保证用户看到的文件夹只有图片
+    let old = wm_dir().join("index.json");
+    if old.is_file() {
+        if !path.exists() {
+            let _ = std::fs::rename(&old, &path);
+        }
+        if path.exists() {
+            let _ = std::fs::remove_file(&old);
+        }
+    }
+    path
 }
 
 fn wm_load() -> Vec<WatermarkAsset> {
@@ -3186,15 +3507,16 @@ fn new_wm_id() -> String {
 #[tauri::command]
 pub fn list_watermarks() -> Result<Vec<WatermarkAsset>, String> {
     let mut list = wm_load();
+    // 文件被用户在资源管理器里删掉的图片条目直接跳过，避免列表里出现空图
+    list.retain(|a| match (&a.kind, &a.file) {
+        (k, Some(f)) if k == "image" => wm_dir().join(f).is_file(),
+        _ => true,
+    });
     for a in &mut list {
         if a.kind == "image" {
             if let Some(f) = &a.file {
                 if let Ok(bytes) = std::fs::read(wm_dir().join(f)) {
-                    use base64::Engine as _;
-                    a.data_url = Some(format!(
-                        "data:image/png;base64,{}",
-                        base64::engine::general_purpose::STANDARD.encode(bytes)
-                    ));
+                    a.data_url = Some(wm_data_url(&bytes));
                 }
             }
         }
@@ -3251,17 +3573,30 @@ pub fn save_image_watermark(app: tauri::AppHandle, name: String, data_url: Strin
     if bytes.len() > 12 * 1024 * 1024 {
         return Err("图片不能超过 12MB".into());
     }
-    let img = image::load_from_memory(&bytes).map_err(|e| format!("不支持的图片格式: {e}"))?;
-    let mut png = Vec::new();
-    img.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
-        .map_err(|e| format!("图片转码失败: {e}"))?;
+    // SVG 原样保存（矢量、任意尺寸清晰）；其他位图照旧转成 PNG 统一落盘
+    let (ext, payload) = match wm_image_kind(&bytes) {
+        Some("svg") => {
+            if bytes.len() > 4 * 1024 * 1024 {
+                return Err("SVG 不能超过 4MB".into());
+            }
+            svg_check(&bytes)?;
+            ("svg", bytes)
+        }
+        _ => {
+            let img = image::load_from_memory(&bytes).map_err(|e| format!("不支持的图片格式: {e}"))?;
+            let mut png = Vec::new();
+            img.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+                .map_err(|e| format!("图片转码失败: {e}"))?;
+            ("png", png)
+        }
+    };
     let mut list = wm_load();
     if list.len() >= 80 {
         return Err("水印资源最多 80 个".into());
     }
     let id = new_wm_id();
-    let file = format!("{id}.png");
-    std::fs::write(wm_dir().join(&file), &png).map_err(|e| e.to_string())?;
+    let file = format!("{id}.{ext}");
+    std::fs::write(wm_dir().join(&file), &payload).map_err(|e| e.to_string())?;
     let asset = WatermarkAsset {
         id,
         name: name.to_string(),
@@ -3304,7 +3639,10 @@ pub fn delete_watermark(app: tauri::AppHandle, id: String) -> Result<(), String>
             // 只允许删除水印目录内的普通文件名，防止被篡改的索引指向任意路径。
             let file = std::path::Path::new(&f);
             let safe = file.file_name().and_then(|n| n.to_str())
-                .map(|n| n == f && !n.contains("..") && n.to_ascii_lowercase().ends_with(".png"))
+                .map(|n| {
+                    let lower = n.to_ascii_lowercase();
+                    n == f && !n.contains("..") && (lower.ends_with(".png") || lower.ends_with(".svg"))
+                })
                 .unwrap_or(false);
             if safe {
                 let _ = std::fs::remove_file(wm_dir().join(file));
@@ -3316,6 +3654,281 @@ pub fn delete_watermark(app: tauri::AppHandle, id: String) -> Result<(), String>
     let _ = app.emit("wm-changed", ());
     crate::log::log(&format!("[wm] delete id={id}"));
     Ok(())
+}
+
+// ============================ 资源目录扫描 ============================
+// 背景图与水印都是「索引驱动」：只认 index.json 里登记过的文件。
+// 用户把图片直接丢进目录时，靠这里的 rescan_* 把新文件补进索引、把失效条目清掉。
+
+#[derive(serde::Serialize)]
+pub struct RescanReport {
+    pub added: i64,
+    pub removed: i64,
+    pub skipped: Vec<String>,
+}
+
+/// 判定图片类型：仅 PNG / SVG（水印必须是透明底，JPG/WebP 一律不收）
+fn wm_image_kind(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]) {
+        return Some("png");
+    }
+    let head = String::from_utf8_lossy(&bytes[..bytes.len().min(512)]);
+    let t = head.trim_start_matches('\u{feff}').trim_start();
+    if t.starts_with("<svg") || t.starts_with("<?xml") {
+        if String::from_utf8_lossy(bytes).contains("<svg") {
+            return Some("svg");
+        }
+    }
+    None
+}
+
+/// 只收纯图形 SVG：脚本、foreignObject、外链一律拒收。
+/// 这些 SVG 只在 <img>/canvas 里栅格化使用，不注入 DOM，但仍按白名单过滤一遍。
+fn svg_check(bytes: &[u8]) -> Result<(), String> {
+    let text = String::from_utf8_lossy(bytes).to_ascii_lowercase();
+    for bad in [
+        "<script", "<foreignobject", "javascript:",
+        "xlink:href=\"http", "xlink:href='http",
+        "href=\"http", "href='http",
+    ] {
+        if text.contains(bad) {
+            return Err("仅支持纯图形 SVG（不含脚本、外链、嵌入网页）".into());
+        }
+    }
+    Ok(())
+}
+
+/// 按实际文件类型给 data URL 前缀，SVG 不能用 image/png，否则 WebView 解不出来
+fn wm_data_url(bytes: &[u8]) -> String {
+    use base64::Engine as _;
+    let mime = match wm_image_kind(bytes) {
+        Some("svg") => "image/svg+xml",
+        _ => "image/png",
+    };
+    format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes))
+}
+
+fn dir_mtime_ms(p: &std::path::Path) -> i64 {
+    std::fs::metadata(p)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+/// 打开水印资源目录（用户可直接往里放 PNG / SVG）
+#[tauri::command]
+pub fn open_watermark_dir() -> Result<(), String> {
+    let dir = wm_dir();
+    let _ = std::fs::create_dir_all(&dir);
+    crate::clipboard::open_external(dir.to_string_lossy().as_ref())
+}
+
+/// 打开背景图目录（用户可直接往里放图片）
+#[tauri::command]
+pub fn open_background_dir() -> Result<(), String> {
+    bg_migrate_legacy();
+    let dir = bg_gallery_dir();
+    let _ = std::fs::create_dir_all(&dir);
+    crate::clipboard::open_external(dir.to_string_lossy().as_ref())
+}
+
+/// 扫描水印目录：新文件入索引、失联的图片条目移除。文字水印不受影响。
+#[tauri::command]
+pub fn rescan_watermarks(app: tauri::AppHandle) -> Result<RescanReport, String> {
+    let dir = wm_dir();
+    let _ = std::fs::create_dir_all(&dir);
+    let mut list = wm_load();
+    let mut report = RescanReport { added: 0, removed: 0, skipped: Vec::new() };
+
+    // 1) 反向同步：图片条目对应的文件没了就移除
+    let before = list.len();
+    list.retain(|a| match (&a.kind, &a.file) {
+        (k, Some(f)) if k == "image" => dir.join(f).is_file(),
+        _ => true,
+    });
+    report.removed = (before - list.len()) as i64;
+
+    // 2) 正向同步：目录里没登记的文件补进索引
+    let mut known: std::collections::HashSet<String> =
+        list.iter().filter_map(|a| a.file.clone()).collect();
+    let mut paths: Vec<std::path::PathBuf> = std::fs::read_dir(&dir)
+        .map_err(|e| format!("读取水印目录失败：{e}"))?
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.is_file())
+        .collect();
+    paths.sort_by_key(|p| dir_mtime_ms(p));
+
+    for path in paths {
+        let Some(name) = path.file_name().and_then(|n| n.to_str()).map(|s| s.to_string()) else { continue };
+        if name.starts_with('.') || name.eq_ignore_ascii_case("index.json") {
+            continue;
+        }
+        let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+        if ext != "png" && ext != "svg" {
+            report.skipped.push(format!("{name}：只支持 PNG / SVG"));
+            continue;
+        }
+        if known.contains(&name) {
+            continue;
+        }
+        if list.len() >= 80 {
+            report.skipped.push("水印资源已达 80 个上限，其余文件未导入".into());
+            break;
+        }
+        let bytes = match std::fs::read(&path) {
+            Ok(b) => b,
+            Err(_) => {
+                report.skipped.push(format!("{name}：读取失败（可能被占用）"));
+                continue;
+            }
+        };
+        let kind = match wm_image_kind(&bytes) {
+            Some(k) => k,
+            None => {
+                report.skipped.push(format!("{name}：不是有效的 PNG / SVG"));
+                continue;
+            }
+        };
+        if kind == "svg" {
+            if bytes.len() > 4 * 1024 * 1024 {
+                report.skipped.push(format!("{name}：SVG 超过 4MB"));
+                continue;
+            }
+            if svg_check(&bytes).is_err() {
+                report.skipped.push(format!("{name}：仅支持纯图形 SVG（不含脚本 / 外链）"));
+                continue;
+            }
+        } else if bytes.len() > 12 * 1024 * 1024 {
+            report.skipped.push(format!("{name}：图片超过 12MB"));
+            continue;
+        }
+        // 文件名本身就是 wm_xxx 时沿用，避免同一文件被重复登记成不同 id
+        let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("水印").to_string();
+        let mut id = if stem.starts_with("wm_") { stem.clone() } else { new_wm_id() };
+        while list.iter().any(|a| a.id == id) {
+            id = new_wm_id();
+        }
+        list.push(WatermarkAsset {
+            id,
+            name: stem,
+            kind: "image".into(),
+            text: None,
+            file: Some(name.clone()),
+            data_url: None,
+        });
+        known.insert(name);
+        report.added += 1;
+    }
+
+    if report.added > 0 || report.removed > 0 {
+        wm_save(&list)?;
+        // 默认水印指向已失效的资源时回落到内置徽标（内置 id 以 builtin: 开头，不动）
+        let cur = crate::settings::load().default_watermark_id;
+        let stale = !cur.is_empty()
+            && !cur.starts_with("builtin:")
+            && !list.iter().any(|a| a.id == cur);
+        if stale {
+            let _ = crate::settings::update(|s| s.default_watermark_id = String::new());
+        }
+        let _ = app.emit("wm-changed", ());
+        crate::log::log(&format!(
+            "[wm] rescan added={} removed={} skipped={}",
+            report.added, report.removed, report.skipped.len()
+        ));
+    }
+    Ok(report)
+}
+
+/// 扫描背景图目录：新文件入图库、失联条目移除，选中项失效时回落到最后一张。
+#[tauri::command]
+pub fn rescan_backgrounds(app: tauri::AppHandle) -> Result<RescanReport, String> {
+    bg_migrate_legacy();
+    let dir = bg_gallery_dir();
+    let mut idx = bg_index_load();
+    let mut report = RescanReport { added: 0, removed: 0, skipped: Vec::new() };
+
+    let before = idx.items.len();
+    idx.items.retain(|a| dir.join(&a.file).is_file());
+    report.removed = (before - idx.items.len()) as i64;
+    let selection_lost = report.removed > 0
+        && !idx.items.iter().any(|x| x.id == idx.selected_id);
+    if selection_lost {
+        idx.selected_id = idx.items.last().map(|x| x.id.clone()).unwrap_or_default();
+    }
+
+    let mut known: std::collections::HashSet<String> =
+        idx.items.iter().map(|a| a.file.clone()).collect();
+    let mut paths: Vec<std::path::PathBuf> = std::fs::read_dir(&dir)
+        .map_err(|e| format!("读取背景图目录失败：{e}"))?
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.is_file())
+        .collect();
+    paths.sort_by_key(|p| dir_mtime_ms(p));
+
+    for path in paths {
+        let Some(name) = path.file_name().and_then(|n| n.to_str()).map(|s| s.to_string()) else { continue };
+        if name.starts_with('.') || name.eq_ignore_ascii_case("index.json") {
+            continue;
+        }
+        let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+        if !matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp") {
+            report.skipped.push(format!("{name}：只支持 PNG / JPG / WebP"));
+            continue;
+        }
+        if known.contains(&name) {
+            continue;
+        }
+        let bytes = match std::fs::read(&path) {
+            Ok(b) => b,
+            Err(_) => {
+                report.skipped.push(format!("{name}：读取失败（可能被占用）"));
+                continue;
+            }
+        };
+        if bytes.len() > 20 * 1024 * 1024 {
+            report.skipped.push(format!("{name}：图片超过 20MB"));
+            continue;
+        }
+        let is_png = bytes.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]);
+        let is_jpg = bytes.starts_with(&[0xFF, 0xD8, 0xFF]);
+        let is_webp = bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP";
+        if !is_png && !is_jpg && !is_webp {
+            report.skipped.push(format!("{name}：不是有效的 PNG / JPG / WebP"));
+            continue;
+        }
+        let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("背景").to_string();
+        let mut id = if stem.starts_with("bg_") { stem.clone() } else { new_bg_id() };
+        while idx.items.iter().any(|x| x.id == id) {
+            id = new_bg_id();
+        }
+        idx.items.push(BackgroundAsset {
+            id,
+            file: name.clone(),
+            size: bytes.len() as i64,
+            name: stem,
+            added_at: dir_mtime_ms(&path),
+        });
+        known.insert(name);
+        report.added += 1;
+    }
+
+    if report.added > 0 || report.removed > 0 {
+        bg_index_save(&idx)?;
+        if selection_lost {
+            if let Some(p) = bg_selected_path() {
+                let _ = app.emit("bg-changed", serde_json::json!({
+                    "kind": "image", "imagePath": p.to_string_lossy().to_string(), "version": 0,
+                }));
+            }
+        }
+        crate::log::log(&format!(
+            "[bg] rescan added={} removed={} skipped={}",
+            report.added, report.removed, report.skipped.len()
+        ));
+    }
+    Ok(report)
 }
 
 const SHORTCUT_PS: &str = r#"param([string]$IconPath,[string]$TargetPath)
@@ -5012,4 +5625,59 @@ pub fn stash_paste(state: State<AppState>, id: i64, mode: Option<String>) -> Res
         return Ok(crate::paste::paste_into(target));
     }
     Ok(false)
+}
+
+#[cfg(test)]
+mod seed_tests {
+    use super::*;
+
+    fn tmp_root(tag: &str) -> std::path::PathBuf {
+        let p = std::env::temp_dir().join(format!("ic_seed_{}_{}", tag, std::process::id()));
+        let _ = std::fs::remove_dir_all(&p);
+        std::fs::create_dir_all(&p).unwrap();
+        p
+    }
+
+    #[test]
+    fn builtin_wallpaper_seeded_once_then_stays_deleted() {
+        let dir = tmp_root("bg");
+        assert!(bg_seed_builtin_into(&dir), "首次应播种");
+        let idx: BackgroundIndex =
+            serde_json::from_str(&std::fs::read_to_string(dir.join("gallery-index.json")).unwrap()).unwrap();
+        assert_eq!(idx.items.len(), 1);
+        assert_eq!(idx.items[0].name, "初音未来・冬日");
+        assert!(idx.items[0].file.ends_with(".webp"));
+        assert!(idx.selected_id.is_empty(), "内置图不得自动成为当前背景");
+        let img = dir.join("gallery").join(&idx.items[0].file);
+        assert_eq!(
+            std::fs::metadata(&img).unwrap().len(),
+            BUILTIN_BG.len() as u64,
+            "落盘字节必须与编进 exe 的一致"
+        );
+        assert!(dir.join(".gallery-seeded").exists(), "标记要写在 gallery 之外");
+
+        // 模拟用户删除后重启：不得复活
+        std::fs::remove_file(&img).unwrap();
+        assert!(!bg_seed_builtin_into(&dir), "标记存在时不再播种");
+        assert!(!img.exists(), "用户删掉的图不能复活");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn seed_keeps_existing_gallery_and_selection() {
+        let dir = tmp_root("keep");
+        std::fs::create_dir_all(dir.join("gallery")).unwrap();
+        std::fs::write(dir.join("gallery").join("bg_old.webp"), b"old").unwrap();
+        std::fs::write(
+            dir.join("gallery-index.json"),
+            r#"{"items":[{"id":"bg_old","file":"bg_old.webp","size":3,"name":"旧图","added_at":1}],"selected_id":"bg_old"}"#,
+        )
+        .unwrap();
+        assert!(bg_seed_builtin_into(&dir));
+        let idx: BackgroundIndex =
+            serde_json::from_str(&std::fs::read_to_string(dir.join("gallery-index.json")).unwrap()).unwrap();
+        assert_eq!(idx.items.len(), 2, "内置图追加在用户已有图之后");
+        assert_eq!(idx.selected_id, "bg_old", "不能改动用户已选的背景");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

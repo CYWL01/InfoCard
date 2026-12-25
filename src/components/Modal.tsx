@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from "framer-motion";
-import type { ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
 
 interface ModalProps {
   open: boolean;
@@ -8,9 +8,23 @@ interface ModalProps {
   children: ReactNode;
   footer?: ReactNode;
   wide?: boolean;
+  /** 打开时是否允许 Esc 关闭（默认否，确认类弹窗保持现状） */
+  esc?: boolean;
 }
 
-export default function Modal({ open, title, onClose, children, footer, wide }: ModalProps) {
+export default function Modal({ open, title, onClose, children, footer, wide, esc }: ModalProps) {
+  useEffect(() => {
+    if (!open || !esc) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [open, esc, onClose]);
+
   return (
     <AnimatePresence>
       {open && (

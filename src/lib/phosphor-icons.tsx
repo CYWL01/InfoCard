@@ -45,6 +45,7 @@ import {
   FolderOpen as PFolderOpen,
   Gear as PGear,
   GearSix as PGearSix,
+  Globe as PGlobe,
   GithubLogo as PGithubLogo,
   House as PHouse,
   Image as PImage,
@@ -95,6 +96,7 @@ import {
   Trash as PTrash,
   Tray as PTray,
   UploadSimple as PUploadSimple,
+  User as PUser,
   Wrench as PWrench,
   X as PX,
 } from "@phosphor-icons/react";
@@ -195,6 +197,8 @@ export const Underline = PTextUnderline;
 export const Undo2 = PArrowUUpLeft;
 export const Unlink = PLinkBreak;
 export const Upload = PUploadSimple;
+export const Globe = PGlobe;
+export const User = PUser;
 export const Wand2 = PMagicWand;
 export const WholeWord = PTextAa;
 export const Wrench = PWrench;

@@ -8,7 +8,7 @@ import { PALETTES, useThemeStore } from "./store/theme";
 import { applyGlassVars, useGlassStore } from "./store/glass";
 import { useSurfaceStore } from "./store/surface";
 import { useEditorPrefsStore } from "./store/editorPrefs";
-import { applyBackgroundVars, useBackgroundStore, type BgSettings } from "./store/background";
+import { applyBackgroundVars, BG_DEFAULT_PRESET, presetPaletteOf, useBackgroundStore, type BgSettings } from "./store/background";
 import { applyCustomVars, clearCustomVars, useCustomStore } from "./store/custom";
 import { useWindowState } from "./store/window";
 import { useClipboardStore } from "./store/clipboard";
@@ -168,6 +168,48 @@ export default function App() {
     document.documentElement.setAttribute("data-window", windowKind);
   }, [theme, palette, logoColor, glass.skin, surface, showLineNumbers, isToast, isShot, isPin, isPinMenu, isSettings]);
 
+  // 壁纸优先：预设壁纸 → 该壁纸的配套配色（图片壁纸的取色在设置页选择时完成，纯色沿用当前配色）。
+  // accentManual 只表示「用户在当前这张壁纸上手动选过配色」，换壁纸时由选择壁纸的地方清掉。
+  useEffect(() => {
+    if (bg.accentManual) return;
+    const preset = presetPaletteOf(bg);
+    if (preset && preset !== useThemeStore.getState().palette) {
+      useThemeStore.getState().setPalette(preset);
+    }
+  }, [bg.kind, bg.preset, bg.accentManual]);
+
+  // 壁纸文件丢失自愈：图片壁纸被外部删掉（资源管理器里删、图库清空）时，
+  // 回落到默认壁纸并同步它的配套配色，避免留下一片底色 + 旧取色。
+  useEffect(() => {
+    if (bg.kind !== "image" || !bg.imagePath) return;
+    let alive = true;
+    const check = () => {
+      void api
+        .listBackgrounds()
+        .then((list) => {
+          if (!alive) return;
+          const path = useBackgroundStore.getState().imagePath;
+          if (!path) return;
+          const exists = list.items.some((x) => x.path === path);
+          if (exists) return;
+          useBackgroundStore.getState().patch({
+            kind: "preset",
+            preset: BG_DEFAULT_PRESET.id,
+            imagePath: null,
+            accentManual: false,
+          });
+          useThemeStore.getState().setPalette(BG_DEFAULT_PRESET.palette);
+        })
+        .catch(() => {});
+    };
+    check();
+    window.addEventListener("focus", check);
+    return () => {
+      alive = false;
+      window.removeEventListener("focus", check);
+    };
+  }, [bg.kind, bg.imagePath]);
+
   // 玻璃参数实时应用到 CSS 变量；跨窗口 storage 同步。
   useEffect(() => {
     if (palette === "custom") applyCustomVars(custom, bg.kind === "image");
@@ -190,7 +232,7 @@ export default function App() {
   // 背景（内置预设 / 自定义图片 / 纯色）：写入 --bg-image / --bg-blur / --bg-scrim
   useEffect(() => {
     applyBackgroundVars(theme, bg, palette === "custom" ? custom.background : undefined);
-  }, [theme, palette, custom.background, custom.glass, bg.kind, bg.preset, bg.imagePath, bg.blur, bg.scrim, bg.version]);
+  }, [theme, palette, custom.background, custom.glass, bg.kind, bg.preset, bg.imagePath, bg.blur, bg.scrim, bg.version, bg.showPlant]);
 
   // 背景确定后按实际图片与蒙版重算玻璃薄衬，保证文字达到 WCAG AA。
   // 切档会改变薄衬下限（clear 档 .16 / heavy 档 .08），所以档位也是依赖项。
@@ -660,3 +702,5 @@ export default function App() {
     </div>
   );
 }
+
+

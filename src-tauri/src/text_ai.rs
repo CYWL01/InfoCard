@@ -23,8 +23,8 @@ const PORT: u16 = 18766;
 const REQ_TIMEOUT: Duration = Duration::from_secs(180);
 /// 单块翻译的请求超时：一块卡住不能拖死整篇（GPU 下通常 1～4 秒，CPU 长文留足余量）
 const CHUNK_TIMEOUT: Duration = Duration::from_secs(90);
-/// 引擎上下文窗口（token）
-const CTX_TOKENS: u32 = 8192;
+/// Context window passed to llama-server (tokens).
+pub(crate) const CTX_TOKENS: u32 = 8192;
 
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
@@ -78,7 +78,12 @@ pub(crate) fn bundled_model(app: &tauri::AppHandle) -> Option<PathBuf> {
     None
 }
 
-/// 模型选择顺序：设置里手动指定的优先，其次随包内置。
+/// Currently selected text model path (used by the engine planner UI).
+pub(crate) fn current_model_path(app: &tauri::AppHandle) -> Option<PathBuf> {
+    model_path(app, &crate::settings::load())
+}
+
+/// Model selection order: manually configured path first, then bundled model.
 fn model_path(app: &tauri::AppHandle, settings: &crate::settings::Settings) -> Option<PathBuf> {
     let p = settings.text_ai_model.trim();
     if !p.is_empty() {
@@ -139,8 +144,8 @@ fn health() -> bool {
     String::from_utf8_lossy(&buf).contains("\"status\":\"ok\"")
 }
 
-/// 起一次引擎并等它真正 ready；`extra_args` 决定是否上 GPU。
-fn spawn_and_wait(bin: &Path, model: &Path, extra: &[String]) -> Result<(), String> {
+/// Start the text engine once and wait until /health is ready.
+fn spawn_and_wait(bin: &Path, model: &Path, threads: u32, extra: &[String]) -> Result<(), String> {
     let mut slot = server_slot()
         .lock()
         .map_err(|e| format!("文本引擎状态异常: {e}"))?;
@@ -154,7 +159,7 @@ fn spawn_and_wait(bin: &Path, model: &Path, extra: &[String]) -> Result<(), Stri
     cmd.arg("-m")
         .arg(model)
         .arg("-t")
-        .arg("6")
+        .arg(threads.to_string())
         .arg("-c")
         .arg(CTX_TOKENS.to_string())
         .arg("--port")
@@ -174,11 +179,30 @@ fn spawn_and_wait(bin: &Path, model: &Path, extra: &[String]) -> Result<(), Stri
     let child = cmd.spawn().map_err(|e| format!("启动文本引擎失败: {e}"))?;
     *slot = Some(child);
 
-    // 轮询端口：2B 约 2～5 秒；8B 在机械盘或首次加载可能更久，给到 60 秒
-    for _ in 0..240 {
+    // Poll /health: CPU takes 2-5s, GPU needs longer (first CUDA launch can
+    // spend about a minute on kernel JIT). Fail fast when the process exits
+    // early so the next fallback plan runs immediately.
+    for _ in 0..720 {
         std::thread::sleep(Duration::from_millis(250));
         if health() {
             return Ok(());
+        }
+        let early = {
+            let mut guard = match server_slot().lock() {
+                Ok(g) => g,
+                Err(_) => return Err("文本引擎状态异常".to_string()),
+            };
+            let status = match guard.as_mut() {
+                Some(c) => c.try_wait().ok().flatten(),
+                None => None,
+            };
+            if status.is_some() {
+                *guard = None;
+            }
+            status
+        };
+        if let Some(st) = early {
+            return Err(format!("文本引擎进程提前退出（{st}）"));
         }
     }
     if let Some(child) = slot.as_mut() {
@@ -195,18 +219,29 @@ fn ensure_server(app: &tauri::AppHandle, model: &Path) -> Result<(), String> {
     }
     let bin = server_bin(app)?;
     let force_cpu = crate::settings::load().engine_force_cpu;
-    let args = crate::engine::launch_args(&bin, force_cpu);
-    let gpu = args.iter().any(|a| a == "99");
-    match spawn_and_wait(&bin, model, &args) {
-        Ok(()) => Ok(()),
-        Err(e) if gpu => {
-            // 显卡这条路走不通（驱动太老、显存被占、模型太大）：退回 CPU，功能不受影响
-            crate::log::log(&format!("[text-ai] gpu start failed: {e}; fallback to cpu"));
-            spawn_and_wait(&bin, model, &[])
-                .map_err(|e2| format!("显卡启动失败（{e}），回退 CPU 也失败：{e2}"))
+    let model_bytes = std::fs::metadata(model).map(|m| m.len()).unwrap_or(0);
+    let threads = crate::engine::cpu_threads();
+    let plans = crate::engine::plan_candidates(&bin, force_cpu, model_bytes, CTX_TOKENS);
+    let mut last_err: Option<String> = None;
+    for plan in &plans {
+        match spawn_and_wait(&bin, model, threads, &plan.args) {
+            Ok(()) => {
+                crate::log::log(&format!(
+                    "[text-ai] started with plan={} backend={} hybrid={} threads={}",
+                    plan.label, plan.backend, plan.hybrid, threads
+                ));
+                return Ok(());
+            }
+            Err(e) => {
+                crate::log::log(&format!(
+                    "[text-ai] plan {} failed: {e}; trying next fallback",
+                    plan.label
+                ));
+                last_err = Some(e);
+            }
         }
-        Err(e) => Err(e),
     }
+    Err(last_err.unwrap_or_else(|| "文本引擎启动失败".to_string()))
 }
 
 fn shut_server() -> Result<(), String> {

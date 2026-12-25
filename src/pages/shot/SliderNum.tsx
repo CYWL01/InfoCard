@@ -1,35 +1,28 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 
 /**
- * 截图面板统一的「滑块 + 数字输入」行。
+ * 截图面板统一的「拉杆 + 手动输入」数值行。
  *
- * 目标：所有数值项既能拖动快速调（滑块），又能键入精确值（数字框）。
- * - `min` / `max` 是滑块行程；数字框允许比滑块更宽的范围
- *   （`inputMin` / `inputMax`，用于投影偏移这类需要输入大值的项），
- *   这样「保留数字精确输入」不会因为滑块上限被截断。
- * - 值超出滑块行程时，滑块停在上限/下限，但数字框仍显示真实值。
+ * 两条硬约束（用户明确提出）：
+ * 1. 拉杆与数字输入必须并存——拖快、输入准；
+ * 2. 字号 / 间距 / 圆角这类没有天然上限的量，拉杆不能撞到上限就停：
+ *    不传 max 即「无上限」，拖到右端时行程自动再扩 1.5 倍，输入框可直接填任意值。
+ *    只有 0–100% 这类本身有界的量才传 max。
  */
-export interface SliderNumProps {
-  label: string;
+export interface RangeNumProps {
   value: number;
   onChange: (n: number) => void;
-  /** 滑块下限（默认 0） */
   min?: number;
-  /** 滑块上限（缺省时按当前值自适应，仅作兜底） */
+  /** 硬上限；不传 = 无上限（行程随拖动自动扩展） */
   max?: number;
-  /** 滑块步进（默认 1） */
   step?: number;
-  /** 数字框允许的更宽下限（默认同 min） */
-  inputMin?: number;
-  /** 数字框允许的更宽上限（默认 100000） */
-  inputMax?: number;
   unit?: string;
-  /** 数字框小数位（默认 0：整数） */
   decimals?: number;
   disabled?: boolean;
+  ariaLabel?: string;
+  /** 数字框宽度（px），默认 56 */
+  inputWidth?: number;
 }
-
-const HARD_MAX = 100000;
 
 function clamp(n: number, a: number, b: number): number {
   return Math.min(b, Math.max(a, n));
@@ -40,70 +33,104 @@ function fmt(n: number, decimals: number): string {
   return decimals > 0 ? n.toFixed(decimals).replace(/\.?0+$/, "") : String(Math.round(n));
 }
 
-export function SliderNum({
-  label,
+/** 拉杆 + 数字输入：无上限时行程自动增长，数字框永远可以填更大 */
+export function RangeNum({
   value,
   onChange,
   min = 0,
   max,
   step = 1,
-  inputMin,
-  inputMax,
   unit,
   decimals = 0,
   disabled,
-}: SliderNumProps) {
+  ariaLabel,
+  inputWidth = 56,
+}: RangeNumProps) {
   const safe = Number.isFinite(value) ? value : min;
-  // 滑块行程：默认按当前值兜底，保证任何调用点都有可拖动范围
-  const lo = Math.min(min, Math.round(safe));
-  const hi = Math.max(max ?? Math.max(min + 100, Math.round(Math.abs(safe)) + 10), lo + 1);
-  const typedLo = Math.min(inputMin ?? lo, lo);
-  const typedHi = Math.max(inputMax ?? HARD_MAX, hi);
-  const [draft, setDraft] = useState(() => fmt(safe, decimals));
+  // 无上限模式的当前行程终点（拖到底就扩）
+  const [ceiling, setCeiling] = useState(() => Math.max(min + 200, Math.ceil(Math.abs(safe) * 2) + 1));
+  const growRef = useRef(ceiling);
+  const hi = max != null ? max : Math.max(ceiling, Math.ceil(safe));
+  if (max == null && hi !== growRef.current) growRef.current = hi;
 
-  // 外部值变化（切形状 / 撤销重做 / 预设）时同步输入框
+  const [draft, setDraft] = useState(fmt(safe, decimals));
   useEffect(() => {
     setDraft(fmt(safe, decimals));
   }, [safe, decimals]);
 
+  const pct = hi > min ? clamp(((safe - min) / (hi - min)) * 100, 0, 100) : 0;
+
   const commit = (n: number) => {
     if (!Number.isFinite(n)) return;
-    onChange(clamp(decimals > 0 ? n : Math.round(n), typedLo, typedHi));
+    const v = Math.max(min, max != null ? Math.min(max, n) : n);
+    // 填了比行程更大的值 → 行程跟着长，滑块不会卡在最右端
+    if (max == null && v > ceiling) setCeiling(Math.ceil(v * 1.2));
+    onChange(decimals > 0 ? Number(v.toFixed(decimals)) : Math.round(v));
   };
 
-  const onType = (raw: string) => {
-    setDraft(raw);
-    const n = Number(raw);
-    if (raw.trim() !== "" && Number.isFinite(n)) commit(n);
+  const onSlide = (raw: string) => {
+    const v = Number(raw);
+    if (max == null && v >= ceiling) setCeiling(Math.max(Math.ceil(ceiling * 1.5), Math.ceil(ceiling) + 10));
+    commit(v);
   };
 
   return (
-    <div className={`shot-style-row shot-slider-row${disabled ? " disabled" : ""}`}>
-      <span className="shot-slider-label">{label}</span>
+    <>
       <input
         className="shot-range"
         type="range"
-        min={lo}
+        min={min}
         max={hi}
         step={step}
-        value={clamp(safe, lo, hi)}
+        value={clamp(safe, min, hi)}
         disabled={disabled}
-        aria-label={label}
-        onChange={(e) => commit(Number(e.target.value))}
+        aria-label={ariaLabel}
+        aria-valuetext={`${fmt(safe, decimals)}${unit ? ` ${unit}` : ""}`}
+        style={{ "--pct": `${pct}%` } as CSSProperties}
+        onChange={(e) => onSlide(e.target.value)}
       />
       <input
         className="shot-num-input"
         type="number"
-        step={decimals > 0 ? Math.pow(10, -decimals) : 1}
-        min={typedLo}
-        max={typedHi}
+        min={min}
+        max={max}
+        step={step}
         value={draft}
         disabled={disabled}
-        aria-label={label}
-        onChange={(e) => onType(e.target.value)}
+        aria-label={ariaLabel}
+        style={{ width: inputWidth }}
+        onChange={(e) => {
+          const raw = e.target.value;
+          setDraft(raw);
+          const n = Number(raw);
+          if (raw.trim() !== "" && Number.isFinite(n)) commit(n);
+        }}
         onBlur={() => setDraft(fmt(safe, decimals))}
       />
-      {unit ? <em className="shot-style-unit">{unit}</em> : null}
+      {unit ? <span className="shot-style-unit">{unit}</span> : null}
+    </>
+  );
+}
+
+/** 带标签的一整行（详细样式卡片外的场景用） */
+export interface SliderNumProps extends RangeNumProps {
+  label: string;
+  /** 兼容旧调用：历史上用 inputMin/inputMax 给数字框放宽范围，现在统一走 min / max */
+  inputMin?: number;
+  inputMax?: number;
+}
+
+export function SliderNum({ label, disabled, inputMin, min, max, ...rest }: SliderNumProps) {
+  return (
+    <div className={`shot-style-row shot-slider-row${disabled ? " disabled" : ""}`}>
+      <span className="shot-slider-label">{label}</span>
+      <RangeNum
+        {...rest}
+        min={inputMin ?? min}
+        max={max}
+        disabled={disabled}
+        ariaLabel={label}
+      />
     </div>
   );
 }

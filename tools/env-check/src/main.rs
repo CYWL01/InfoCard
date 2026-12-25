@@ -606,12 +606,12 @@ fn main() {
             if gb < 12 {
                 items.push(
                     Item::new(Lv::Fail, "磁盘可用空间", format!("{gb} GB，编译会中途写满"))
-                        .hint("模型约 2.2 GB + 编译产物约 15 GB + 安装包 2.3 GB，请至少留 25 GB"),
+                        .hint("模型约 2.2 GB + 编译产物约 15 GB + 安装包约 2.6 GB，请至少留 25 GB"),
                 );
             } else if gb < need {
                 items.push(
                     Item::new(Lv::Warn, "磁盘可用空间", format!("{gb} GB，偏紧（建议 ≥ {need} GB）"))
-                        .hint("模型 2.2 GB + 编译中间产物 + 2.3 GB 安装包，中途满了会构建失败"),
+                        .hint("模型 2.2 GB + 编译中间产物 + 2.6 GB 安装包，中途满了会构建失败"),
                 );
             } else {
                 items.push(Item::new(Lv::Ok, "磁盘可用空间", format!("{gb} GB")));
@@ -779,10 +779,31 @@ fn main() {
         );
     }
 
+    // 已经在项目目录里就不再让人 git clone；版本号从 package.json 读，升级后不用改源码重编
+    let ver = project
+        .as_ref()
+        .and_then(|p| std::fs::read_to_string(p.join("package.json")).ok())
+        .and_then(|s| {
+            let i = s.find("\"version\"")?;
+            let rest = &s[i + "\"version\"".len()..];
+            let rest = &rest[rest.find(':')? + 1..];
+            let rest = &rest[rest.find('"')? + 1..];
+            rest.find('"').map(|q| rest[..q].to_string())
+        })
+        .unwrap_or_else(|| "2.1.0".to_string());
+
     println!();
-    println!("{}", paint(BOLD, "  环境齐了之后，在项目目录依次执行："));
-    println!("      git clone https://github.com/CYWL01/InfoCard.git");
-    println!("      cd InfoCard");
+    match &project {
+        Some(dir) => {
+            println!("{}", paint(BOLD, "  当前就在项目目录，接着依次执行："));
+            println!("      cd \"{}\"", dir.display());
+        }
+        None => {
+            println!("{}", paint(BOLD, "  环境齐了之后，依次执行："));
+            println!("      git clone https://github.com/CYWL01/InfoCard.git");
+            println!("      cd InfoCard");
+        }
+    }
     println!("      npm ci                                   安装前端依赖");
     println!("      npm run check                            类型检查 + 导出回归 + 单测");
     println!("      npm run installer                        构建并打包，产物在桌面");
@@ -797,7 +818,7 @@ fn main() {
         "      {}",
         paint(
             DIM,
-            "安装包：dist-installer\\InfoCard_2.1.0_x64_setup.exe，并会复制一份到桌面"
+            &format!("安装包：dist-installer\\InfoCard_{ver}_x64_setup.exe，并会复制一份到桌面")
         )
     );
     println!();

@@ -12,7 +12,7 @@ export interface WinSize {
 export const DEFAULT_SIZE: Record<SizeState, WinSize> = {
   clipboard: { w: 431, h: 808 },
   infocard_narrow: { w: 431, h: 808 },
-  infocard_wide: { w: 1180, h: 800 },
+  infocard_wide: { w: 1180, h: 808 },
 };
 
 export const ALL_SIZE_STATES: SizeState[] = ["clipboard", "infocard_narrow", "infocard_wide"];

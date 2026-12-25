@@ -1,4 +1,4 @@
-﻿/* ==========================================================
+/* ==========================================================
    InfoCard · 非玻璃实色皮肤（2026-11-28）
    ----------------------------------------------------------
    与液态玻璃正交的第二套材质：面板不透明、零 backdrop-filter，
@@ -114,6 +114,9 @@ html[data-surface="solid"].editor-transparent .editor-app-shell {
 html[data-surface="solid"] body::before {
   display: none !important;
 }
+/* 实色皮肤把窗口底与面板底都改成不透明的 --solid-panel，植物纹样在这个皮肤下
+   不可见（纹样画在 body::before 里，而实色皮肤隐藏该层，见 base.css）。
+   想看到纹样把皮肤切到「玻璃」即可。 */
 /* 光斑在实色皮肤下保留但压到极淡，避免"塑料渐变"感 */
 html[data-surface="solid"] .app-shell::before,
 html[data-surface="solid"] .app-shell::after {
@@ -197,7 +200,7 @@ html[data-surface="solid"] :is(
 /* ---------- 4. L3 控件层：输入 / 按钮 / 选择卡 ---------- */
 html[data-surface="solid"] :is(
   .st-input,
-  textarea:where(:not(.shot-textarea):not(.pin-text-input)),
+  textarea:where(:not(.shot-textarea):not(.pin-text-input):not(.ee-source-editor):not(.ee-plain-editor)),
   .st-color-hex,
   .select-field-trigger,
   .st-seg,
@@ -228,7 +231,7 @@ html[data-surface="solid"] :is(
   .st-input,
   .st-color-hex,
   .search-input,
-  textarea:where(:not(.shot-textarea):not(.pin-text-input))
+  textarea:where(:not(.shot-textarea):not(.pin-text-input):not(.ee-source-editor):not(.ee-plain-editor))
 ) {
   background-color: var(--solid-field) !important;
   border-color: var(--n3) !important;
@@ -690,7 +693,7 @@ html[data-theme="dark"][data-surface="solid"] :is(.st-filter-chip, .sec-nav-chip
 
 /* 15.4 输入域做成「凹槽」：界面是一整块白面，凹槽才有纵深；
    搜索框 / 输入框用 --solid-field（浅色 #F5F5F7），按钮用 --solid-control（#F0F0F3） */
-html[data-theme][data-surface="solid"] :is(.search-input, .st-input, .st-color-hex, textarea:where(:not(.shot-textarea):not(.pin-text-input))) {
+html[data-theme][data-surface="solid"] :is(.search-input, .st-input, .st-color-hex, textarea:where(:not(.shot-textarea):not(.pin-text-input):not(.ee-source-editor):not(.ee-plain-editor))) {
   background-color: var(--solid-field) !important;
   border-color: color-mix(in srgb, var(--solid-edge) 62%, var(--solid-panel)) !important;
   border-radius: 8px !important;
@@ -760,3 +763,4 @@ html[data-theme][data-surface="solid"] :is(
 html[data-theme][data-surface="solid"] .modal {
   border-radius: 12px !important;
 }
+

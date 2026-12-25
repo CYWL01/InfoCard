@@ -1,8 +1,8 @@
 ; InfoCard 安装包（Inno Setup）
 ;
 ; 两种形态：
-;   完整版：内置 OCR 模型 + 运行时 + 翻译模型（约 2.2 GB，超出 GitHub Release 单文件 2 GiB 上限）
-;   轻量版（/DLite=1）：只内置 OCR 模型 + 运行时（约 760 MB），翻译模型由用户后补
+;   完整版：内置 OCR 模型 + 运行时（CPU/Vulkan/CUDA）+ 翻译模型（约 2.6 GB，超出 GitHub Release 单文件 2 GiB 上限）
+;   轻量版（/DLite=1）：只内置 OCR 模型 + 运行时（CPU/Vulkan/CUDA）（约 1.1 GB），翻译模型由用户后补
 ;
 ; 构建：
 ;   1) node node_modules\@tauri-apps\cli\tauri.js build --no-bundle
@@ -61,17 +61,19 @@ Name: "zh"; MessagesFile: "compiler:Languages\ChineseSimplified.isl"
 
 [Files]
 Source: "{#SrcExe}"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#SrcRes}\vlm\*"; DestDir: "{app}\vlm"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#SrcRes}\vlm\*"; DestDir: "{app}\vlm"; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist
 #ifndef LITE
-; 轻量版不含翻译模型（1.46 GB），装了也放不下 GitHub Release 的 2 GiB 单文件上限
-Source: "{#SrcRes}\textai\*"; DestDir: "{app}\textai"; Flags: ignoreversion recursesubdirs createallsubdirs
+; 轻量版不含翻译模型（1.49 GB），装了也放不下 GitHub Release 的 2 GiB 单文件上限
+Source: "{#SrcRes}\textai\*"; DestDir: "{app}\textai"; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist
 #endif
 Source: "..\infocard-guide.html"; DestDir: "{app}"; Flags: ignoreversion
 ; 模型本身是不可压缩数据，单独关掉压缩，省掉十几分钟的 lzma 空转
+; skipifsourcedoesntexist：允许在没有模型的情况下出「最小包」（npm run installer 的
+; --allow-missing-models 已显式确认过），否则 ISCC 会因通配符匹配不到文件直接报错
 #ifndef LITE
-Source: "{#SrcRes}\textai\models\*.gguf"; DestDir: "{app}\textai\models"; Flags: ignoreversion nocompression
+Source: "{#SrcRes}\textai\models\*.gguf"; DestDir: "{app}\textai\models"; Flags: ignoreversion nocompression skipifsourcedoesntexist
 #endif
-Source: "{#SrcRes}\vlm\models\*.gguf"; DestDir: "{app}\vlm\models"; Flags: ignoreversion nocompression
+Source: "{#SrcRes}\vlm\models\*.gguf"; DestDir: "{app}\vlm\models"; Flags: ignoreversion nocompression skipifsourcedoesntexist
 
 [InstallDelete]
 ; 旧版 NSIS 留下的：旧卸载器、旧说明书、已下线的 PP-OCRv5 资源
@@ -198,7 +200,7 @@ begin
     RegDeleteKeyIncludingSubkeys(HKLM, 'SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{#AppName}');
 #ifdef LITE
     { 轻量版：告诉用户翻译模型怎么补，避免以为功能坏了 }
-    MsgBox('这是轻量版安装包，内置了文字识别所需的小模型，但没有内置 1.46 GB 的翻译模型。' + #13#10 + #13#10 +
+    MsgBox('这是轻量版安装包，内置了文字识别所需的小模型，但没有内置 1.49 GB 的翻译模型。' + #13#10 + #13#10 +
            '要用翻译和智能整理，两种办法任选其一：' + #13#10 +
            '1) 打开「设置 → 模型」，点一下下载（联网，走国内镜像，可断点续传）；' + #13#10 +
            '2) 下载 textai.zip，解压到安装目录，形成 textai\models\MiniCPM5-2B-Q4_K_M.gguf。',

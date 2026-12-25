@@ -91,9 +91,11 @@ Sans SC；本轮按上述口径重新引入 Inter / Noto Sans SC 作为界面字
 | 资产 | 位置 | 许可 | 说明 |
 | --- | --- | --- | --- |
 | CoMER 手写公式模型 | `public/models/comer/{encoder,decoder}_int8.onnx`、`vocab.json` | Apache-2.0 | 取自 ink-on v0.1.0 release：https://github.com/kimseungdae/ink-on/releases |
-| llama.cpp 运行时 | `src-tauri/resources/vlm/bin/`（**未入库**） | MIT | https://github.com/ggml-org/llama.cpp ，同时需保留其中的 `LICENSE-LLVM-OpenMP` |
-| Xiaomi-OCR-0 Q4_K_M / mmproj | `src-tauri/resources/vlm/models/`（**未入库**） | 使用前请自行确认 | 本项目只按其文件名约定调用，未随仓库分发 |
-| MiniCPM5-2B Q4_K_M | `src-tauri/resources/textai/models/`（**未入库**） | 使用前请自行确认 | 资料夹「智能整理」使用，本项目未随仓库分发 |
+| llama.cpp 运行时（CPU + Vulkan + CUDA 构建） | `src-tauri/resources/vlm/bin/`（**未入库**） | MIT | https://github.com/ggml-org/llama.cpp b13042，同时需保留其中的 `LICENSE-LLVM-OpenMP` |
+| NVIDIA CUDA Runtime（`cudart64_12.dll` / `cublas64_12.dll` / `cublasLt64_12.dll`） | `src-tauri/resources/vlm/bin/`（**未入库**） | NVIDIA CUDA Toolkit EULA（允许随应用再分发） | 取自 llama.cpp b13042 的 `cudart-llama-bin-win-cuda-12.4-x64.zip`，使 NVIDIA 显卡走 CUDA 加速；不安装则自动回退 Vulkan / CPU |
+| Xiaomi-OCR-0 Q4_K_M / mmproj | `src-tauri/resources/vlm/models/`（**未入库**） | 使用前请自行确认 | 官方项目：https://github.com/xiaomi-research/Xiaomi-OCR-0 ；本项目只按其文件名约定调用，未随仓库分发 |
+| MiniCPM5-2B Q4_K_M | `src-tauri/resources/textai/models/`（**未入库**） | 使用前请自行确认 | 资料夹「智能整理」与翻译使用，本项目未随仓库分发 |
+| 可选下载文本模型：MiniCPM5-1B / Qwen3-4B / Qwen3-8B / Qwen3-14B / Qwen3-30B-A3B（GGUF Q4_K_M） | 用户机器数据目录 `models/textai/`（**不随包、不随仓库**） | 以各上游模型页为准（ModelScope / HuggingFace） | 仅在模型管理面板列出并按用户选择下载，不内置、不限制下载；来源与许可以上游页面为准 |
 
 ## 6. 图像资产
 

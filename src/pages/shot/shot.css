@@ -34,6 +34,8 @@ html[data-theme="light"][data-window="shot"] {
   --shot-accent-rgb: 91, 141, 239;
   --shot-secondary: #a8d8e8;
   --shot-secondary-rgb: 168, 216, 232;
+  /* 选区/标注框墨色，运行时按底图亮度改写（见 ShotPage 的 frameInk） */
+  --sel-ink: rgba(255, 255, 255, 0.95);
 
   /* 玻璃面板：与 html[data-window="shot"] 保持同一套配方（唯一事实源在上方），
      此处仅作为组件自包含的兜底值。真玻璃 = 薄冷色底 + 强模糊 + 1px 高光边 + 外圈勾边。 */
@@ -165,7 +167,7 @@ html[data-theme="dark"] .shot-root {
   background: var(--ds-fill-1, #ffffff);
   color: var(--ds-text, #17263d);
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.22);
-  font-family: "JetBrains Mono", "Sarasa Mono SC", monospace;
+  font-family: var(--font-mono);
   font-size: 11px;
 }
 [data-theme="dark"] .shot-long-preview,
@@ -231,16 +233,13 @@ html[data-theme="dark"] .shot-long-preview {
 
 .shot-crop .ReactCrop__crop-selection {
   z-index: 4;
-  /* 主题 2px 边框 + 外发光 */
-  border: 2px solid rgba(var(--shot-accent-rgb), 0.98);
+  /* 单色单线：颜色由底图亮度决定（--sel-ink，深底白 / 浅底近黑），不再叠外发光 */
+  border: 2px solid var(--sel-ink, rgba(255, 255, 255, 0.95));
   border-radius: 0;
   outline: none;
   background-image: none !important;
   animation: none !important;
-  box-shadow:
-    0 0 0 1px rgba(255, 255, 255, 0.72),
-    0 0 18px rgba(var(--shot-accent-rgb), 0.6),
-    inset 0 0 0 1px rgba(255, 255, 255, 0.35);
+  box-shadow: none;
 }
 
 /* 关掉 react-image-crop 自带 CSS 里那条滚动虚线（marching ants）。
@@ -257,12 +256,9 @@ html[data-theme="dark"] .shot-long-preview {
 .shot-crop .ReactCrop__drag-handle {
   width: 14px;
   height: 14px;
-  background: #fff;
-  border: 2px solid rgba(var(--shot-accent-rgb), 0.98);
-  box-shadow:
-    0 0 0 2px rgba(255, 255, 255, 0.55),
-    0 0 10px rgba(var(--shot-accent-rgb), 0.65),
-    0 2px 6px rgba(6, 16, 34, 0.55);
+  background: var(--sel-ink, #fff);
+  border: 2px solid var(--sel-ink, #fff);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
 }
 
 /* 选区已确定且正在标注（sel-active）：隐藏 ReactCrop 自己那套青色多层框，
@@ -394,6 +390,7 @@ html[data-theme="dark"] .shot-long-preview {
   background: transparent;
   font-weight: 600;
   caret-color: currentColor;
+  cursor: text !important;
 }
 .shot-text-input:focus,
 .shot-textarea:focus {
@@ -675,6 +672,14 @@ html[data-theme="dark"] .shot-long-preview {
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45);
 }
 
+/* 蜂窝模式的说明文字（无源遮罩提示） */
+.shot-hint-note {
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--shot-text-soft);
+  opacity: 0.85;
+}
+
 /* ---------------- 输入控件 ---------------- */
 
 .shot-num-input,
@@ -712,7 +717,7 @@ html[data-theme="dark"] .shot-long-preview {
   box-shadow: 0 0 0 3px rgba(var(--shot-accent-rgb), 0.18);
 }
 
-/* ---------------- 滑块 + 数字输入行 ---------------- */
+/* ---------------- 纯拉杆数值行 ---------------- */
 
 .shot-range,
 .shot-width-input {
@@ -727,13 +732,25 @@ html[data-theme="dark"] .shot-long-preview {
 
 .shot-range {
   width: 100%;
+  height: 6px;
+  border-radius: 999px;
+  background: linear-gradient(
+    90deg,
+    rgba(var(--shot-accent-rgb), 0.95) var(--pct, 50%),
+    rgba(255, 255, 255, 0.18) var(--pct, 50%)
+  );
 }
 
 .shot-width-input {
   flex: 1;
 }
 
-.shot-range::-webkit-slider-runnable-track,
+.shot-range::-webkit-slider-runnable-track {
+  height: 6px;
+  border-radius: 999px;
+  background: transparent;
+}
+
 .shot-width-input::-webkit-slider-runnable-track {
   height: 6px;
   border-radius: 999px;
@@ -774,7 +791,7 @@ html[data-theme="dark"] .shot-long-preview {
 
 .shot-slider-row {
   display: grid;
-  grid-template-columns: minmax(58px, max-content) minmax(84px, 1fr) 62px max-content;
+  grid-template-columns: minmax(58px, max-content) minmax(84px, 1fr) 62px auto;
   align-items: center;
   gap: 8px;
   min-height: 26px;
@@ -788,9 +805,14 @@ html[data-theme="dark"] .shot-long-preview {
   text-overflow: ellipsis;
 }
 
-.shot-slider-row .shot-num-input {
-  width: 62px;
+.shot-num-readout {
   justify-self: end;
+  min-width: 62px;
+  text-align: right;
+  font-family: var(--font-mono, ui-monospace, Consolas, monospace);
+  font-variant-numeric: tabular-nums;
+  color: var(--shot-text);
+  white-space: nowrap;
 }
 
 /* ---------------- 右键属性面板（替代底部设置栏 + 右上样式面板） ---------------- */
@@ -1195,6 +1217,10 @@ html[data-theme="dark"] .shot-long-preview {
 .shot-ctx-panel .shot-slider-row {
   flex-wrap: wrap;
   align-items: flex-start;
+}
+.shot-ctx-panel .shot-slider-row {
+  grid-template-columns: minmax(52px, max-content) minmax(60px, 1fr) 58px;
+  gap: 6px;
 }
 .shot-ctx-panel .shot-style-row > span:first-child,
 .shot-ctx-panel .shot-slider-label {
@@ -1771,6 +1797,32 @@ html[data-theme="light"] .shot-ctx-title {
   min-width: 0;
   font-size: 11px;
   color: var(--shot-text-soft);
+}
+/* 带拉杆的数值项改为一格上下两行：标签一行，拉杆 + 输入框一行 */
+.shot-mini-item:has(.shot-mini-row) {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 3px;
+}
+.shot-mini-item .shot-mini-label {
+  flex: 0 0 auto;
+  white-space: nowrap;
+  font-size: 11px;
+  color: var(--shot-text-soft);
+}
+.shot-mini-item .shot-mini-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.shot-mini-item .shot-mini-row .shot-range {
+  flex: 1 1 auto;
+  min-width: 44px;
+}
+.shot-mini-item .shot-mini-row .shot-num-input {
+  flex: 0 0 auto;
+  width: 48px;
 }
 .shot-mini-item > span {
   flex: 0 0 auto;

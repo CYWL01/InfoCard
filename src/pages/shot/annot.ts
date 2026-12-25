@@ -86,9 +86,8 @@ export type Shape =
       y: number;
       w: number;
       h: number;
+      /** 六边形格的半径（px）。马赛克只有「无源蜂窝」一种做法，不读被遮挡像素 */
       block: number;
-      /** 像素化或模糊；缺省 = 像素化 */
-      mode?: "mosaic" | "blur";
     };
 
 /** 水印：不属于标注图层，始终铺满当前截图选区（不可被拖动出框、无选区边框） */
@@ -106,6 +105,11 @@ export type WatermarkSpec = {
   image?: string;
   /** 选中的水印资源 id（设置窗口管理） */
   assetId?: string;
+  /**
+   * 给图片水印上色（只对内置单色矢量徽标生效）。
+   * 传色值即按该色重绘一份缓存画布；不传则原样贴（用户自制图片不能被改色）。
+   */
+  tintColor?: string;
   /** 图案相位偏移（拖动水印时改变；始终裁切在选区内） */
   offsetX: number;
   offsetY: number;
@@ -126,6 +130,12 @@ export const WM_DEFAULTS = {
 };
 
 /**
+ * 图片水印的默认高度。徽标是 3:1 的横版（标记 + 字标 + 副标），
+ * 沿用文字水印的 28px 会把副标糊成一团，所以图片资源单独给一个起步尺寸。
+ */
+export const WM_IMAGE_SIZE = 56;
+
+/**
  * 水印图层：每个图层是一份独立完整参数（可多层叠加，各自 tile/single）。
  * 截图与贴图共用同一图层模型，行为保持一致。
  */
@@ -141,6 +151,8 @@ export type WmLayer = {
   gapY: number;
   image?: string;
   assetId?: string;
+  /** 内置徽标用色：自动（按底图亮度）/ 深墨 / 白 */
+  tone?: "auto" | "ink" | "white";
   offsetX: number;
   offsetY: number;
 };
@@ -181,6 +193,17 @@ export function wmSpecOf(l: WmLayer): WatermarkSpec {
 }
 
 export const TEXT_SIZE = 20;
+
+/**
+ * 内置徽标的实际用色：auto 由底图亮度决定（深底→白，浅底→深墨）。
+ * 非内置资源（用户自制的 PNG/SVG/文字）返回 undefined，不做任何改色。
+ */
+export function wmTintOf(l: WmLayer, autoWhite: boolean): string | undefined {
+  if (!l.assetId || !l.assetId.startsWith("builtin:")) return undefined;
+  if (l.tone === "ink") return "#3A3D42";
+  if (l.tone === "white") return "#FFFFFF";
+  return autoWhite ? "#FFFFFF" : "#3A3D42";
+}
 
 export type Bounds = { x: number; y: number; w: number; h: number };
 
@@ -282,6 +305,38 @@ export function loadWatermarkImage(src: string): Promise<HTMLImageElement> {
   });
 }
 
+/**
+ * 给单色图片水印换成指定颜色：画进离屏画布后 source-in 铺色。
+ * 内置徽标是纯单色矢量，所以任意颜色都能干净替换；结果按「源 + 颜色」缓存。
+ */
+const wmTintCache = new Map<string, HTMLCanvasElement>();
+
+export function tintWatermarkImage(img: HTMLImageElement, color: string): HTMLCanvasElement | HTMLImageElement {
+  if (!color) return img;
+  const key = `${img.currentSrc || img.src}|${color}`;
+  const hit = wmTintCache.get(key);
+  if (hit) return hit;
+  const w = Math.max(1, img.naturalWidth || img.width);
+  const h = Math.max(1, img.naturalHeight || img.height);
+  const cv = document.createElement("canvas");
+  cv.width = w;
+  cv.height = h;
+  const g = cv.getContext("2d");
+  if (!g) return img;
+  g.drawImage(img, 0, 0, w, h);
+  g.globalCompositeOperation = "source-in";
+  g.fillStyle = color;
+  g.fillRect(0, 0, w, h);
+  wmTintCache.set(key, cv);
+  return cv;
+}
+
+/** 图片或离屏画布的固有尺寸（上色后是 canvas，没有 naturalWidth） */
+function imageIntrinsic(src: HTMLImageElement | HTMLCanvasElement): { w: number; h: number } {
+  if (src instanceof HTMLCanvasElement) return { w: src.width, h: src.height };
+  return { w: src.naturalWidth || src.width, h: src.naturalHeight || src.height };
+}
+
 /** 图片水印按高度 size 缩放后的宽高 */
 export function watermarkImageSize(src: string, size: number): { w: number; h: number } {
   const img = wmImageCache.get(src);
@@ -303,15 +358,15 @@ export function drawWatermark(
   area: { x: number; y: number; w: number; h: number },
 ) {
   if (area.w <= 1 || area.h <= 1) return;
-  const img = spec.image ? wmImageCache.get(spec.image) : null;
+  const rawImg = spec.image ? wmImageCache.get(spec.image) : null;
+  // 内置单色徽标按 tone 现上色；用户自制图片不传 tintColor，原样贴
+  const img = rawImg && spec.tintColor ? tintWatermarkImage(rawImg, spec.tintColor) : rawImg;
   const hasText = spec.text.trim().length > 0;
   if (!img && !hasText) return;
   const rad = (spec.angle * Math.PI) / 180;
   const size = Math.max(4, spec.size);
   const imgH = size;
-  const imgW = img
-    ? (img.naturalWidth / Math.max(1, img.naturalHeight)) * imgH
-    : 0;
+  const imgW = img ? (imageIntrinsic(img).w / Math.max(1, imageIntrinsic(img).h)) * imgH : 0;
   ctx.save();
   ctx.beginPath();
   ctx.rect(area.x, area.y, area.w, area.h);
@@ -610,7 +665,7 @@ export function resizeShape(s: Shape, handle: number, nx: number, ny: number): S
   return { ...s, x: box.x1, y: box.y1, w: box.nw, h: box.nh };
 }
 
-export function drawSelection(ctx: CanvasRenderingContext2D, s: Shape) {
+export function drawSelection(ctx: CanvasRenderingContext2D, s: Shape, ink = "rgba(255, 255, 255, 0.95)") {
   ctx.save();
   if (s.kind !== "arrow") {
     const b = shapeBounds(s);
@@ -618,27 +673,24 @@ export function drawSelection(ctx: CanvasRenderingContext2D, s: Shape) {
     const y = b.y - 3.5;
     const w = b.w + 7;
     const h = b.h + 7;
-    // 单框：一条白色虚线 + 同一笔的深色衬底。shadowBlur=0 让深色紧贴白线，
-    // 不再外扩成可见的第二圈（锚点"好几圈"的根因之一）。
+    // 单色虚线：颜色由底图亮度决定（深色底给白、浅色底给近黑），始终只有一条线。
     ctx.lineWidth = 1;
     ctx.setLineDash([4, 3]);
-    ctx.strokeStyle = "rgba(255, 255, 255, 0.95)";
-    ctx.shadowColor = "rgba(0, 0, 0, 0.75)";
+    ctx.strokeStyle = ink;
+    ctx.shadowColor = "transparent";
     ctx.shadowBlur = 0;
     ctx.shadowOffsetX = 0;
     ctx.shadowOffsetY = 0;
     ctx.strokeRect(x, y, w, h);
     ctx.setLineDash([]);
-    ctx.shadowColor = "transparent";
-    ctx.shadowBlur = 0;
   }
   const pts = handlePoints(s);
   for (let i = 0; i < pts.length; i++) {
     // 文本框隐藏上中/下中锚点（高度自动）
     if (s.kind === "text" && (i === 1 || i === 6)) continue;
     const [hx, hy] = pts[i];
-    ctx.fillStyle = "#fff";
-    ctx.strokeStyle = "rgba(0, 0, 0, 0.65)";
+    ctx.fillStyle = ink;
+    ctx.strokeStyle = ink;
     ctx.lineWidth = 1;
     ctx.fillRect(hx - 4, hy - 4, 8, 8);
     ctx.strokeRect(hx - 4, hy - 4, 8, 8);
@@ -646,26 +698,30 @@ export function drawSelection(ctx: CanvasRenderingContext2D, s: Shape) {
   ctx.restore();
 }
 
-function drawDashedBox(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number) {
+function drawDashedBox(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  ink = "rgba(255, 255, 255, 0.95)",
+) {
   ctx.save();
   ctx.lineWidth = 1;
   ctx.setLineDash([5, 4]);
-  ctx.strokeStyle = "rgba(255, 255, 255, 0.95)";
-  // 单框：虚线自带一层紧贴的深色衬底，浅色截图上也清晰（blur=0，不外扩成第二圈）
-  ctx.shadowColor = "rgba(0, 0, 0, 0.75)";
+  ctx.strokeStyle = ink;
+  ctx.shadowColor = "transparent";
   ctx.shadowBlur = 0;
   ctx.shadowOffsetX = 0;
   ctx.shadowOffsetY = 0;
   ctx.strokeRect(x + 0.5, y + 0.5, Math.max(0, w - 1), Math.max(0, h - 1));
   ctx.setLineDash([]);
-  ctx.shadowColor = "transparent";
-  ctx.shadowBlur = 0;
   ctx.restore();
 }
 
-export function drawDraftBox(ctx: CanvasRenderingContext2D, b: Bounds) {
+export function drawDraftBox(ctx: CanvasRenderingContext2D, b: Bounds, ink?: string) {
   if (b.w <= 0 || b.h <= 0) return;
-  drawDashedBox(ctx, b.x, b.y, b.w, b.h);
+  drawDashedBox(ctx, b.x, b.y, b.w, b.h, ink);
 }
 
 /** 文字编辑中的外框锚点：四角 + 左右边中点（上下中隐藏，高度自动） */
@@ -696,48 +752,77 @@ export function drawTextEditGuide(ctx: CanvasRenderingContext2D, b: Bounds, ring
   }
 }
 
-let mosaicTmp: HTMLCanvasElement | null = null;
+/* ------------------------------------------------------------------
+ * 无源蜂窝马赛克（honeycomb）
+ * 这是马赛克唯一的做法：完全不读取被遮挡区域的像素。
+ * 画面只由「六边形网格 + 一条彩虹色带」算出，因此同一块区域无论底下
+ * 是身份证号还是银行卡，输出像素完全一致 —— 不存在可被反推的信息。
+ * 唯一采样的像素在**框外**一圈环带（16px），只用来把彩虹整体转到
+ * 背景色的对侧，保证遮罩一眼能看出来（可读性），不泄漏框内内容。
+ * ------------------------------------------------------------------ */
 
-/**
- * 马赛克：先把源图区域缩到 (w/block × h/block)，再关掉平滑放大回去。
- * scale = 位图原生像素 / CSS 像素。
- */
-function drawMosaic(
-  ctx: CanvasRenderingContext2D,
-  bitmap: CanvasImageSource,
-  bitmapW: number,
-  bitmapH: number,
-  x: number,
-  y: number,
-  w: number,
-  h: number,
-  block: number,
-  scale: number,
-) {
-  const sx = Math.max(0, Math.min(bitmapW, Math.round(x * scale)));
-  const sy = Math.max(0, Math.min(bitmapH, Math.round(y * scale)));
-  const sw = Math.max(1, Math.min(bitmapW - sx, Math.round(w * scale)));
-  const sh = Math.max(1, Math.min(bitmapH - sy, Math.round(h * scale)));
-  const tw = Math.max(1, Math.ceil(w / block));
-  const th = Math.max(1, Math.ceil(h / block));
-  if (!mosaicTmp) mosaicTmp = document.createElement("canvas");
-  const tmp = mosaicTmp;
-  tmp.width = tw;
-  tmp.height = th;
-  const tctx = tmp.getContext("2d");
-  if (!tctx) return;
-  tctx.clearRect(0, 0, tw, th);
-  tctx.imageSmoothingEnabled = true;
-  tctx.drawImage(bitmap, sx, sy, sw, sh, 0, 0, tw, th);
-  ctx.save();
-  ctx.imageSmoothingEnabled = false;
-  ctx.drawImage(tmp, 0, 0, tw, th, x, y, w, h);
-  ctx.restore();
+const HONEY_ANCHORS = [
+  "#7C4DFF", "#4A6BFF", "#2BB8F0", "#22C79B",
+  "#8FD64A", "#FFCB3D", "#FF8A3D", "#FF4D7D",
+] as const;
+
+function hexRgb(h: string): [number, number, number] {
+  const v = parseInt(h.slice(1), 16);
+  return [(v >> 16) & 255, (v >> 8) & 255, v & 255];
 }
 
-/** 模糊：带外扩采样避免边缘透明，再 clip 回目标矩形 */
-function drawBlur(
-  ctx: CanvasRenderingContext2D,
+/** 锚色平滑插值成 256 级色带（避开 HSV 全色相环里的土黄/橄榄段） */
+const HONEY_LUT: [number, number, number][] = (() => {
+  const stops = HONEY_ANCHORS.map(hexRgb);
+  const out: [number, number, number][] = [];
+  const N = 256;
+  for (let i = 0; i < N; i++) {
+    const t = (i / (N - 1)) * (stops.length - 1);
+    const a = Math.floor(t);
+    const b = Math.min(stops.length - 1, a + 1);
+    const f = t - a;
+    out.push([
+      Math.round(stops[a][0] + (stops[b][0] - stops[a][0]) * f),
+      Math.round(stops[a][1] + (stops[b][1] - stops[a][1]) * f),
+      Math.round(stops[a][2] + (stops[b][2] - stops[a][2]) * f),
+    ]);
+  }
+  return out;
+})();
+
+const HONEY_ARC_MID_HUE = (() => {
+  const [r, g, b] = HONEY_LUT[128];
+  const mx = Math.max(r, g, b);
+  const mn = Math.min(r, g, b);
+  if (mx === mn) return 0;
+  const d = mx - mn;
+  let h: number;
+  if (mx === r) h = ((g - b) / d + (g < b ? 6 : 0)) / 6;
+  else if (mx === g) h = ((b - r) / d + 2) / 6;
+  else h = ((r - g) / d + 4) / 6;
+  return h * 360;
+})();
+
+/** 色带取色：t∈[0,1]，shiftDeg 为整体色相偏移，mul 为明度系数（做缝用） */
+function honeyCss(t: number, shiftDeg: number, mul = 1): string {
+  const tt = (((t + shiftDeg / 360) % 1) + 1) % 1;
+  const c = HONEY_LUT[Math.min(255, Math.max(0, Math.round(tt * 255)))];
+  const r = Math.min(255, Math.round(c[0] * mul));
+  const g = Math.min(255, Math.round(c[1] * mul));
+  const b = Math.min(255, Math.round(c[2] * mul));
+  return `rgb(${r},${g},${b})`;
+}
+
+let ringTmp: HTMLCanvasElement | null = null;
+
+/** 蜂窝色相偏移缓存（按形状引用 + 框位置），避免每帧重算环带、也避免改动 shape 对象 */
+const honeyShiftCache = new WeakMap<Shape, { key: string; shift: number }>();
+
+/**
+ * 只读框外环带的平均色相（按饱和度×明度加权做圆周平均）。
+ * 框内一个像素都不碰；返回 null 表示环带几乎无色（纯黑白底）。
+ */
+function ringHueShift(
   bitmap: CanvasImageSource,
   bitmapW: number,
   bitmapH: number,
@@ -745,23 +830,137 @@ function drawBlur(
   y: number,
   w: number,
   h: number,
-  radius: number,
   scale: number,
+): number {
+  const pad = 16 * scale;
+  const strips: [number, number, number, number][] = [
+    [(x * scale) - pad, (y * scale) - pad, (w * scale) + pad * 2, pad], // 上
+    [(x * scale) - pad, (y + h) * scale, (w * scale) + pad * 2, pad], // 下
+    [(x * scale) - pad, y * scale, pad, h * scale], // 左
+    [(x + w) * scale, y * scale, pad, h * scale], // 右
+  ];
+  if (!ringTmp) ringTmp = document.createElement("canvas");
+  const cv = ringTmp;
+  cv.width = 96;
+  cv.height = 96;
+  const c = cv.getContext("2d", { willReadFrequently: true });
+  if (!c) return 0;
+  let hx = 0;
+  let hy = 0;
+  let wsum = 0;
+  for (const [sx, sy, sw, sh] of strips) {
+    const cx = Math.max(0, Math.min(bitmapW, Math.round(sx)));
+    const cy = Math.max(0, Math.min(bitmapH, Math.round(sy)));
+    const cw = Math.max(0, Math.min(bitmapW - cx, Math.round(sw)));
+    const ch = Math.max(0, Math.min(bitmapH - cy, Math.round(sh)));
+    if (cw < 2 || ch < 2) continue;
+    c.clearRect(0, 0, 96, 96);
+    c.drawImage(bitmap, cx, cy, cw, ch, 0, 0, 24, 24);
+    const data = c.getImageData(0, 0, 24, 24).data;
+    for (let i = 0; i < data.length; i += 4) {
+      const r = data[i] / 255;
+      const g = data[i + 1] / 255;
+      const b = data[i + 2] / 255;
+      const mx = Math.max(r, g, b);
+      const mn = Math.min(r, g, b);
+      const d = mx - mn;
+      const sat = mx === 0 ? 0 : d / mx;
+      const hue =
+        d === 0 ? 0 : mx === r ? ((g - b) / d + (g < b ? 6 : 0)) / 6
+        : mx === g ? ((b - r) / d + 2) / 6
+        : ((r - g) / d + 4) / 6;
+      const wt = sat * (0.25 + mx);
+      hx += Math.cos(hue * Math.PI * 2) * wt;
+      hy += Math.sin(hue * Math.PI * 2) * wt;
+      wsum += wt;
+    }
+  }
+  if (wsum < 1e-3) return 0;
+  const bgHue = ((Math.atan2(hy, hx) / (Math.PI * 2)) * 360 + 360) % 360;
+  // 把色带中段转到背景色相的对侧：色彩永远离背景 ≥ 90°
+  return (bgHue + 180 - HONEY_ARC_MID_HUE + 720) % 360;
+}
+
+/**
+ * 蜂窝马赛克：六边形铺砌，每格颜色只由格心在「主方向」上的位置决定（不读任何图像像素）。
+ * 主方向 = 选框长边：宽 ≥ 高时横向（左→右），高 > 宽时纵向（上→下，格子随之转 90°）。
+ * 缝 = 同色压暗的整块底（沿主方向分段渐变），实体格收缩 4.5% 让缝宽均匀 ≈1px。
+ * 不用 stroke：描边在非整数 DPR / 导出缩放下粗细会跳，还会在裁剪边界留残条。
+ */
+function drawHoneycomb(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  cell: number,
+  shiftDeg: number,
 ) {
-  const r = Math.max(1, radius);
-  const pad = r * 2;
-  const sx = Math.max(0, Math.round((x - pad) * scale));
-  const sy = Math.max(0, Math.round((y - pad) * scale));
-  const sw = Math.max(1, Math.min(bitmapW - sx, Math.round((w + pad * 2) * scale)));
-  const sh = Math.max(1, Math.min(bitmapH - sy, Math.round((h + pad * 2) * scale)));
-  const dx = sx / scale;
-  const dy = sy / scale;
+  // 主方向：长边。接近正方形（比值 < 1.15）一律走横向，避免来回跳。
+  const vertical = h > w * 1.15;
+  let R = Math.max(3, cell);
+  // 主方向要至少放得下 3 个格：放不下就降档，别只剩一列
+  const span = vertical ? h : w;
+  while (span / (Math.sqrt(3) * R) < 3.2 && R > 6) R = Math.max(6, R * 0.82);
+  // 沿主方向的格距 = √3·R（也是六边形的外接直径），垂直方向的行距 = 1.5·R
+  const pitchMain = Math.sqrt(3) * R;
+  const pitchCross = 1.5 * R;
+  const mainLen = Math.max(1, vertical ? h : w);
   ctx.save();
   ctx.beginPath();
   ctx.rect(x, y, w, h);
   ctx.clip();
-  ctx.filter = `blur(${r}px)`;
-  ctx.drawImage(bitmap, sx, sy, sw, sh, dx, dy, sw / scale, sh / scale);
+  // 底（缝）：同色压暗，沿主方向 24 段渐变铺满 —— 缝隙里也不会露白，颜色随位置走
+  const seamGrad = vertical
+    ? ctx.createLinearGradient(0, y, 0, y + mainLen)
+    : ctx.createLinearGradient(x, 0, x + mainLen, 0);
+  for (let i = 0; i <= 24; i++) {
+    seamGrad.addColorStop(i / 24, honeyCss(i / 24, shiftDeg, 0.7));
+  }
+  ctx.fillStyle = seamGrad;
+  ctx.fillRect(x, y, w, h);
+  // 每格都是纯色；顶点角度：横向=尖顶六边形，纵向=平顶六边形（转 30°）
+  const baseA = vertical ? 0 : -90;
+  const drawCell = (cx: number, cy: number, t: number) => {
+    ctx.beginPath();
+    for (let k = 0; k < 6; k++) {
+      const a = ((60 * k + baseA) * Math.PI) / 180;
+      const px = cx + Math.cos(a) * R * 0.945;
+      const py = cy + Math.sin(a) * R * 0.945;
+      if (k === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    ctx.fillStyle = honeyCss(t, shiftDeg, 1);
+    ctx.fill();
+  };
+  // 网格锚定在框左上角，并向外多铺一圈，保证四周边缘也被格子压满（不留深色带）
+  if (!vertical) {
+    const rows = Math.ceil(h / pitchCross) + 2;
+    const cols = Math.ceil(w / pitchMain) + 2;
+    for (let ri = -1; ri <= rows; ri++) {
+      const cy = y + ri * pitchCross - R;
+      const off = Math.abs(ri) % 2 === 1 ? pitchMain / 2 : 0;
+      for (let ci = -1; ci <= cols; ci++) {
+        const cx = x + ci * pitchMain + off;
+        // 位置不取到 1：色带首尾同色，取 1 会让边缘回卷成首色，出现杂色残条
+        const t = Math.min(0.9975, Math.max(0, (cx - x) / mainLen));
+        drawCell(cx, cy, t);
+      }
+    }
+  } else {
+    const cols = Math.ceil(w / pitchCross) + 2;
+    const rows = Math.ceil(h / pitchMain) + 2;
+    for (let ci = -1; ci <= cols; ci++) {
+      const cx = x + ci * pitchCross - R;
+      const off = Math.abs(ci) % 2 === 1 ? pitchMain / 2 : 0;
+      for (let ri = -1; ri <= rows; ri++) {
+        const cy = y + ri * pitchMain + off;
+        const t = Math.min(0.9975, Math.max(0, (cy - y) / mainLen));
+        drawCell(cx, cy, t);
+      }
+    }
+  }
   ctx.restore();
 }
 
@@ -911,18 +1110,24 @@ export function drawShapes(
       }
       if (!st.bg && st.shadow) clearShadow(ctx);
     } else if (s.kind === "mosaic") {
-      if (opts?.skipMosaic === i || !bitmap) {
+      if (opts?.skipMosaic === i) {
         // 拖拽/缩放中的马赛克：虚线框 + 框内半透明主题色覆盖，
-        // 让用户一眼看到当前框住的区域（松手后才真正像素化）。
+        // 让用户一眼看到当前框住的区域（松手后才真正绘制）。
         if (opts?.mosaicHint) {
           ctx.fillStyle = opts.mosaicHint;
           ctx.fillRect(s.x, s.y, s.w, s.h);
         }
         drawDashedBox(ctx, s.x, s.y, s.w, s.h);
-      } else if (s.mode === "blur") {
-        drawBlur(ctx, bitmap, bitmapW, bitmapH, s.x, s.y, s.w, s.h, s.block, scale);
       } else {
-        drawMosaic(ctx, bitmap, bitmapW, bitmapH, s.x, s.y, s.w, s.h, s.block, scale);
+        // 无源蜂窝：色相偏移按框位置缓存，框一变就重算（只读框外环带，框内一个像素都不取样）
+        const key = `${Math.round(s.x)},${Math.round(s.y)},${Math.round(s.w)},${Math.round(s.h)}`;
+        const hit = honeyShiftCache.get(s);
+        let shift = hit && hit.key === key ? hit.shift : 0;
+        if (bitmap && (!hit || hit.key !== key)) {
+          shift = ringHueShift(bitmap, bitmapW, bitmapH, s.x, s.y, s.w, s.h, scale);
+          honeyShiftCache.set(s, { key, shift });
+        }
+        drawHoneycomb(ctx, s.x, s.y, s.w, s.h, s.block, shift);
       }
     }
     ctx.restore();

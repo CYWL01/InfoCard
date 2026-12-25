@@ -20,8 +20,10 @@ import type {
   PinInfo,
   PinRect,
   WatermarkAsset,
+  RescanReport,
   OcrDelivery,
 } from "../types";
+import { withBuiltinWatermarks } from "./watermark-builtin";
 
 export type LogLineEntry = {
   ts: string;
@@ -110,6 +112,7 @@ export const api = {
     invoke<void>("favorite_entry", { id, favorite }),
 
   clearAll: () => invoke<void>("clear_all"),
+  clearSelectedData: (parts: string[]) => invoke<void>("clear_selected_data", { parts }),
 
   getEntryText: (id: number) => invoke<string | null>("get_entry_text", { id }),
 
@@ -184,6 +187,10 @@ export const api = {
   importBackup: (json: string) => invoke<ImportResult>("import_backup", { json }),
 
   listBackgrounds: () => invoke<BackgroundList>("list_backgrounds"),
+  /** 打开背景图目录，用户可直接往里放图片 */
+  openBackgroundFolder: () => invoke<void>("open_background_dir"),
+  /** 扫描背景图目录，把用户新丢进去的图片补进图库 */
+  rescanBackgrounds: () => invoke<RescanReport>("rescan_backgrounds"),
   /** 从背景图提取 5 色配色（后端解码，绕开 asset 协议的同源限制） */
   extractPalette: (path: string) =>
     invoke<{ primary: string; secondary: string; background: string; glass: string; text: string }>(
@@ -201,7 +208,6 @@ export const api = {
     stash_mask_sensitive?: boolean;
     autohide?: boolean;
     winv_takeover?: boolean;
-    ocr_lang?: string;
     default_watermark_id?: string;
     default_watermark_mode?: "tile" | "single";
     clipboard_w?: number | null;
@@ -216,7 +222,6 @@ export const api = {
       stashMaskSensitive: p.stash_mask_sensitive ?? null,
       autohide: p.autohide ?? null,
       winvTakeover: p.winv_takeover ?? null,
-      ocrLang: p.ocr_lang ?? null,
       defaultWatermarkId: p.default_watermark_id ?? null,
       defaultWatermarkMode: p.default_watermark_mode ?? null,
       clipboardW: p.clipboard_w ?? null,
@@ -281,6 +286,20 @@ export const api = {
   reclassifyAll: () => invoke<number>("reclassify_all"),
   openUrl: (url: string) => invoke<void>("open_url", { url }),
   openManual: () => invoke<void>("open_manual"),
+  /** 日志目录绝对路径（设置页「数据与日志」显示 + 打开） */
+  getLogDir: () => invoke<string>("get_log_dir"),
+  /** 在资源管理器里打开一个已存在的目录 */
+  openDir: (path: string) => invoke<void>("open_dir", { path }),
+  /** 检查 GitHub Release 是否比当前版本新（只比对，不下载） */
+  checkUpdate: () =>
+    invoke<{
+      ok: boolean;
+      newer: boolean;
+      current: string;
+      latest: string;
+      url: string;
+      message: string | null;
+    }>("check_update"),
   getImageEdgeColor: (path: string) => invoke<string>("get_image_edge_color", { path }),
   getAllTags: () => invoke<[string, number][]>("get_all_tags"),
   /** R7：打开/唤醒 OCR 结果窗口并投递结果（新旧载荷联合类型） */
@@ -327,6 +346,23 @@ export const api = {
   ocrVlmClearModel: () => invoke<void>("ocr_vlm_clear_model"),
   ocrVlmUnload: () => invoke<void>("ocr_vlm_unload").catch(() => {}),
   ocrVlmCancel: () => invoke<void>("ocr_vlm_cancel").catch(() => {}),
+  /** Check the official Xiaomi-OCR-0 upstream for a possible newer commit / release (hint only) */
+  ocrModelCheckUpdate: () =>
+    invoke<{
+      ok: boolean;
+      has_update: boolean;
+      current: string;
+      latest: string;
+      latest_date: string;
+      url: string;
+      hf_url: string;
+      builtin_model: string;
+      builtin_mmproj: string;
+      builtin_model_sha256: string;
+      builtin_mmproj_sha256: string;
+      builtin_bytes: number;
+      message: string;
+    }>("ocr_model_check_update"),
   /** 智能整理组件状态（是否已选模型 / 引擎是否在跑） */
   textAiStatus: () =>
     invoke<{ installed: boolean; running: boolean; model: string; model_mb: number; builtin: boolean }>(
@@ -415,12 +451,21 @@ export const api = {
   /** 推理后端：现在用显卡还是 CPU、为什么这么选 */
   engineInfo: () =>
     invoke<{
-      backend: "vulkan" | "cpu";
+      backend: "cuda" | "vulkan" | "cpu";
       device: string;
       reason: string;
       runtime_gpu: boolean;
+      runtime_cuda: boolean;
+      runtime_vulkan: boolean;
       force_cpu: boolean;
-      devices: { id: string; name: string; free_mb: number; discrete: boolean }[];
+      devices: { id: string; name: string; backend: string; total_mb: number; free_mb: number; discrete: boolean }[];
+      hybrid: boolean;
+      multi_gpu: boolean;
+      cpu_threads: number;
+      model_mb: number;
+      vram_free_mb: number;
+      ram_total_mb: number;
+      ram_avail_mb: number;
     }>("engine_info"),
   engineSetForceCpu: (force: boolean) => invoke<void>("engine_set_force_cpu", { force }),
   engineRedetect: () => invoke<void>("engine_redetect"),
@@ -434,19 +479,28 @@ export const api = {
         quant: string;
         file: string;
         size_mb: number;
+        size_bytes: number;
+        tier: string;
+        homepage: string;
+        hf_url: string;
+        hardware: string;
         note: string;
         source: string;
         mirror: string;
+        sources: { id: string; label: string; mirror: string; note: string }[];
         downloaded: boolean;
         active: boolean;
         bundled: boolean;
         path: string;
       }[]
     >("model_catalog"),
-  /** 下载（魔搭镜像，断点续传）；返回本地路径 */
-  modelDownload: (id: string) => invoke<string>("model_download", { id }),
+  /** 下载（按来源 id 选择魔搭 / HuggingFace，断点续传）；返回本地路径 */
+  modelDownload: (id: string, source?: string) =>
+    invoke<string>("model_download", { id, source: source ?? null }),
   modelDownloadCancel: () => invoke<void>("model_download_cancel").catch(() => {}),
   modelDownloadState: () => invoke<string | null>("model_download_state").catch(() => null),
+  /** 模型目录所在磁盘剩余空间（MB），下载前只做提示不阻止 */
+  modelDiskFree: () => invoke<number>("model_disk_free").catch(() => 0),
   /** 切换到某个模型（会自动卸载旧引擎） */
   modelUse: (id: string) => invoke<void>("model_use", { id }),
   modelRemove: (id: string) => invoke<void>("model_remove", { id }),
@@ -468,6 +522,7 @@ export const api = {
   saveExportFile: (filename: string, dataB64: string, targetPath?: string) =>
     invoke<string>("save_export_file", { filename, dataB64, targetPath: targetPath ?? null }),
   logLine: (msg: string) => invoke<void>("log_line", { msg }).catch(() => {}),
+  logEvent: (tag: string, detail: string) => invoke<void>("log_event", { tag, detail }).catch(() => {}),
   /** 读取最近 N 条操作日志（时间倒序） */
   getLogs: (limit = 300) => invoke<LogLineEntry[]>("get_logs", { limit }),
   /** 清空全部日志 */
@@ -479,6 +534,11 @@ export const api = {
   finishShot: (p: { x: number; y: number; width: number; height: number }) =>
     invoke<[number, number]>("finish_shot", p),
   finishShotImage: (data: string) => invoke<void>("finish_shot_image", { data }),
+  /**
+   * 导出完成后立刻丢弃后端缓存的冻结帧原始像素（含解码后的 RgbaImage）。
+   * 不等整个会话复位：任何时刻内存里都不该同时留着「原图 + 已打码结果」。
+   */
+  dropShotFrame: () => invoke<void>("drop_shot_frame").catch(() => {}),
   longScrollBegin: (p: {
     x: number;
     y: number;
@@ -493,7 +553,13 @@ export const api = {
   cancelShot: () => invoke<void>("cancel_shot"),
   listShotWindows: () => invoke<ShotWindowInfo[]>("list_shot_windows"),
   listShotMonitors: () => invoke<ShotMonitorInfo[]>("list_shot_monitors"),
-  listWatermarks: () => invoke<WatermarkAsset[]>("list_watermarks"),
+  // 内置徽标（带/不带副标）+ 用户资源：截图、贴图、设置页共用同一份列表
+  listWatermarks: async () =>
+    withBuiltinWatermarks(await invoke<WatermarkAsset[]>("list_watermarks")),
+  /** 打开水印资源目录，用户可直接往里放 PNG / SVG */
+  openWatermarkFolder: () => invoke<void>("open_watermark_dir"),
+  /** 扫描水印目录，把用户新丢进去的文件补进资源库 */
+  rescanWatermarks: () => invoke<RescanReport>("rescan_watermarks"),
   saveTextWatermark: (name: string, text: string) =>
     invoke<WatermarkAsset>("save_text_watermark", { name, text }),
   saveImageWatermark: (name: string, dataUrl: string) =>

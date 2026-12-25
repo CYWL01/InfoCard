@@ -949,6 +949,20 @@ body::after {
 html[data-theme="dark"] body::after {
   opacity: .07;
 }
+/* 角落植物纹样：预设壁纸专属的装饰（纯矢量 SVG、单色），
+   直接画在底图蒙版层 body::before 的最上面一层 —— 这样它既在
+   壁纸之上、又不会被蒙版和 backdrop 模糊糊掉，同时永远压在所有
+   内容之下。--bg-plant 由 store/background.ts 写入，非预设背景
+   或用户在设置里关掉时是 none。 */
+/* 透明/玻璃皮肤：纹样已画进 body::before（见上），这一层不显示；
+   实色皮肤：body::before 被隐藏，改由这一层承载（定位在内容之下、卡片之上方的白底之下）。 */
+.bg-plant-layer {
+  display: none;
+}
+
+html[data-window="pin"] .bg-plant-layer {
+  display: none;
+}
 /* 底图层（在内容之下，不压文字）：
    1) backdrop-filter 把底图再磨糊一档，视觉上就是"玻璃后面的房间"；
    2) 中性蒙版 + 暗角控制对比度，浓度由设置里的滑块驱动 --bg-scrim。
@@ -959,9 +973,13 @@ body::before {
   inset: 0;
   z-index: 0;
   pointer-events: none;
-  background:
+  background-image:
+    var(--bg-plant, none),
     radial-gradient(118% 96% at 50% 42%, transparent 58%, rgba(30, 26, 22, .12) 100%),
-    var(--bg-scrim, rgba(250, 247, 242, .28));
+    linear-gradient(var(--bg-scrim, rgba(250, 247, 242, .28)), var(--bg-scrim, rgba(250, 247, 242, .28)));
+  background-position: left bottom, center, center;
+  background-size: min(130vmin, 700px) auto, auto, auto;
+  background-repeat: no-repeat, no-repeat, no-repeat;
   backdrop-filter: blur(var(--bg-blur, 0px)) saturate(1.06);
   -webkit-backdrop-filter: blur(var(--bg-blur, 0px)) saturate(1.06);
 }
@@ -979,3 +997,9 @@ html[data-window="shot"] body::after,
 html[data-window="shot"] body::before {
   display: none;
 }
+
+
+
+
+
+

@@ -12,6 +12,7 @@
 import type { PointerEvent as ReactPointerEvent, ReactNode } from "react";
 import type { WatermarkAsset } from "../../types";
 import type { WmLayer } from "../../pages/shot/annot";
+import type { WatermarkTone } from "../../lib/watermark-builtin";
 import SelectField from "../SelectField";
 
 export type WmPanelPatch = Partial<{
@@ -25,6 +26,7 @@ export type WmPanelPatch = Partial<{
   gapY: number;
   image: string | undefined;
   assetId: string | undefined;
+  tone: WatermarkTone;
 }>;
 
 export interface WmEffParams {
@@ -38,6 +40,7 @@ export interface WmEffParams {
   gapY: number;
   image?: string;
   assetId?: string;
+  tone?: WatermarkTone;
 }
 
 export interface WatermarkPanelProps {
@@ -59,6 +62,11 @@ export interface WatermarkPanelProps {
     customText: string;
     text: string;
     color: string;
+    /** 内置徽标用色三档 */
+    tone?: string;
+    toneAuto?: string;
+    toneInk?: string;
+    toneWhite?: string;
     clearAll: string;
     hint: string;
   };
@@ -97,6 +105,14 @@ export default function WatermarkPanel({
 }: WatermarkPanelProps) {
   const p = variant === "shot" ? "shot" : "pin";
   const cls = (base: string) => `${p}-${base}`;
+  const tone = eff.tone ?? "auto";
+  /** 只有内置单色矢量徽标能换色；用户自制图片 / 文字水印不显示这一行 */
+  const tintable = !!eff.image && !!eff.assetId && eff.assetId.startsWith("builtin:");
+  const toneOptions: { value: WatermarkTone; label: string }[] = [
+    { value: "auto", label: labels.toneAuto ?? "自动" },
+    { value: "ink", label: labels.toneInk ?? "深墨" },
+    { value: "white", label: labels.toneWhite ?? "白色" },
+  ];
   return (
     <div className={`${cls("wm-panel")}${extraClass ? ` ${extraClass}` : ""}`} onPointerDown={onRootPointerDown}>
       {/* 图层编号：+ 叠加，编号切换要编辑的那层 */}
@@ -170,6 +186,23 @@ export default function WatermarkPanel({
         />
       </label>
 
+      {/* 内置徽标用色：自动跟随底图亮度，也可手动锁定深墨 / 白（用户自制图片不显示） */}
+      {tintable && (
+        <div className={cls("wm-modes")}>
+          <span className={cls("wm-mode-label")}>{labels.tone ?? "颜色"}</span>
+          {toneOptions.map((o) => (
+            <button
+              key={o.value}
+              type="button"
+              className={`${cls("mode-btn")}${tone === o.value ? " active" : ""}`}
+              onClick={() => onApply({ tone: o.value })}
+            >
+              {o.label}
+            </button>
+          ))}
+        </div>
+      )}
+
       {/* 文字水印：文字内容与颜色（图片水印时隐藏） */}
       {!eff.image && (
         <label className={cls("wm-text-row")}>
@@ -217,3 +250,4 @@ export default function WatermarkPanel({
     </div>
   );
 }
+

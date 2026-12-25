@@ -37,24 +37,6 @@ try {
   /* ignore */
 }
 
-// 一次性把旧默认 OCR 语言 ch 迁到自动多语言（用户之后仍可在设置里改回）
-try {
-  const OCR_MIGRATED_KEY = "ic_ocr_auto_migrated_v2";
-  if (localStorage.getItem(OCR_MIGRATED_KEY) !== "1") {
-    void (async () => {
-      try {
-        const s = await api.getSettings();
-        if (s.ocr_lang === "ch") await api.setSettings({ ocr_lang: "auto" });
-        localStorage.setItem(OCR_MIGRATED_KEY, "1");
-      } catch {
-        /* Tauri IPC 尚未就绪时下次启动再试 */
-      }
-    })();
-  }
-} catch {
-  /* ignore */
-}
-
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   <React.StrictMode>
     <ErrorBoundary>

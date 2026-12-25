@@ -11,8 +11,20 @@ import ReactCrop, { type PercentCrop, type PixelCrop } from "react-image-crop";
 import "react-image-crop/dist/ReactCrop.css";
 import { listen } from "@tauri-apps/api/event";
 import { api, toLocalUrl } from "../../lib/api";
+import type { Shape as AnnotShape } from "./annot";
+
+const ANNOT_KIND_ZH: Record<AnnotShape["kind"], string> = {
+  pen: "画笔",
+  rect: "矩形",
+  ellipse: "椭圆",
+  arrow: "箭头",
+  text: "文字",
+  mosaic: "马赛克",
+};
+import { locateFrameInCanvas } from "./longStitch";
 import { isUsableDoc, readCache, vlmCacheKey, writeCache } from "../../lib/ocr-cache";
 import { useI18nStore, type I18nKey } from "../../store/i18n";
+import { normalizeDefaultWatermarkId, type WatermarkTone } from "../../lib/watermark-builtin";
 import { PALETTE_ANNOTATION, useThemeStore } from "../../store/theme";
 import type { ShotInit, ShotWindowInfo, WatermarkAsset } from "../../types";
 import {
@@ -32,10 +44,12 @@ import {
   moveShape,
   resizeShape,
   rgbaOf,
+  wmTintOf,
   setAnnotationFontFamily,
   textEditHandles,
   textPadOf,
   WM_DEFAULTS,
+  WM_IMAGE_SIZE,
   wmLayerOf,
   wmSpecOf,
   type Bounds,
@@ -46,7 +60,7 @@ import {
   type WmLayer,
 } from "./annot";
 import "./shot.css";
-import { SliderNum } from "./SliderNum";
+import { RangeNum, SliderNum } from "./SliderNum";
 import SelectField from "../../components/SelectField";
 import AnnotIcon from "../../components/annotation/AnnotIcon";
 import WatermarkPanel, { type WmPanelPatch } from "../../components/annotation/WatermarkPanel";
@@ -60,7 +74,10 @@ import {
 const FULL: PercentCrop = { unit: "%", x: 0, y: 0, width: 100, height: 100 };
 
 /** 每张截图结束/取消后，下一次开启全部回到这些默认值 */
-const DEFAULTS = { color: "#FF3B30", stroke: 3, textSize: TEXT_SIZE, block: 9 };
+const DEFAULTS = { color: "#FF3B30", stroke: 3, textSize: TEXT_SIZE, block: 12 };
+
+/** 蜂窝格半径下限：再小就看不出是蜂窝，只会糊成一片 */
+const CELL_MIN = 6;
 
 /**
  * 标注固定色板（2026-11-24）：不再随主题配色变化。
@@ -93,7 +110,7 @@ function loadWmSettings(force = false): Promise<WmSettingsSnapshot> {
     .then(([list, cfg]) => {
       const snap: WmSettingsSnapshot = {
         assets: list,
-        defaultId: cfg.default_watermark_id || "",
+        defaultId: normalizeDefaultWatermarkId(cfg.default_watermark_id),
         defaultMode: cfg.default_watermark_mode === "single" ? "single" : "tile",
       };
       wmSnapshot = snap;
@@ -126,6 +143,38 @@ const TOOLS: { id: Tool; labelKey: I18nKey }[] = [
  * 12MP 足够 4K@100% 保持 1:1，同时 8K/16K 也只分配 ~12MP 的后备缓冲。
  */
 const PREVIEW_PIXEL_BUDGET = 12_000_000;
+
+/**
+ * 选区 / 标注框的墨色：按底图平均感知亮度在「白」与「近黑」之间二选一。
+ * 深色截图原来那条纯白虚线与底图贴色、几乎看不见；这里保持单色单线，只换颜色。
+ * 结果按底图对象缓存，32×32 缩略图采样一次即可。
+ */
+function frameInk(cache: { bmp: CanvasImageSource | null; ink: string }, bmp: CanvasImageSource): string {
+  if (cache.bmp === bmp) return cache.ink;
+  cache.ink = frameIsDark(bmp) ? "rgba(255, 255, 255, 0.95)" : "rgba(24, 26, 30, 0.86)";
+  cache.bmp = bmp;
+  return cache.ink;
+}
+
+/** 底图平均亮度是否偏暗（32×32 缩略图采样，够用且几乎无成本） */
+function frameIsDark(bmp: CanvasImageSource): boolean {
+  try {
+    const cv = document.createElement("canvas");
+    cv.width = 32;
+    cv.height = 32;
+    const g = cv.getContext("2d", { willReadFrequently: true });
+    if (!g) return true;
+    g.drawImage(bmp, 0, 0, 32, 32);
+    const d = g.getImageData(0, 0, 32, 32).data;
+    let sum = 0;
+    for (let i = 0; i < d.length; i += 4) {
+      sum += 0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2];
+    }
+    return sum / (d.length / 4) / 255 < 0.5;
+  } catch {
+    return true;
+  }
+}
 
 /** 十六进制色 → "r, g, b"（给 CSS rgba() 用） */
 function hexToRgbTriple(hex: string, fallback: string): string {
@@ -371,8 +420,12 @@ function layerCssRect(
 
 /** 选中后的拖动/缩放手势 */
 type Gesture =
-  | { mode: "move"; index: number; orig: Shape; sx: number; sy: number }
+  | { mode: "move"; index: number; orig: Shape; sx: number; sy: number; copied?: boolean }
   | { mode: "resize"; index: number; handle: number; orig: Shape };
+
+function cloneShape(s: Shape): Shape {
+  return JSON.parse(JSON.stringify(s)) as Shape;
+}
 
 /** 编辑文字时拖锚点改宽度的临时手势 */
 type EditGesture = { handle: number; orig: TextEdit; box: Bounds; pad: number };
@@ -431,90 +484,6 @@ function decodeShotFrame(dataUrl: string): Promise<ImageBitmap> {
   });
 }
 
-/**
- * 长截图双向位移检测：在 [-maxShift, maxShift] 里找 next[r] ≈ prev[r + shift]。
- * shift>0 = 画面向上走（用户向下滚，长图增长）；shift<0 = 向上滚回退。
- *
- * 关键（修复黑色长条）：不能用「整行平均色差」直接找最小值 —— 大面积纯色/重复内容时，
- * 任意位移的色差都接近 0，且大位移采样行数更少，会误判成 shift≈整屏高，反复拼出黑条。
- * 这里改为：
- *  1) 用亮度「行指纹」+ 梯度特征，纯色行没有信息、不参与；
- *  2) 固定采样行数（不随 shift 变），公平比较；
- *  3) 限制单次位移不超过选区高度的 30%（一帧抓屏间隔内用户滚不了整屏）；
- *  4) 最佳匹配必须显著优于零位移基线才接受，否则视为没滚。
- */
-function findVerticalShiftAuto(prev: ImageData, next: ImageData, maxShift: number): number {
-  const w = Math.min(prev.width, next.width);
-  const h = Math.min(prev.height, next.height);
-  if (w < 16 || h < 24 || maxShift < 1) return 0;
-  // 单次帧间隔内的真实位移上限：选区高度的 30%，且不超过传入上限
-  const limit = Math.max(1, Math.min(maxShift, Math.floor(h * 0.3)));
-  const a = prev.data;
-  const b = next.data;
-
-  // 采样列：跳过左右各 15% 边缘，取 12 列
-  const cols: number[] = [];
-  for (let i = 0; i < 12; i++) cols.push(Math.floor(w * (0.15 + 0.7 * (i + 0.5) / 12)));
-
-  // 行指纹：每行的采样列亮度 + 横向梯度，返回 null 表示该行几乎纯色（无信息）
-  const lum = (d: Uint8ClampedArray, idx: number) =>
-    0.299 * d[idx] + 0.587 * d[idx + 1] + 0.114 * d[idx + 2];
-  const fp = (d: Uint8ClampedArray, row: number): Float64Array | null => {
-    const vals = new Float64Array(cols.length * 2);
-    let spread = 0;
-    let base = 0;
-    for (let ci = 0; ci < cols.length; ci++) {
-      const v = lum(d, (row * w + cols[ci]) * 4);
-      vals[ci] = v;
-      vals[cols.length + ci] = Math.abs(v - lum(d, (row * w + Math.min(w - 1, cols[ci] + 2)) * 4));
-      base += v;
-    }
-    base /= cols.length;
-    for (let ci = 0; ci < cols.length; ci++) spread += Math.abs(vals[ci] - base);
-    return spread / cols.length > 3 ? vals : null; // 纯色行不参与
-  };
-
-  // 只比较 [limit, h-limit) 内的行：任意 shift 下 prev 的对应行 r+s 都落在 [0,h)
-  const rowA: (Float64Array | null)[] = new Array(h);
-  const rowB: (Float64Array | null)[] = new Array(h);
-  for (let r = 0; r < h; r++) {
-    rowA[r] = fp(a, r);
-    rowB[r] = fp(b, r);
-  }
-
-  const costAt = (s: number): number => {
-    let cost = 0;
-    let count = 0;
-    for (let r = limit; r < h - limit; r += 3) {
-      const fa = rowA[r + s];
-      const fb = rowB[r];
-      if (!fa || !fb) continue;
-      for (let ci = 0; ci < cols.length; ci++) {
-        cost += Math.abs(fa[ci] - fb[ci]);
-        cost += Math.abs(fa[cols.length + ci] - fb[cols.length + ci]) * 0.5;
-        count += 1.5;
-      }
-    }
-    return count > 0 ? cost / count : Number.POSITIVE_INFINITY;
-  };
-
-  const baseCost = costAt(0); // 零位移基线
-  let best = 0;
-  let bestCost = Number.POSITIVE_INFINITY;
-  for (let s = -limit; s <= limit; s++) {
-    if (s === 0) continue;
-    const c = costAt(s);
-    if (c < bestCost) {
-      bestCost = c;
-      best = s;
-    }
-  }
-  // 必须明显优于零位移基线（至少好 30%），且绝对误差够低，才认定为真实滚动
-  if (!Number.isFinite(baseCost) || !Number.isFinite(bestCost)) return 0;
-  if (bestCost > baseCost * 0.7) return 0;
-  if (bestCost > 26) return 0;
-  return best;
-}
 
 /** 数值输入框：滑杆负责快速调，这里可键入任意正整数（界面上限已取消，仅做安全钳制） */
 function NumField({
@@ -680,43 +649,42 @@ function MiniColorItem({ label, value, onChange }: { label: string; value: strin
 }
 
 /** 卡片内的紧凑数字项：label + 可键入数字框 + 单位（不用滑块，省横向空间） */
+/**
+ * 详细样式卡片里的数值项：标签 + 拉杆 + 数字框 + 单位。
+ * 不传 max 即无上限（拉杆拖到底自动延长行程），只有 0–100% 这类才给 max。
+ */
 function MiniNumItem({
   label,
   value,
   onChange,
   min = 0,
+  max,
   unit,
 }: {
   label: string;
   value: number;
   onChange: (v: number) => void;
   min?: number;
+  max?: number;
   unit?: string;
 }) {
-  const [draft, setDraft] = useState(String(value));
-  useEffect(() => {
-    setDraft(String(value));
-  }, [value]);
+  // 百分比天然有界（0–100），其余（字号 / 圆角 / 内边距 / 线宽）不设上限
+  const hardMax = max ?? (unit === "%" ? 100 : undefined);
   return (
-    <label className="shot-mini-item">
-      <span>{label}</span>
-      <input
-        className="shot-num-input"
-        type="number"
-        min={min}
-        step={1}
-        value={draft}
-        aria-label={label}
-        onChange={(e) => {
-          const raw = e.target.value;
-          setDraft(raw);
-          const n = Math.round(Number(raw));
-          if (raw.trim() !== "" && Number.isFinite(n) && n >= min) onChange(Math.min(100000, n));
-        }}
-        onBlur={() => setDraft(String(value))}
-      />
-      {unit ? <em className="shot-style-unit">{unit}</em> : null}
-    </label>
+    <div className="shot-mini-item">
+      <span className="shot-mini-label">{label}</span>
+      <div className="shot-mini-row">
+        <RangeNum
+          value={value}
+          onChange={onChange}
+          min={min}
+          max={hardMax}
+          unit={unit}
+          ariaLabel={label}
+          inputWidth={48}
+        />
+      </div>
+    </div>
   );
 }
 
@@ -763,7 +731,6 @@ export default function ShotPage() {
   const [ctxPos, setCtxPos] = useState<{ x: number; y: number } | null>(null);
   /** 用户手动拖过面板后置位：之后任何工具切换 / 参数修改都不再自动重排 */
   const ctxDraggedRef = useRef(false);
-  const [mosaicMode, setMosaicMode] = useState<"mosaic" | "blur">("mosaic");
   /** 水印是否启用（水印不是标注图层，始终铺满选区，无独立框） */
   const [wmEnabled, setWmEnabled] = useState(false);
   const [wmMode, setWmMode] = useState<"tile" | "single">(WM_DEFAULTS.mode);
@@ -777,6 +744,8 @@ export default function ShotPage() {
   const [wmOffset, setWmOffset] = useState({ x: WM_DEFAULTS.offsetX, y: WM_DEFAULTS.offsetY });
   const [wmAssets, setWmAssets] = useState<WatermarkAsset[]>([]);
   const [wmAssetId, setWmAssetId] = useState<string | undefined>(undefined);
+  /** 内置徽标用色：自动（按底图亮度）/ 深墨 / 白 */
+  const [wmTone, setWmTone] = useState<WatermarkTone>("auto");
   const [wmImage, setWmImage] = useState<string | undefined>(undefined);
   /** 已添加的水印图层（可多层叠加） */
   const [wmLayers, setWmLayers] = useState<WmLayer[]>([]);
@@ -787,7 +756,7 @@ export default function ShotPage() {
   wmLayersRef.current = wmLayers;
   const wmSelIdRef = useRef<string | null>(null);
   wmSelIdRef.current = wmSelId;
-  /** 设置里选择的默认水印资源 id（空 = 内置 InfoCard） */
+  /** 设置里选择的默认水印资源 id（空 = 内置带副标徽标，见 normalizeDefaultWatermarkId） */
   const [defaultWmId, setDefaultWmId] = useState("");
   /** 设置里选择的默认水印模式（tile = 文档式平铺 / single = 单独一个） */
   const [defaultWmMode, setDefaultWmMode] = useState<"tile" | "single">("tile");
@@ -826,6 +795,8 @@ export default function ShotPage() {
   const textEditRef = useRef<TextEdit | null>(null);
   const selRef = useRef<number | null>(null);
   const gestureRef = useRef<Gesture | null>(null);
+  /** Ctrl+C 复制的标注形状，供 Ctrl+V 粘贴 */
+  const clipboardShapeRef = useRef<Shape | null>(null);
   const cropRef = useRef<PixelCrop | undefined>(undefined);
   const cropReadyRef = useRef(false);
   const textPreviewRef = useRef<Bounds | null>(null);
@@ -841,6 +812,12 @@ export default function ShotPage() {
   const historyTimerRef = useRef<number | null>(null);
   const winClickRef = useRef<{ id: number; sx: number; sy: number; moved: boolean } | null>(null);
   const bitmapRef = useRef<BitmapEntry | null>(null);
+  /** 选区/标注框的墨色：由底图平均亮度决定（深色底→白，浅色底→近黑），只保留一条线 */
+  const inkRef = useRef<{ bmp: CanvasImageSource | null; ink: string }>({
+    bmp: null,
+    ink: "rgba(255, 255, 255, 0.95)",
+  });
+  const shotRootRef = useRef<HTMLDivElement | null>(null);
   const bitmapPromiseRef = useRef<{ path: string; promise: Promise<BitmapEntry> } | null>(null);
 
   /** 长截图：采集态 / 是否已框选 / 长图实际物理高度 */
@@ -863,6 +840,8 @@ export default function ShotPage() {
   const longPrevRef = useRef<ImageData | null>(null);
   const longBaseRef = useRef({ w: 0, h: 0 });
   const longOffsetRef = useRef(0);
+  /** 上一次接受的滚动量，作为等高列表行周期歧义时的速度先验 */
+  const longShiftRef = useRef(0);
   const longBusyRef = useRef(false);
   /** 第一帧只作基线（真实画面 vs 冻结帧差异大），不参与拼接，避免初始跳变 */
   const longFirstFrameRef = useRef(true);
@@ -954,10 +933,23 @@ export default function ShotPage() {
     }
   }, [recordHistory]);
 
+  /** 新增一个标注形状（复制/粘贴共用） */
+  const appendShape = useCallback((s: Shape, record = true) => {
+    if (record) flushPendingHistory();
+    const list = shapesRef.current.slice();
+    list.push(s);
+    shapesRef.current = list;
+    setShapes(list);
+    selectShape(list.length - 1);
+    if (record) recordHistory(list);
+    void api.logEvent("标注", `新增${ANNOT_KIND_ZH[s.kind] ?? s.kind}`);
+  }, [flushPendingHistory, recordHistory, selectShape]);
+
   const deleteShape = useCallback((index: number) => {
     flushPendingHistory();
     const list = shapesRef.current.slice();
     if (index < 0 || index >= list.length) return;
+    const removed = list[index];
     list.splice(index, 1);
     shapesRef.current = list;
     setShapes(list);
@@ -965,6 +957,7 @@ export default function ShotPage() {
     if (cur === index) selectShape(null);
     else if (cur != null && cur > index) selectShape(cur - 1);
     recordHistory(list);
+    void api.logEvent("标注", `删除${ANNOT_KIND_ZH[removed.kind] ?? "标注"}`);
   }, [flushPendingHistory, recordHistory, selectShape]);
 
   const resetLocal = useCallback(() => {
@@ -1006,7 +999,6 @@ export default function ShotPage() {
     setStyleOpen(false);
     setCtxOpen(false);
     setCtxPos(null);
-    setMosaicMode("mosaic");
     setWmEnabled(false);
     setWmMode(WM_DEFAULTS.mode);
     setWmText(WM_DEFAULTS.text);
@@ -1224,6 +1216,7 @@ export default function ShotPage() {
     shapesRef.current = next;
     setShapes(next);
     recordHistory(next);
+    void api.logEvent("标注", `绘制${ANNOT_KIND_ZH[shape.kind] ?? shape.kind}`);
   }, [flushPendingHistory, recordHistory]);
 
   const undo = useCallback(() => {
@@ -1359,6 +1352,31 @@ export default function ShotPage() {
   }, []);
 
   /**
+   * 导出后销毁原始像素：关闭前端位图句柄、清掉后端冻结帧缓存。
+   * 打码已经烧进导出的 PNG，原图此后没有任何用途，留着只是给攻击面开门。
+   */
+  const releaseSourcePixels = useCallback((bmp?: ImageBitmap | null) => {
+    bitmapPromiseRef.current = null;
+    const entry = bitmapRef.current;
+    bitmapRef.current = null;
+    if (entry) {
+      try {
+        entry.bitmap.close();
+      } catch {
+        /* 已关闭则忽略 */
+      }
+    }
+    if (bmp && (!entry || bmp !== entry.bitmap)) {
+      try {
+        bmp.close();
+      } catch {
+        /* 已关闭则忽略 */
+      }
+    }
+    void api.dropShotFrame();
+  }, []);
+
+  /**
    * 确认：把「选区矩形」内的底图 + 全部标注合成为一张图。
    * - 输出画布只覆盖选区（不再整帧合成），标注后导出体积/编码耗时大幅下降；
    * - 优先复用 ensureBitmap 缓存的位图，避免 finish 时再 fetch 一次整帧；
@@ -1460,8 +1478,11 @@ export default function ShotPage() {
       );
       drawShapes(ctx, list, baseBmp, baseBmp.width, baseBmp.height, K);
       // 水印最后画（逐层叠加），并裁切在选区内（与预览一致）
+      const exportAutoWhite = frameIsDark(baseBmp);
       for (const layer of wmLayers) {
-        drawWatermark(ctx, wmSpecOf(layer), {
+        const tint = wmTintOf(layer, exportAutoWhite);
+        const spec = wmSpecOf(layer);
+        drawWatermark(ctx, tint ? { ...spec, tintColor: tint } : spec, {
           x: sel.x,
           y: exportBmp ? sel.y - yShift / K : sel.y,
           w: sel.w,
@@ -1471,6 +1492,9 @@ export default function ShotPage() {
       mark("draw");
       const dataUrl = cv.toDataURL("image/png");
       mark("encode");
+      // 图已合成完：立刻销毁原始像素，导出之后不再有任何一份"未打码的原图"留在内存里。
+      // 顺序很关键：必须在 toDataURL 之后（之前还需要像素），在后续 IPC 之前。
+      releaseSourcePixels(bmp);
       if (action === "pin") {
         await api.showPin(dataUrl, {
           x: Math.round(current.x + sel.x * K),
@@ -1568,7 +1592,7 @@ export default function ShotPage() {
         .logLine(`[shot-ui] finish ${action} ${marks.join(" ")} total=${Math.round(performance.now() - t0)}`)
         .catch(() => {});
     }
-  }, [busy, commitText, resetLocal, wmLayers]);
+  }, [busy, commitText, releaseSourcePixels, resetLocal, wmLayers]);
 
   // 全局 Enter 完成兜底：穿透期间键盘焦点在底层窗口，shot WebView 收不到 Enter，
   // 由 Rust 全局 hook 检测后 emit long-finish，这里用 ref 调用最新 finish。
@@ -1721,6 +1745,20 @@ export default function ShotPage() {
       ) {
         return;
       }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "c" && selRef.current != null) {
+        const s = shapesRef.current[selRef.current];
+        if (s) {
+          e.preventDefault();
+          clipboardShapeRef.current = cloneShape(s);
+          void api.logEvent("标注", `复制${ANNOT_KIND_ZH[s.kind] ?? "标注"}`);
+        }
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "v" && clipboardShapeRef.current) {
+        e.preventDefault();
+        appendShape(moveShape(cloneShape(clipboardShapeRef.current), 12, 12));
+        return;
+      }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
         e.preventDefault();
         if (e.shiftKey) redo();
@@ -1740,7 +1778,7 @@ export default function ShotPage() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [cancel, deleteShape, finish, redo, undo]);
+  }, [appendShape, cancel, deleteShape, finish, redo, undo]);
 
   // 右键属性面板：点面板外关闭
   useEffect(() => {
@@ -1890,15 +1928,29 @@ export default function ShotPage() {
           }
         }
       }
+      // Ctrl+Alt（或 Ctrl+Alt+Shift）：拖出一份副本，原标注不动
+      const startMove = (i: number, s: Shape, copy: boolean) => {
+        let index = i;
+        let orig = s;
+        if (copy) {
+          orig = cloneShape(s);
+          appendShape(orig, false);
+          index = shapesRef.current.length - 1;
+        } else if (selRef.current !== i) {
+          selectShape(i);
+        }
+        gestureRef.current = { mode: "move", index, orig, sx: x, sy: y, copied: copy };
+        setDragging(true);
+        setCursor("move");
+      };
+      const copyDrag = (e.ctrlKey || e.metaKey) && e.altKey;
       // 画完锚点还在时：任意工具下拖形状内部=移动
       if (cur != null) {
         const s = shapesRef.current[cur];
         if (s && hitTestShape(s, x, y)) {
           e.preventDefault();
           e.stopPropagation();
-          gestureRef.current = { mode: "move", index: cur, orig: s, sx: x, sy: y };
-          setDragging(true);
-          setCursor("move");
+          startMove(cur, s, copyDrag);
           return;
         }
       }
@@ -1908,10 +1960,7 @@ export default function ShotPage() {
         if (!hitTestShape(s, x, y)) continue;
         e.preventDefault();
         e.stopPropagation();
-        if (selRef.current !== i) selectShape(i);
-        gestureRef.current = { mode: "move", index: i, orig: s, sx: x, sy: y };
-        setDragging(true);
-        setCursor("move");
+        startMove(i, s, copyDrag);
         return;
       }
       if (selRef.current != null) selectShape(null);
@@ -1940,7 +1989,7 @@ export default function ShotPage() {
       window.removeEventListener("pointerdown", onDown, true);
       window.removeEventListener("dblclick", onDbl, true);
     };
-  }, [busy, commitText, openTextEditorForShape, selectShape, tool]);
+  }, [appendShape, busy, commitText, openTextEditorForShape, selectShape, tool]);
 
   // 选中手势的实时移动/缩放；空闲时在形状/角柄上给出光标反馈
   useEffect(() => {
@@ -1949,10 +1998,19 @@ export default function ShotPage() {
       if (g) {
         const x = e.clientX;
         const y = e.clientY;
-        const next =
-          g.mode === "move"
-            ? moveShape(g.orig, x - g.sx, y - g.sy)
-            : resizeShape(g.orig, g.handle, x, y);
+        let next: Shape;
+        if (g.mode === "move") {
+          let dx = x - g.sx;
+          let dy = y - g.sy;
+          // Shift：横平竖直约束（与 Ctrl+Alt 复制可同时生效）
+          if (e.shiftKey) {
+            if (Math.abs(dx) >= Math.abs(dy)) dy = 0;
+            else dx = 0;
+          }
+          next = moveShape(g.orig, dx, dy);
+        } else {
+          next = resizeShape(g.orig, g.handle, x, y);
+        }
         updateShape(g.index, next);
         return;
       }
@@ -2327,6 +2385,8 @@ export default function ShotPage() {
     try {
       ctx.scale(dpr, dpr);
       const bmp = bitmapRef.current?.bitmap ?? null;
+      const ink = bmp ? frameInk(inkRef.current, bmp) : inkRef.current.ink;
+      shotRootRef.current?.style.setProperty("--sel-ink", ink);
       const editingIndex = textEdit?.shapeIndex ?? null;
       // 编辑中：用 textEdit 的实时值生成 ghost 样式层（背景/边框/投影跟随输入框），字形交给 textarea
       let list = shapes;
@@ -2380,18 +2440,23 @@ export default function ShotPage() {
             }
           : undefined,
       );
-      if (textPreview) drawDraftBox(ctx, textPreview);
+      if (textPreview) drawDraftBox(ctx, textPreview, ink);
       // 马赛克拖动/缩放时 drawShapes 已在精确边界画单框，这里若再画 drawSelection
       // 会叠出第二个外扩框（锚点"好几圈"根因）；松手后 sel 仍在，选区框自动恢复。
       if (!textEdit && sel != null && shapes[sel] && shapes[sel].kind !== "mosaic") {
-        drawSelection(ctx, shapes[sel]);
+        drawSelection(ctx, shapes[sel], ink);
       }
       // 水印画在最上层，逐层叠加，并且只在截图选区内循环出现（选区未确定时铺满整个取景画面）
       if (wmLayers.length > 0) {
         const areaCss = ready
           ? { x: crop!.x, y: crop!.y, w: crop!.width, h: crop!.height }
           : { x: 0, y: 0, w: vw, h: vh };
-        for (const layer of wmLayers) drawWatermark(ctx, wmSpecOf(layer), areaCss);
+        const autoWhite = bmp ? frameIsDark(bmp) : true;
+        for (const layer of wmLayers) {
+          const tint = wmTintOf(layer, autoWhite);
+          const spec = wmSpecOf(layer);
+          drawWatermark(ctx, tint ? { ...spec, tintColor: tint } : spec, areaCss);
+        }
       }
     } finally {
       ctx.restore();
@@ -2509,7 +2574,15 @@ export default function ShotPage() {
     else if (tool === "ellipse")
       next = { kind: "ellipse", x, y, w: 0, h: 0, ...base, style: { ...fillStyle } };
     else if (tool === "arrow") next = { kind: "arrow", x1: x, y1: y, x2: x, y2: y, ...base };
-    else next = { kind: "mosaic", x, y, w: 0, h: 0, block, mode: mosaicMode };
+    else
+      next = {
+        kind: "mosaic",
+        x,
+        y,
+        w: 0,
+        h: 0,
+        block,
+      };
     draftRef.current = next;
     setDraft(next);
   };
@@ -2659,6 +2732,7 @@ export default function ShotPage() {
       offsetY: wmOffset.y,
       ...(wmImage ? { image: wmImage } : {}),
       ...(wmAssetId ? { assetId: wmAssetId } : {}),
+      tone: wmTone,
       ...init,
     });
     setWmLayers((prev) => [...prev, layer]);
@@ -2742,6 +2816,9 @@ export default function ShotPage() {
     setWmGapY(WM_DEFAULTS.gapY);
     setWmOffset({ x: 0, y: 0 });
     setWmColor(WM_DEFAULTS.color);
+    // 图片水印（徽标）按待见尺寸起步，文字水印仍用 WM_DEFAULTS.size
+    const size = image ? WM_IMAGE_SIZE : WM_DEFAULTS.size;
+    setWmSize(size);
     // 首次启用 = 添加第一层水印（之后可用「＋ 添加一层」叠加更多）
     addWmLayer({
       mode,
@@ -2750,7 +2827,7 @@ export default function ShotPage() {
       angle,
       ...(image ? { image } : {}),
       ...(assetId ? { assetId } : {}),
-      size: WM_DEFAULTS.size,
+      size,
       color: WM_DEFAULTS.color,
       gapX: WM_DEFAULTS.gapX,
       gapY: WM_DEFAULTS.gapY,
@@ -2805,7 +2882,7 @@ export default function ShotPage() {
   }, []);
 
   /**
-   * 长截图：接收 Rust 轮询推来的真实帧 → 求垂直位移 → 向下拼接 / 向上回退。
+   * 长截图：接收 Rust 轮询推来的真实帧 → 与已拼接长图求绝对位置 → 向下增长 / 向上回退。
    * 覆盖层在采集期间已鼠标穿透，滚轮直接滚底层窗口；这里的帧是滚动后的真实画面。
    */
   const applyLongFrame = useCallback(async (dataUrl: string) => {
@@ -2851,34 +2928,37 @@ export default function ShotPage() {
         pushLongPreview();
         return;
       }
-      const prev = longPrevRef.current;
-      // 双向搜索：不再依赖 wheel delta 的符号，直接找出最匹配的位移。
-      // 上限交给 findVerticalShiftAuto 内部 clamp 到选区高 30%，避免误判整屏。
-      const maxShift = Math.max(1, bh - 1);
-      const shift = prev ? findVerticalShiftAuto(prev, nextData, maxShift) : 0;
+      // 画布锚定：把当前帧与已拼接长图底部重叠区对齐，求它在长图中的绝对 Y
+      const anchor = longOffsetRef.current;
+      const cctx = cv.getContext("2d", { willReadFrequently: true });
+      if (!cctx) throw new Error("canvas unavailable");
+      const canvasData = cctx.getImageData(0, 0, cv.width, cv.height);
+      const off = locateFrameInCanvas(canvasData, nextData, anchor, longShiftRef.current);
+      if (off === null) {
+        // 匹配不可信：保留上次锚点，绝不用新帧覆盖参考帧，避免漏掉滚动量
+        void api.logLine(`[shot-ui] long frame unmatched (anchor=${anchor})`).catch(() => {});
+        return;
+      }
+      const delta = off - anchor;
+      void api.logLine(`[shot-ui] long offset=${off} delta=${delta}`).catch(() => {});
       longPrevRef.current = nextData;
-      void api.logLine(`[shot-ui] long shift=${shift}`).catch(() => {});
-
-      const nextOffset = Math.max(0, longOffsetRef.current + shift);
-      const deltaH = nextOffset - longOffsetRef.current;
-      longOffsetRef.current = nextOffset;
+      longShiftRef.current = delta;
       let finalCv = cv;
-      if (deltaH !== 0) {
-        const oldH = cv.height;
-        const newH = Math.max(1, oldH + deltaH);
+      if (delta !== 0) {
+        const newH = Math.max(1, off + bh);
         const merged = document.createElement("canvas");
         merged.width = bw;
         merged.height = newH;
-        const mctx = merged.getContext("2d");
+        const mctx = merged.getContext("2d", { willReadFrequently: true });
         if (!mctx) throw new Error("canvas unavailable");
         mctx.fillStyle = "#ffffff";
         mctx.fillRect(0, 0, bw, newH);
         mctx.drawImage(cv, 0, 0);
-        if (deltaH > 0) {
-          mctx.drawImage(frame, 0, bh - deltaH, bw, deltaH, 0, oldH, bw, deltaH);
-        }
+        // 从 off 处整帧覆盖：重叠区用最新像素刷新，尾部补出新滚出的内容，逐帧自愈误差
+        mctx.drawImage(frame, 0, off);
         finalCv = merged;
         longCanvasRef.current = merged;
+        longOffsetRef.current = off;
         setLongHeight(newH);
       }
       // 视口预览始终显示长图底部一屏，滚动时画面跟着走
@@ -2928,6 +3008,7 @@ export default function ShotPage() {
     longPrevRef.current = null;
     longBaseRef.current = { w: 0, h: 0 };
     longOffsetRef.current = 0;
+    longShiftRef.current = 0;
     longFirstFrameRef.current = true;
     setLongHeight(0);
     setLongPreviewUrl("");
@@ -3049,8 +3130,6 @@ export default function ShotPage() {
   const effStroke = selectedShape && "width" in selectedShape ? selectedShape.width : stroke;
   const effTextSize = selectedShape?.kind === "text" ? selectedShape.size : textSize;
   const effBlock = selectedShape?.kind === "mosaic" ? selectedShape.block : block;
-  const effMosaicMode =
-    selectedShape?.kind === "mosaic" ? selectedShape.mode ?? "mosaic" : mosaicMode;
 
   // 样式面板：选中文字/矩形/椭圆时按该形状显示，否则按工具默认样式
   const selText = selectedShape?.kind === "text" ? selectedShape : null;
@@ -3076,6 +3155,7 @@ export default function ShotPage() {
   const effWmGapY = selWm?.gapY ?? wmGapY;
   const effWmImage = selWm ? selWm.image : wmImage;
   const effWmAssetId = selWm ? selWm.assetId : wmAssetId;
+  const effWmTone: WatermarkTone = selWm?.tone ?? wmTone;
 
   const applyWm = (patch: {
     mode?: "tile" | "single";
@@ -3088,6 +3168,7 @@ export default function ShotPage() {
     gapY?: number;
     image?: string | undefined;
     assetId?: string | undefined;
+    tone?: WatermarkTone;
   }) => {
     setWmEnabled(true);
     if (patch.mode !== undefined) setWmMode(patch.mode);
@@ -3100,6 +3181,7 @@ export default function ShotPage() {
     if (patch.gapY !== undefined) setWmGapY(patch.gapY);
     if ("image" in patch) setWmImage(patch.image);
     if ("assetId" in patch) setWmAssetId(patch.assetId);
+    if (patch.tone !== undefined) setWmTone(patch.tone);
     // 写回当前选中的图层（多图层时只影响这一层）
     const id = wmSelIdRef.current;
     if (id == null) return;
@@ -3121,7 +3203,12 @@ export default function ShotPage() {
     if (!asset.data_url) return;
     try {
       await loadWatermarkImage(asset.data_url);
-      applyWm({ image: asset.data_url, assetId: asset.id });
+      // 从文字水印切到图片：默认 28px 的徽标看不清，自动抬到图片起步尺寸
+      applyWm({
+        image: asset.data_url,
+        assetId: asset.id,
+        ...(wmSize <= WM_DEFAULTS.size ? { size: WM_IMAGE_SIZE } : {}),
+      });
     } catch {
       /* 图片加载失败：保持原状态 */
     }
@@ -3159,13 +3246,6 @@ export default function ShotPage() {
     const i = selRef.current;
     if (i == null) return;
     updateShape(i, (prev) => (prev.kind === "mosaic" ? { ...prev, block: n } : prev));
-    scheduleHistory();
-  };
-  const applyMosaicMode = (m: "mosaic" | "blur") => {
-    setMosaicMode(m);
-    const i = selRef.current;
-    if (i == null) return;
-    updateShape(i, (prev) => (prev.kind === "mosaic" ? { ...prev, mode: m } : prev));
     scheduleHistory();
   };
   const applyTextStyle = (patch: Partial<TextStyle>) => {
@@ -3217,6 +3297,11 @@ export default function ShotPage() {
     applyFillStyle({ shadow: { ...(effFillStyle.shadow ?? DEFAULT_SHADOW), ...patch } });
   };
 
+  // 文字工具新建/切换输入框时确保取得焦点与文本插入光标
+  useEffect(() => {
+    if (textEdit) textAreaRef.current?.focus({ preventScroll: true });
+  }, [Boolean(textEdit), textEdit?.x, textEdit?.y, textEdit?.w]);
+
   // 编辑文字超屏后内部滚动时，光标在末尾则自动跟随到底部
   useEffect(() => {
     const el = textAreaRef.current;
@@ -3228,6 +3313,7 @@ export default function ShotPage() {
 
   return (
     <div
+      ref={shotRootRef}
       className={`shot-root${frameVisible ? " is-ready" : ""}`}
       // data-cursor 供 CSS 以 !important 穿透 ReactCrop 自带的 cursor 覆盖
       data-cursor={cursor !== "default" ? cursor : undefined}
@@ -3374,12 +3460,25 @@ export default function ShotPage() {
         (() => {
           const lay = layoutText({ text: textEdit.value, size: textEdit.size, w: textEdit.w });
           const lh = Math.max(8, lay.lineHeight);
+          // 光标（caret）始终与文字颜色反差：color 供 caret-color: currentColor 使用，
+          // 字形填充由 -webkit-text-fill-color 保持原色，避免白字白光标/黑字黑光标看不见。
+          const caretContrast = (() => {
+            const m = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(textEdit.color);
+            if (!m) return "#ff3b30";
+            const hex = m[1].length === 3 ? m[1].split("").map((c) => c + c).join("") : m[1];
+            const r = parseInt(hex.slice(0, 2), 16);
+            const g = parseInt(hex.slice(2, 4), 16);
+            const b = parseInt(hex.slice(4, 6), 16);
+            return (0.299 * r + 0.587 * g + 0.114 * b) / 255 > 0.55 ? "#111114" : "#ffffff";
+          })();
           const font = {
             fontFamily: mixedFontCss(),
             fontWeight: 600,
             fontSize: `${textEdit.size}px`,
             lineHeight: `${lh}px`,
-            color: textEdit.color,
+            color: caretContrast,
+            WebkitTextFillColor: textEdit.color,
+            caretColor: "currentColor",
           };
           // 字形样式与 canvas drawShapes 的 text 分支同源（所见即所得）：
           // canvas 先 strokeText 后 fillText，CSS 用 paint-order 对齐这个顺序，白字芯不被描边压细。
@@ -3699,6 +3798,7 @@ export default function ShotPage() {
                   gapY: effWmGapY,
                   image: effWmImage,
                   assetId: effWmAssetId,
+                  tone: effWmTone,
                 }}
                 labels={{
                   tile: t("wmTile"),
@@ -3714,13 +3814,13 @@ export default function ShotPage() {
                 lightSwatch={LIGHT_SWATCH}
                 renderNums={() => (
                   <div className="shot-wm-nums">
-                    <StyleNum label={t("wmSize")} value={effWmSize} min={8} max={400} unit="px" onChange={(v) => applyWm({ size: v })} />
+                    <StyleNum label={t("wmSize")} value={effWmSize} min={8} unit="px" onChange={(v) => applyWm({ size: v })} />
                     <StyleNum label={t("wmAlpha")} value={Math.round(effWmAlpha * 100)} min={0} max={100} unit="%" onChange={(v) => applyWm({ alpha: v / 100 })} />
                     <StyleNum label={t("wmAngle")} value={effWmAngle} min={-180} max={180} unit="°" onChange={(v) => applyWm({ angle: v })} />
                     {effWmMode === "tile" && (
                       <>
-                        <StyleNum label={t("wmGapX")} value={effWmGapX} min={0} max={400} unit="px" onChange={(v) => applyWm({ gapX: v })} />
-                        <StyleNum label={t("wmGapY")} value={effWmGapY} min={0} max={400} unit="px" onChange={(v) => applyWm({ gapY: v })} />
+                        <StyleNum label={t("wmGapX")} value={effWmGapX} min={0} unit="px" onChange={(v) => applyWm({ gapX: v })} />
+                        <StyleNum label={t("wmGapY")} value={effWmGapY} min={0} unit="px" onChange={(v) => applyWm({ gapY: v })} />
                       </>
                     )}
                   </div>
@@ -3782,7 +3882,7 @@ export default function ShotPage() {
                         className="shot-width-input"
                         type="range"
                         min={1}
-                        max={Math.max(100, effStroke)}
+                        max={Math.max(200, effStroke * 2)}
                         step={1}
                         value={effStroke}
                         aria-label={t("shotWidth")}
@@ -3805,7 +3905,7 @@ export default function ShotPage() {
                         className="shot-width-input"
                         type="range"
                         min={8}
-                        max={Math.max(200, effTextSize)}
+                        max={Math.max(600, effTextSize * 2)}
                         step={1}
                         value={effTextSize}
                         aria-label={t("shotFontSize")}
@@ -3832,46 +3932,23 @@ export default function ShotPage() {
                 {shownTool === "mosaic" && (
                   <>
                     <div className="shot-ctx-field">
-                      <span className="shot-ctx-label">模式</span>
-                      <div className="shot-ctx-control shot-ctx-modes">
-                        <button
-                          type="button"
-                          className={`shot-mode-btn${effMosaicMode === "mosaic" ? " active" : ""}`}
-                          onClick={() => applyMosaicMode("mosaic")}
-                        >
-                          {t("shotMosaicPixel")}
-                        </button>
-                        <button
-                          type="button"
-                          className={`shot-mode-btn${effMosaicMode === "blur" ? " active" : ""}`}
-                          onClick={() => applyMosaicMode("blur")}
-                        >
-                          {t("shotMosaicBlur")}
-                        </button>
-                      </div>
-                    </div>
-                    <div className="shot-ctx-field">
-                      <span className="shot-ctx-label">
-                        {effMosaicMode === "blur" ? t("shotBlurRadius") : t("shotBlockSize")}
-                      </span>
+                      <span className="shot-ctx-label">{t("shotCellSize")}</span>
                       <div className="shot-ctx-control shot-ctx-numrow">
                         <input
                           className="shot-width-input"
                           type="range"
-                          min={2}
+                          min={CELL_MIN}
                           max={Math.max(100, effBlock)}
                           step={1}
                           value={effBlock}
-                          aria-label={
-                            effMosaicMode === "blur" ? t("shotBlurRadius") : t("shotBlockSize")
-                          }
+                          aria-label={t("shotCellSize")}
                           onChange={(e) => applyBlock(Number(e.target.value))}
                         />
                         <NumField
                           value={effBlock}
-                          min={2}
+                          min={CELL_MIN}
                           onCommit={applyBlock}
-                          label={effMosaicMode === "blur" ? t("shotBlurRadius") : t("shotBlockSize")}
+                          label={t("shotCellSize")}
                         />
                         <span className="shot-style-unit">px</span>
                         <span className="shot-style-preview">
@@ -3879,11 +3956,17 @@ export default function ShotPage() {
                             style={{
                               height: 10,
                               background:
-                                effMosaicMode === "blur"
-                                  ? "linear-gradient(90deg,#3a3a3a,#707070,#a8a8a8,#707070,#3a3a3a)"
-                                  : "repeating-linear-gradient(90deg,#5b5b5b 0 4px,#7d7d7d 4px 8px,#9f9f9f 8px 12px,#c1c1c1 12px 16px)",
+                                "repeating-linear-gradient(90deg,#7C4DFF 0 6px,#2BB8F0 6px 12px,#22C79B 12px 18px,#FFCB3D 18px 24px,#FF4D7D 24px 30px)",
                             }}
                           />
+                        </span>
+                      </div>
+                    </div>
+                    <div className="shot-ctx-field">
+                      <span className="shot-ctx-label">提示</span>
+                      <div className="shot-ctx-control">
+                        <span className="shot-hint-note">
+                          蜂窝为无源遮罩：不读取被遮内容，框外自动取色避开背景
                         </span>
                       </div>
                     </div>
@@ -4148,3 +4231,6 @@ export default function ShotPage() {
     </div>
   );
 }
+
+
+

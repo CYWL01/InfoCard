@@ -217,7 +217,7 @@ registry = "sparse+https://rsproxy.cn/index/"
 
 ### 第 8 步：模型与推理运行时（决定 OCR 和翻译能不能用）
 
-**仓库里不含模型与运行时，也不保留这些空目录**（合计约 3.5 GB：模型约 2.1 GB + CPU/Vulkan/CUDA 运行时约 1.4 GB，超过 GitHub 单文件 100 MB 上限）。从源码构建前请从 GitHub Release 下载 `vlm.zip` / `textai.zip`，在 `src-tauri\resources\` 下自行创建目录并按下面结构放入文件（构建脚本也会在目录缺失时自动创建空目录，不影响无模型的编译调试）。
+**仓库里不含模型与运行时二进制，只保留 `vlm\`、`textai\` 两个带 `.gitkeep` 的空目录占位**（模型与运行时合计约 3.5 GB：模型约 2.1 GB + CPU/Vulkan/CUDA 运行时约 1.4 GB，超过 GitHub 单文件 100 MB 上限）。从源码构建前请从 GitHub Release 下载 `vlm.zip` / `textai.zip`，解压后把内容放进 `src-tauri\resources\` 下对应的空目录里即可。`git clone` 出来这两个目录就在，不用自己新建；即使删空，构建脚本也会在目录缺失时自动创建，不影响无模型的编译调试。
 
 **不影响前端编译和 `npm run tauri:dev` 开发调试**；但默认 `npm run installer` 会在打包前核对模型与运行时，缺了直接报错拦截（轻量版只核对 `vlm`，不要求 textai 模型），只有加 `--allow-missing-models` 才能跳过检查。缺模型时「截图/图片文字识别」「资料夹 → 智能整理」「编辑器翻译」这三处会提示模型不可用。要用这三项就得放齐：
 
@@ -241,7 +241,7 @@ src-tauri\resources\
 
 解压后要求：
 
-- `vlm.zip` 解出来的 `vlm` 目录**整个**放进 `src-tauri\resources\`（目录不存在就新建）；
+- `vlm.zip` 解出来的 `vlm` 目录**整个**放进 `src-tauri\resources\`（覆盖仓库里自带的空 `vlm\`，`.gitkeep` 可以留着，不影响检查）；
 - `vlm\bin` 至少要有 `llama-server.exe`、`llama-server-impl.dll`、`llama.dll`、`llama-common.dll`、`mtmd.dll`、`ggml*.dll`，整套留着最稳（懒加载多个 `ggml-cpu-*.dll`）；
 - 要让 NVIDIA 显卡走 CUDA，需额外保留 `ggml-cuda.dll`、`cudart64_12.dll`、`cublas64_12.dll`、`cublasLt64_12.dll`（同版本）；AMD / Intel 显卡走 `ggml-vulkan.dll`，CPU 兜底；缺任一项会自动跳过对应后端；
 - OCR 是**主权重 + 视觉投影层**两个文件一套，缺一个不可用；
@@ -277,6 +277,16 @@ npm run installer    # 构建 + Inno 打包 + 自动复制一份到桌面
 
 - **完整版**（默认，`npm run installer`）：`InfoCard_2.1.0_x64_setup.exe`，约 2.6 GB（轻量版实测 1.1 GB + 不压缩的 1.49 GB 翻译模型），内置 OCR + 翻译两套模型与 CPU/Vulkan/CUDA 运行时，装完即全离线全功能。注意它**超过 GitHub Release 单文件 2 GiB 上限**，只能本地留存或另找渠道分发。
 - **轻量版**（`npm run installer -- --lite`）：`InfoCard_2.1.0_x64_setup_lite.exe`，约 1.1 GB，内置 OCR 与运行时、不含 1.49 GB 翻译模型。装完截图识别直接可用；翻译 / 智能整理在「设置 → 模型 → 下载与管理模型」按档位下载（或导入本地模型），也可把 `textai.zip` 解压到安装目录。**发版到 GitHub 用这个。**
+
+Release 页（`v2.1.0`）只放三个资产，和上面一一对应：
+
+| 资产 | 是什么 | 使用者怎么用 |
+| --- | --- | --- |
+| `InfoCard_2.1.0_x64_setup_lite.exe` | 轻量版安装包（约 1.1 GB，内置 OCR） | 普通用户直接装 |
+| `vlm.zip` | OCR 模型 + llama.cpp 运行时（约 1.4 GB） | 从源码构建的人解压到 `src-tauri\resources\vlm\` |
+| `textai.zip` | 翻译 / 智能整理模型（约 1.45 GB，不压缩） | 同上，解压到 `src-tauri\resources\textai\`；装好的轻量版也可解压到安装目录 |
+
+完整版安装包超过 GitHub 单文件上限，不上传。
 
 三个开关：
 

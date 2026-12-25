@@ -29,13 +29,20 @@ dist-old*/
 
 # ---------------------------------------------------------------------------
 # 模型权重：仓库不收录，按 README「模型文件」章节自行放置
+# 只忽略目录内容、保留 .gitkeep：clone 下来 vlm\ / textai\ 仍然存在（空的）
 # ---------------------------------------------------------------------------
-src-tauri/resources/vlm/models/*.gguf
-src-tauri/resources/vlm/bin/*
-src-tauri/resources/textai/models/*.gguf
-!src-tauri/resources/vlm/bin/.gitkeep
-!src-tauri/resources/vlm/models/.gitkeep
-!src-tauri/resources/textai/models/.gitkeep
+src-tauri/resources/vlm/*
+!src-tauri/resources/vlm/.gitkeep
+src-tauri/resources/textai/*
+!src-tauri/resources/textai/.gitkeep
+
+# ---------------------------------------------------------------------------
+# 本地工作区与临时产物（个人草稿，不入库）
+# ---------------------------------------------------------------------------
+tmp/
+.tmp-shot/
+.design/
+public/__plant-test.html
 
 # Inno Setup 产物
 dist-installer/

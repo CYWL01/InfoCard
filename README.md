@@ -3,7 +3,7 @@
 **Windows 上的剪贴板管理器 + 截图标注 + 贴图 + 企业信息卡片，一个窗口全搞定。**
 
 按 `Win+V` 弹剪贴板历史，`Win+W` 打开资料夹，`Alt+Q` 截图标注，`Alt+W` / `Alt+E` 开信息卡片（窄版 / 宽版），`Ctrl+O` 收起或放回全部贴图。
-所有数据只留在本机，不联网、不上传。
+默认本地离线运行、不上传数据；仅在主动检查更新（含 OCR 卡片的「检测模型更新」）或下载模型时联网访问 GitHub / ModelScope / HuggingFace。
 
 ![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue) ![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-lightgrey) ![Tauri](https://img.shields.io/badge/Tauri-2.x-24C8D8)
 
@@ -11,7 +11,7 @@
 > business-info card editing for Windows. Built with Tauri 2 + Rust + React 18.
 
 **这份 README 只讲一件事：一台干净的 Windows 电脑，怎么把它编译成安装包。**
-功能怎么用不在这里——装好之后从开始菜单「使用说明」或软件内「设置 → 关于 → 打开使用说明」看 `infocard-guide.html`。
+功能怎么用不在这里——装好之后从开始菜单「使用说明」或软件内「设置 → 关于 → 使用说明」看 `infocard-guide.html`。
 
 ---
 
@@ -170,7 +170,7 @@ C:\Program Files\Inno Setup 6\ISCC.exe
 
 三处都找不到就直接报错退出。装完重开终端。
 
-> 为什么不用 Tauri 自带的 NSIS：单文件 NSIS 上限 2 GB，而内置模型已经 2.2 GB。Inno 没这个限制，产物仍是单文件 exe。
+> 为什么不用 Tauri 自带的 NSIS：单文件 NSIS 上限 2 GB，而内置模型 + GPU 运行时已经 3.5 GB。Inno 没这个限制，产物仍是单文件 exe。
 
 ---
 
@@ -217,14 +217,14 @@ registry = "sparse+https://rsproxy.cn/index/"
 
 ### 第 8 步：模型与推理运行时（决定 OCR 和翻译能不能用）
 
-**仓库里不含模型**（合计约 2.2 GB，超过 GitHub 单文件 100 MB 上限），只有 `.gitkeep` 占位。
+**仓库里不含模型与运行时，也不保留这些空目录**（合计约 3.5 GB：模型约 2.1 GB + CPU/Vulkan/CUDA 运行时约 1.4 GB，超过 GitHub 单文件 100 MB 上限）。从源码构建前请从 GitHub Release 下载 `vlm.zip` / `textai.zip`，在 `src-tauri\resources\` 下自行创建目录并按下面结构放入文件（构建脚本也会在目录缺失时自动创建空目录，不影响无模型的编译调试）。
 
-不放也能编译、能出包、能装，只是「截图/图片文字识别」「资料夹 → 智能整理」「编辑器翻译」这三处会提示组件未安装。要用这三项就得放齐：
+**不影响前端编译和 `npm run tauri:dev` 开发调试**；但默认 `npm run installer` 会在打包前核对模型与运行时，缺了直接报错拦截（轻量版只核对 `vlm`，不要求 textai 模型），只有加 `--allow-missing-models` 才能跳过检查。缺模型时「截图/图片文字识别」「资料夹 → 智能整理」「编辑器翻译」这三处会提示模型不可用。要用这三项就得放齐：
 
 ```
 src-tauri\resources\
 ├─ vlm\
-│  ├─ bin\      llama.cpp Windows x64 运行时（53 个文件 / 106 MB，务必整套）
+│  ├─ bin\      llama.cpp b13042 Windows x64 运行时（约 1.4 GB，含 CPU / Vulkan / CUDA 后端）
 │  └─ models\   Xiaomi-OCR-0.Q4_K_M.gguf        504.8 MB
 │               Xiaomi-OCR-0.mmproj-bf16.gguf   197.7 MB
 └─ textai\
@@ -237,16 +237,19 @@ src-tauri\resources\
 | --- | --- | --- |
 | vlm 模型 + 运行时（打成一个包） | Release 页：<https://github.com/CYWL01/InfoCard/releases/tag/v2.1.0> 里的 `vlm.zip` | 同一页面用下载加速前缀，例如 `https://ghfast.top/https://github.com/.../vlm.zip` |
 | 智能整理 / 翻译模型 | 同一 Release 页的 `textai.zip` | 同上加速前缀 |
-| llama.cpp 运行时单独取（想换新版） | <https://github.com/ggml-org/llama.cpp/releases> 选 `*-bin-win-vulkan-x64.zip`（本机带 Vulkan 用这版）或 `*-bin-win-cpu-x64.zip` | `https://ghfast.top/` + 原始链接 |
+| llama.cpp 运行时单独取（想换新版） | <https://github.com/ggml-org/llama.cpp/releases> 选 `llama-b*-bin-win-vulkan-x64.zip` 作为基础，再合并同版本的 `llama-b*-bin-win-cuda-12.4-x64.zip`（取 `ggml-cuda.dll`）与 `cudart-llama-bin-win-cuda-12.4-x64.zip`（取三个 `cu*.dll`）；没有 NVIDIA 显卡可只放 Vulkan/CPU 版 | `https://gh-proxy.com/` + 原始链接 |
 
 解压后要求：
 
-- `vlm.zip` 解出来的 `vlm` 目录**整个**放进 `src-tauri\resources\`，覆盖占位；
+- `vlm.zip` 解出来的 `vlm` 目录**整个**放进 `src-tauri\resources\`（目录不存在就新建）；
 - `vlm\bin` 至少要有 `llama-server.exe`、`llama-server-impl.dll`、`llama.dll`、`llama-common.dll`、`mtmd.dll`、`ggml*.dll`，整套留着最稳（懒加载多个 `ggml-cpu-*.dll`）；
+- 要让 NVIDIA 显卡走 CUDA，需额外保留 `ggml-cuda.dll`、`cudart64_12.dll`、`cublas64_12.dll`、`cublasLt64_12.dll`（同版本）；AMD / Intel 显卡走 `ggml-vulkan.dll`，CPU 兜底；缺任一项会自动跳过对应后端；
 - OCR 是**主权重 + 视觉投影层**两个文件一套，缺一个不可用；
 - `textai` 是纯文本模型，单文件，没有投影层。
 
-> **暂时拿不到 textai 模型也没关系**：编译时不影响。装好应用后在「设置 → 模型」里可一键下载 Qwen3-4B / Qwen3-8B（走 ModelScope 国内镜像、支持断点续传），下载完点「使用」即可承担翻译与智能整理。
+> **暂时拿不到 textai 模型也没关系**：不影响前端编译与 `npm run tauri:dev`；但完整版打包前需要补齐（轻量版 `--lite` 不要求 textai）。装好应用后在「设置 → 模型 → 下载与管理模型」里可按轻量 / 均衡 / 高质量 / 旗舰档位下载 MiniCPM5-1B、Qwen3-4B、Qwen3-8B、Qwen3-14B、Qwen3-30B-A3B（内置 MiniCPM5-2B；走 ModelScope 国内镜像或 HuggingFace，支持断点续传），下载完点「使用」即可承担翻译与智能整理。面板会按当前机器显存与内存动态评估整卡 / 混合 / 纯 CPU / 内存可能不足；旗舰模型只列出、不内置、不限制下载。HuggingFace 与 GitHub 相关功能在部分网络环境下可能需要自备代理或加速工具，界面均提供手动链接与提示。
+>
+> OCR 卡片提供官方项目主页（<https://github.com/xiaomi-research/Xiaomi-OCR-0>）与「检测模型更新」：通过 GitHub 提交 / Release（必要时回退 HuggingFace）对比内置基线，只提示「可能有更新」，不会自动替换主模型与 mmproj。
 
 放好后跑一次自检确认三项变绿：
 
@@ -264,16 +267,16 @@ npm run installer    # 构建 + Inno 打包 + 自动复制一份到桌面
 ```
 
 - 首次会编译 Rust（**5～15 分钟**，满屏编译日志正常），之后增量很快；
-- 产物：`dist-installer\InfoCard_2.1.0_x64_setup.exe`（约 2.2 GB，含模型），同时复制到桌面；
+- 产物：`dist-installer\InfoCard_2.1.0_x64_setup.exe`（约 2.6 GB，含模型与 GPU 运行时），同时复制到桌面；
 - 想换输出目录：`npm run installer -- --out "D:\xxx"`；
 - 只想开发调试、不打包：`npm run tauri:dev`。
 
-**构建链会检查的东西**：打包前会核对模型权重和 `llama-server.exe` 是否齐全，缺了**直接失败**并告诉你要放哪——这样不会产出一个「装完 OCR / 翻译用不了」的安装包（轻量版只核对 `vlm`，不要求翻译模型）。
+**构建链会检查的东西**：打包前会核对模型权重、`llama-server.exe` 以及 Vulkan / CUDA 运行时 DLL 是否齐全，缺了**直接失败**并告诉你要放哪——这样不会产出一个「装完 OCR / 翻译用不了」的安装包（轻量版只核对 `vlm`，不要求翻译模型）。
 
 两个产物形态：
 
-- **完整版**（默认，`npm run installer`）：`InfoCard_2.1.0_x64_setup.exe`，约 2.2 GB，内置 OCR + 翻译两套模型，装完即全离线全功能。注意它**超过 GitHub Release 单文件 2 GiB 上限**，只能本地留存或另找渠道分发。
-- **轻量版**（`npm run installer -- --lite`）：`InfoCard_2.1.0_x64_setup_lite.exe`，约 760 MB，内置 OCR 与运行时、不含 1.5 GB 翻译模型。装完截图识别直接可用；翻译 / 智能整理在「设置 → 模型」点一下下载，或把 `textai.zip` 解压到安装目录。**发版到 GitHub 用这个。**
+- **完整版**（默认，`npm run installer`）：`InfoCard_2.1.0_x64_setup.exe`，约 2.6 GB（轻量版实测 1.1 GB + 不压缩的 1.49 GB 翻译模型），内置 OCR + 翻译两套模型与 CPU/Vulkan/CUDA 运行时，装完即全离线全功能。注意它**超过 GitHub Release 单文件 2 GiB 上限**，只能本地留存或另找渠道分发。
+- **轻量版**（`npm run installer -- --lite`）：`InfoCard_2.1.0_x64_setup_lite.exe`，约 1.1 GB，内置 OCR 与运行时、不含 1.49 GB 翻译模型。装完截图识别直接可用；翻译 / 智能整理在「设置 → 模型 → 下载与管理模型」按档位下载（或导入本地模型），也可把 `textai.zip` 解压到安装目录。**发版到 GitHub 用这个。**
 
 三个开关：
 
@@ -295,7 +298,7 @@ npm run check:all               # 两者一起
 npm run build                   # 只构建前端产物（含 KaTeX CSS 生成 + 导出回归）
 npm run installer               # 构建 + 打包 + 复制到桌面
 npm run installer -- --out "D:\xxx"
-npm run installer -- --lite                   # 轻量版：不内置翻译模型（约 760 MB）
+npm run installer -- --lite                   # 轻量版：不内置翻译模型（约 1.1 GB）
 npm run installer -- --allow-missing-models   # 没放模型时只验证链路
 npm run installer -- --offline                # 已缓存 crates、断网构建
 
@@ -321,11 +324,12 @@ git --no-pager log --oneline -5  # 看当前版本
 │  └─ assets/               字体、品牌图形（brand/*.svg 为真源）
 ├─ src-tauri/               后端（Rust）
 │  ├─ src/                  clipboard / shot / ocr_vlm / text_ai / engine / db / search / hotkey …
-│  ├─ resources/            模型与运行时占位（不随仓库分发，见其 README）
+│  ├─ resources/            模型与运行时（不随仓库分发，按第 8 步放入，见其 README）
+│  ├─ assets/               编进 exe 的素材（当前只有内置示例壁纸 bg-default.webp）
 │  ├─ capabilities/         Tauri 权限声明
 │  ├─ icons/                应用图标（由 src/assets/brand 生成）
 │  └─ tauri.conf.json       窗口、CSP、打包配置
-├─ public/                  静态资源：壁纸、手写公式模型（COMER）、favicon
+├─ public/                  静态资源：壁纸（wallpaper\preset-*.jpg）、植物纹样（plants\*.svg，跟随壁纸预设）、手写公式模型（COMER）、favicon
 ├─ scripts/                 inno.mjs（打包）、gen-brand-icons、gen-katex-css、verify_export.py + verify-export.mjs（导出回归）、make-wizard-images.ps1（向导图）、fixtures/（回归素材）
 ├─ installer/               infocard.iss + wizard-*.bmp 向导图
 ├─ tools/                   环境自检（源码 + 单文件 exe + 编译脚本）
@@ -333,6 +337,8 @@ git --no-pager log --oneline -5  # 看当前版本
 ├─ infocard-guide.html      给最终用户的使用说明（随安装包分发，不是开发文档）
 ├─ THIRD_PARTY_LICENSES.md
 ├─ LICENSE-MIT / LICENSE-APACHE
+├─ watermark-badge/         C 标水印成品（品牌资产，随仓库分发）
+├─ .design/ · .tmp-shot/ · tmp/   本地设计稿与临时工作区（已 gitignore，可自行清理）
 └─ package.json
 ```
 
@@ -348,7 +354,7 @@ git --no-pager log --oneline -5  # 看当前版本
 | VS Build Tools | 任意 | 带 MSVC x64 + Windows SDK 就行 |
 | Python | 3.8 | 只用标准库 |
 | Inno Setup | 6.x | 只有打安装包需要 |
-| 磁盘 | 25 GB 可用 | 模型 2.2 GB + 编译产物 + 2.3 GB 安装包 |
+| 磁盘 | 25 GB 可用 | 自检低于 25 GB 会提示；模型约 2.2 GB + 编译产物约 15 GB + 安装包约 2.6 GB |
 
 依赖版本由 `package-lock.json` 锁死，与本机 Node 具体版本无关，所以 `npm ci` 装出来的前端依赖永远一致。
 
@@ -359,13 +365,13 @@ git --no-pager log --oneline -5  # 看当前版本
 1. **安装目录沿用旧版**：读注册表 `HKLM\...\Uninstall\InfoCard` 的 `InstallLocation` 原样装回去（一般 `C:\InfoCard`），全新机器落在系统盘根目录 `InfoCard`，不进 `Program Files`。
 2. **卸载彻底清理、不留残留**：卸载时一并删除程序目录、`data\` 本地数据（剪贴板历史、资料夹、卡片、设置、日志、WebView 缓存）、自定义数据目录、开机自启注册表项，以及旧版本遗留在 AppData / LocalAppData 的目录。
 3. **清理旧版残留**：旧 NSIS 的 `uninstall.exe`、旧说明书、已下线的 `ocr\` 目录。
-4. **说明书随包安装**，开始菜单有「使用说明」入口；程序内「设置 → 关于 → 打开使用说明」是同一份文件。
+4. **说明书随包安装**，开始菜单有「使用说明」入口；程序内「设置 → 关于 → 使用说明」是同一份文件。
 5. 检测 WebView2，缺失时提示先装。
 
 压缩用 `lzma2/max`，但 `.gguf` 标了 `nocompression`（压缩收益极小、耗时很长）。
 
 安装包无代码签名，Windows 会提示「未知发布者」，杀软可能拦一下，选「仍要运行」即可。
-**覆盖安装前请先退出正在运行的 InfoCard**，否则模型文件被占用写不进去。
+安装器会通过 `taskkill /F /T` 强制结束正在运行的 `infocard.exe` 与 `llama-server.exe`（`CloseApplications=force`）。**覆盖安装前建议先保存正在编辑的内容**，强制结束后未保存的草稿不会保留。
 
 ---
 
@@ -373,15 +379,15 @@ git --no-pager log --oneline -5  # 看当前版本
 
 数据只在这两处，不写 `%APPDATA%`，不写临时目录：
 
-1. **程序目录下的 `data\`**（默认）：`db\infocard.db`、`index\`、`images\`、`clips\`、`editor\`、`stash\`、`wallpapers\`、`brand-icons\`、`cache\`、`logs\`、`local\InfoCardWebView`（WebView2 profile）。
-2. 设置里指定的自定义绝对路径，记录在 `data\custom-root.txt`，重启生效（切换时做一次迁移，旧目录留作回滚备份，不主动删）。
+1. **程序目录下的 `data\`**（默认）：`db\infocard.db`、`index\`、`images\`（含 `images\watermarks`）、`clips\`、`editor\`、`pin\`、`stash\`、`wallpapers\`（含 `wallpapers\gallery`、索引 `gallery-index.json` 与一次性标记 `.gallery-migrated`、`.gallery-seeded`）、`brand-icons\`、`cache\`、`logs\`、`models\textai\`（模型面板下载的 GGUF，可能数 GB～十几 GB）、`settings.json`、`glossary.txt`、`local\InfoCardWebView`（WebView2 profile）。另外 `tauri.conf.json` 的 `assetProtocol.scope` 仍放行 `$APPDATA/com.infocard.desktop/**` 与 `$APPCACHE/**`，只为读取与清理早期版本残留，运行时不会写入这些位置。
+2. 设置里指定的自定义绝对路径，记录在 `data\custom-root.txt`，重启生效。正式版重启后只会尝试把安装目录旧 `data\` 里的 `db`（复制）、`images`（复制）、`clips` 与 `editor`（移动）迁移到新目录；`settings.json`、`glossary.txt`、`stash\` 附件、`models\textai\`、壁纸与水印资源等**不会自动迁移**，需要时请手动复制。切换前建议先备份旧目录。
 
 - 仅支持 Windows，未对 4K 以上分辨率做专项验证。
 - 长截图依赖滚动内容的重叠特征，动画/全屏视频场景可能拼接失败。
 - `Win+V` 会接管系统剪贴板面板，不习惯可在设置里关掉。
 - 剪贴板历史默认全部保留、不自动清理，长期使用数据库会变大；备份是**明文 JSON**，里面可能有密码，别放公共网盘。
-- 界面只有中文（代码里保留了英文文案字段，但没有切换入口）。
-- 翻译与智能整理用本地小模型（2B），属于「本地机翻」水平，正式文本请人工复核。
+- 界面只有中文（`src/store/i18n.ts` 是单语中文词典，仅个别数据保留 `nameEn` 之类的英文字段，没有切换入口）。
+- 翻译与智能整理默认使用 MiniCPM5-2B（完整版随包内置，轻量版可在线下载或导入本地 GGUF），可在「设置 → 模型 → 下载与管理模型」下载 MiniCPM5-1B / Qwen3-4B / Qwen3-8B / Qwen3-14B / Qwen3-30B-A3B 或导入本地 GGUF 替换；模型质量、速度与硬件要求随模型不同，整体属于「本地机翻」水平，正式文本请人工复核。
 
 ---
 
@@ -403,7 +409,7 @@ git --no-pager log --oneline -5  # 看当前版本
 
 **编译到一半磁盘满了** → `src-tauri\target` 会长到 15～20 GB，清理后重来；建议 25 GB 以上可用空间。
 
-**应用里提示「OCR 模型未安装」「智能整理模型未安装」** → 编译时没放模型，或放错层级（`resources\vlm\models\…` 而不是 `resources\vlm\vlm\models\…`）。
+**应用里 OCR 卡片显示「未安装（模型文件缺失）」，或智能整理提示「智能整理模型不可用」** → 编译时没放模型，或放错层级（`resources\vlm\models\…` 而不是 `resources\vlm\vlm\models\…`）。
 
 **按 `Win+V` 没反应** → 组合键被别的软件占用，或设置里关掉了。
 
@@ -414,7 +420,7 @@ git --no-pager log --oneline -5  # 看当前版本
 **MIT 或 Apache-2.0 双许可**，任选其一：[LICENSE-MIT](LICENSE-MIT) · [LICENSE-APACHE](LICENSE-APACHE)，SPDX：`MIT OR Apache-2.0`。
 
 第三方组件、字体、模型与内置图片的来源与许可见 [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md)。
-两个模型权重（Xiaomi-OCR-0、MiniCPM5-2B）不随仓库分发，条款以上游发布页为准；`vlm\bin` 运行时来自 llama.cpp（MIT）。
+随包内置的模型权重（Xiaomi-OCR-0、MiniCPM5-2B）与可在线下载的模型（MiniCPM5-1B、Qwen3-4B / 8B / 14B、Qwen3-30B-A3B）均不随仓库分发，条款以上游发布页（GitHub / ModelScope / HuggingFace）为准；`vlm\bin` 运行时来自 llama.cpp（MIT）。
 
 ---
 

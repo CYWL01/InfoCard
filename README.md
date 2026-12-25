@@ -457,3 +457,10 @@ InfoCard 站在这些开源项目与模型的肩上，感谢作者与维护者�
 **字体（SIL OFL 1.1）** — [Inter](https://github.com/rsms/inter) 与 [Noto Sans SC](https://github.com/notofonts/noto-cjk)（界面正文）、[JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) 与 [Sarasa Gothic / 更纱黑体](https://github.com/be5invis/Sarasa-Gothic)（代码与等宽场景）
 
 各组件的版本、许可原文与具体用途见 [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md)；字体许可全文在 `src/assets/fonts/licenses/`。
+
+**开发与协作工具** — 本项目在编码、调试与文档整理过程中借助了以下 AI 工具（不属于运行时依赖，产生的代码与文档均经人工复核）：
+
+- [OpenCode](https://opencode.ai) — Anomaly 出品的开源编码 agent（MIT，仓库 `anomalyco/opencode`，原 `sst/opencode`）
+- [DeepSeek Harness](https://www.deepseek.com/harness/) — DeepSeek 开源的 agent harness（MIT，仓库 `deepseek-ai/deepseek-harness`，命令别名 `dsh`）
+- [WorkBuddy](https://workbuddy.tencent.com) — 腾讯出品的 AI 办公工作台
+- 豆包（工作模式）— 字节跳动的 AI 助手

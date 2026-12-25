@@ -1,4 +1,5 @@
 mod commands;
+mod data_readme;
 mod db;
 mod engine;
 mod model_store;
@@ -624,6 +625,8 @@ pub fn run() {
                 let _ = std::fs::create_dir_all(&wallpapers);
                 // 首装把内置示例壁纸播种进用户图库（一次性；用户删除后不再出现）
                 crate::commands::bg_seed_builtin();
+                // 数据根里写一份「说明.txt / 说明.html」：讲清每个子目录是什么、能不能删
+                crate::data_readme::ensure(&crate::paths::data_root());
                 match scope.allow_directory(&wallpapers, true) {
                     Ok(()) => crate::log::log(&format!(
                         "[scope] allow_directory {:?} ok (wallpapers)",
@@ -1408,6 +1411,7 @@ pub fn run() {
             commands::open_manual,
             commands::get_log_dir,
             commands::open_dir,
+            commands::open_data_dir,
             commands::check_update,
             commands::get_image_edge_color,
             commands::get_all_tags,

@@ -913,6 +913,16 @@ pub fn open_dir(path: String) -> Result<(), String> {
     crate::clipboard::open_external(p.to_string_lossy().as_ref())
 }
 
+/// 打开当前数据根（默认安装目录下 `data\`，改过自定义目录时打开自定义目录）。
+#[tauri::command]
+pub fn open_data_dir() -> Result<(), String> {
+    let p = crate::paths::data_root();
+    if !p.is_dir() {
+        std::fs::create_dir_all(&p).map_err(|e| format!("创建数据目录失败: {e}"))?;
+    }
+    crate::clipboard::open_external(p.to_string_lossy().as_ref())
+}
+
 #[derive(serde::Serialize)]
 pub struct UpdateCheck {
     pub ok: bool,

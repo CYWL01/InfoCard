@@ -290,6 +290,8 @@ export const api = {
   getLogDir: () => invoke<string>("get_log_dir"),
   /** 在资源管理器里打开一个已存在的目录 */
   openDir: (path: string) => invoke<void>("open_dir", { path }),
+  /** 在资源管理器里打开当前数据根（内含 说明.txt / 说明.html 讲清每个目录用途） */
+  openDataDir: () => invoke<void>("open_data_dir"),
   /** 检查 GitHub Release 是否比当前版本新（只比对，不下载） */
   checkUpdate: () =>
     invoke<{

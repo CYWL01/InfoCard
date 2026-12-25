@@ -3375,6 +3375,16 @@ export default function SettingsPage() {
                 <FileText size={13} />
                 {"使用说明"}
               </button>
+              <button
+                className="btn btn-secondary btn-sm"
+                title={"打开数据目录（里面有「说明.txt / 说明.html」讲清每个子目录用途）"}
+                onClick={() => {
+                  void api.openDataDir().catch((e) => push(String(e), "err"));
+                }}
+              >
+                <FolderOpen size={13} />
+                {"数据目录"}
+              </button>
             </div>
             {(updateState.state === "newer" || updateState.state === "error") && (
               <div className={`st-about-status${updateState.state === "error" ? " is-error" : ""}`}>

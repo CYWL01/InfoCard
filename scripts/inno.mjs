@@ -10,12 +10,18 @@
  *   npm run installer -- --out "D:\x"
  */
 import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, readdirSync, statSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
+// 版本号单一来源：package.json（tauri.conf.json / Cargo.toml 与之同步，发版只改这一处）
+const APP_VER = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8")).version;
+if (!APP_VER) {
+  console.error("\x1b[31m[installer] 失败：package.json 里没有 version\x1b[0m");
+  process.exit(1);
+}
 const argv = process.argv.slice(2);
 const outIdx = argv.indexOf("--out");
 const outDir = outIdx >= 0 ? argv[outIdx + 1] : path.join(homedir(), "Desktop");
@@ -26,7 +32,7 @@ const offline = argv.includes("--offline");
 const allowNoModels = argv.includes("--allow-missing-models");
 // 轻量版：不带翻译模型（GitHub Release 单文件 2 GiB 上限）
 const lite = argv.includes("--lite");
-const OUT_NAME = lite ? "InfoCard_2.1.0_x64_setup_lite.exe" : "InfoCard_2.1.0_x64_setup.exe";
+const OUT_NAME = lite ? `InfoCard_${APP_VER}_x64_setup_lite.exe` : `InfoCard_${APP_VER}_x64_setup.exe`;
 
 const log = (m) => console.log(`\x1b[36m[installer]\x1b[0m ${m}`);
 const fail = (m) => {
@@ -101,11 +107,15 @@ const b = spawnSync(
 if (b.status !== 0) fail(`tauri build 退出码 ${b.status}`);
 
 log(`Inno Setup 打包${lite ? "（轻量版）" : ""}…`);
-const s = spawnSync(iscc, [...(lite ? ["/DLITE=1"] : []), path.join(root, "installer", "infocard.iss")], {
-  cwd: path.join(root, "installer"),
-  stdio: "inherit",
-  shell: false,
-});
+const s = spawnSync(
+  iscc,
+  [...(lite ? ["/DLITE=1"] : []), `/DAppVer=${APP_VER}`, path.join(root, "installer", "infocard.iss")],
+  {
+    cwd: path.join(root, "installer"),
+    stdio: "inherit",
+    shell: false,
+  },
+);
 if (s.status !== 0) fail(`ISCC 退出码 ${s.status}`);
 
 const built = path.join(DIST, OUT_NAME);

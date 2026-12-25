@@ -4,6 +4,8 @@ version = "2.1.0"
 description = "企业信息卡片 + 剪贴板管理器"
 authors = ["InfoCard"]
 edition = "2021"
+# 与 README「版本下限」保持一致：低于此版本的 stable 不保证能编译
+rust-version = "1.77"
 
 [lib]
 name = "infocard_lib"

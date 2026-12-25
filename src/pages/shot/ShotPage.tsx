@@ -41,6 +41,8 @@ import {
   layoutText,
   loadWatermarkImage,
   measureTextWidth,
+  sampleRelLuminance,
+  wmSampleRegionOf,
   moveShape,
   resizeShape,
   rgbaOf,
@@ -174,6 +176,23 @@ function frameIsDark(bmp: CanvasImageSource): boolean {
   } catch {
     return true;
   }
+}
+
+/**
+ * 内置水印「自动」用色的采样：取水印实际覆盖的那块（单个模式）或整幅（铺满），
+ * 换算成位图坐标后算平均相对亮度。area 是 CSS 坐标，bmpW 是位图宽，vw 是画布 CSS 宽。
+ */
+function wmAutoLuminance(bmp: CanvasImageSource | null, layer: WmLayer, area: Bounds, bmpW: number, vw: number): number {
+  if (!bmp) return 1;
+  const region = wmSampleRegionOf(layer, area);
+  if (!region) return sampleRelLuminance(bmp);
+  const k = vw > 0 ? bmpW / vw : 1;
+  return sampleRelLuminance(bmp, {
+    x: region.x * k,
+    y: region.y * k,
+    w: region.w * k,
+    h: region.h * k,
+  });
 }
 
 /** 十六进制色 → "r, g, b"（给 CSS rgba() 用） */
@@ -1478,16 +1497,16 @@ export default function ShotPage() {
       );
       drawShapes(ctx, list, baseBmp, baseBmp.width, baseBmp.height, K);
       // 水印最后画（逐层叠加），并裁切在选区内（与预览一致）
-      const exportAutoWhite = frameIsDark(baseBmp);
+      const wmArea: Bounds = {
+        x: sel.x,
+        y: exportBmp ? sel.y - yShift / K : sel.y,
+        w: sel.w,
+        h: sel.h + (exportBmp ? yShift / K : 0),
+      };
       for (const layer of wmLayers) {
-        const tint = wmTintOf(layer, exportAutoWhite);
+        const tint = wmTintOf(layer, wmAutoLuminance(baseBmp, layer, wmArea, baseBmp.width, vw));
         const spec = wmSpecOf(layer);
-        drawWatermark(ctx, tint ? { ...spec, tintColor: tint } : spec, {
-          x: sel.x,
-          y: exportBmp ? sel.y - yShift / K : sel.y,
-          w: sel.w,
-          h: sel.h + (exportBmp ? yShift / K : 0),
-        });
+        drawWatermark(ctx, tint ? { ...spec, tintColor: tint } : spec, wmArea);
       }
       mark("draw");
       const dataUrl = cv.toDataURL("image/png");
@@ -2451,9 +2470,8 @@ export default function ShotPage() {
         const areaCss = ready
           ? { x: crop!.x, y: crop!.y, w: crop!.width, h: crop!.height }
           : { x: 0, y: 0, w: vw, h: vh };
-        const autoWhite = bmp ? frameIsDark(bmp) : true;
         for (const layer of wmLayers) {
-          const tint = wmTintOf(layer, autoWhite);
+          const tint = wmTintOf(layer, wmAutoLuminance(bmp, layer, areaCss, bmp?.width ?? 1, vw));
           const spec = wmSpecOf(layer);
           drawWatermark(ctx, tint ? { ...spec, tintColor: tint } : spec, areaCss);
         }

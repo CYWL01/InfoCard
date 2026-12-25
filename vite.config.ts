@@ -19,13 +19,6 @@ export default defineConfig({
           rename: { stripBase: true },
         },
         {
-          // MathJax es5 单文件（DOCX 公式转换用）：不进打包图（2MB 文件在 Windows
-          // esbuild 下会触发临时文件 Access denied），改为静态复制 + script 加载。
-          src: "node_modules/mathjax/es5/tex-mml-chtml.js",
-          dest: "mathjax",
-          rename: { stripBase: true },
-        },
-        {
           // MathLive 所见即所得公式编辑器的 KaTeX 字体（math-field 渲染用）
           src: "node_modules/mathlive/fonts/*",
           dest: "mathlive-fonts",

@@ -6,20 +6,23 @@
 ;
 ; 构建：
 ;   1) node node_modules\@tauri-apps\cli\tauri.js build --no-bundle
-;   2) ISCC.exe /DLite=1 installer\infocard.iss
-; 产物：dist-installer\InfoCard_2.1.0_x64_setup[_lite].exe
+;   2) ISCC.exe /DLite=1 /DAppVer=2.1.0 installer\infocard.iss
+; 版本号由 scripts/inno.mjs 从 package.json 读出后以 /DAppVer 传入，这里只是兜底默认值。
+; 产物：dist-installer\InfoCard_<版本>_x64_setup[_lite].exe
 
 #define AppName "InfoCard"
-#define AppVer "2.1.0"
+#ifndef AppVer
+  #define AppVer "2.1.0"
+#endif
 #define AppPublisher "InfoCard"
 #define AppExe "infocard.exe"
 #define SrcExe "..\src-tauri\target\release\infocard.exe"
 #define SrcRes "..\src-tauri\resources"
 
 #ifdef LITE
-  #define OutBase "InfoCard_2.1.0_x64_setup_lite"
+  #define OutBase "InfoCard_" + AppVer + "_x64_setup_lite"
 #else
-  #define OutBase "InfoCard_2.1.0_x64_setup"
+  #define OutBase "InfoCard_" + AppVer + "_x64_setup"
 #endif
 
 [Setup]

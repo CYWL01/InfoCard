@@ -23,10 +23,14 @@ export const WM_WHITE = "#FFFFFF";
 /** 水印颜色三档 */
 export type WatermarkTone = "auto" | "ink" | "white";
 
-export function toneColor(tone: WatermarkTone | undefined, autoWhite: boolean): string | undefined {
+/**
+ * 三档 → 实际颜色。auto 的判据是底图（水印覆盖区域）的平均相对亮度：
+ * 分界取白与深墨 WCAG 对比度相等的点（≈0.268），与 annot.ts 的 WM_TONE_SPLIT 一致。
+ */
+export function toneColor(tone: WatermarkTone | undefined, luminance: number): string | undefined {
   if (tone === "ink") return WM_INK;
   if (tone === "white") return WM_WHITE;
-  if (tone === "auto") return autoWhite ? WM_WHITE : WM_INK;
+  if (tone === "auto") return luminance < 0.268 ? WM_WHITE : WM_INK;
   return undefined;
 }
 

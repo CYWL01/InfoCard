@@ -32,6 +32,8 @@ import {
   wmLayerOf,
   wmTintOf,
   wmSpecOf,
+  sampleRelLuminance,
+  wmSampleRegionOf,
   type Bounds,
   type Shape,
   type WmLayer,
@@ -40,32 +42,36 @@ import { mixedFontCss } from "../../lib/shotFonts";
 import { normalizeDefaultWatermarkId } from "../../lib/watermark-builtin";
 import "../../styles/pin.css";
 
-/** 底图是否偏暗（决定内置徽标自动用白色版）；按图片对象缓存，32×32 采样一次 */
-const pinDarkCache = new WeakMap<HTMLImageElement, boolean>();
-function pinImageIsDark(img: HTMLImageElement | null): boolean {
-  if (!img) return false;
-  const hit = pinDarkCache.get(img);
-  if (hit !== undefined) return hit;
-  let dark = false;
-  try {
-    const cv = document.createElement("canvas");
-    cv.width = 32;
-    cv.height = 32;
-    const g = cv.getContext("2d", { willReadFrequently: true });
-    if (g) {
-      g.drawImage(img, 0, 0, 32, 32);
-      const d = g.getImageData(0, 0, 32, 32).data;
-      let sum = 0;
-      for (let i = 0; i < d.length; i += 4) {
-        sum += 0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2];
-      }
-      dark = sum / (d.length / 4) / 255 < 0.5;
-    }
-  } catch {
-    dark = false;
+/** 整幅平均相对亮度缓存（铺满水印用）；按图片对象缓存，64×64 采样一次 */
+const pinLumaCache = new WeakMap<HTMLImageElement, number>();
+
+/**
+ * 内置徽标「自动」用色的采样亮度：单个模式取水印落点那一块，铺满取整幅。
+ * natW 是图片原始宽，cssW 是当前绘制宽（换算 CSS → 原图像素）。
+ */
+function pinWmLuminance(
+  img: HTMLImageElement | null,
+  layer: WmLayer,
+  area: Bounds,
+  natW: number,
+  cssW: number,
+): number {
+  if (!img) return 0;
+  const region = wmSampleRegionOf(layer, area);
+  if (!region) {
+    const hit = pinLumaCache.get(img);
+    if (hit !== undefined) return hit;
+    const v = sampleRelLuminance(img);
+    pinLumaCache.set(img, v);
+    return v;
   }
-  pinDarkCache.set(img, dark);
-  return dark;
+  const k = cssW > 0 ? natW / cssW : 1;
+  return sampleRelLuminance(img, {
+    x: region.x * k,
+    y: region.y * k,
+    w: region.w * k,
+    h: region.h * k,
+  });
 }
 
 /** 与后端 PIN_MIN_WIDTH_LOGICAL / PIN_PAD_LOGICAL 保持一致（逻辑像素） */
@@ -1061,11 +1067,11 @@ export default function PinPage() {
         : undefined,
     );
     // 水印画在最上层，逐层叠加（与截图一致）
-    const autoWhite = pinImageIsDark(img);
+    const wmArea: Bounds = { x: 0, y: 0, w: cw, h: ch };
     for (const layer of wmLayers) {
-      const tint = wmTintOf(layer, autoWhite);
+      const tint = wmTintOf(layer, pinWmLuminance(img, layer, wmArea, img?.naturalWidth ?? 1, cw));
       const spec = wmSpecOf(layer);
-      drawWatermark(ctx, tint ? { ...spec, tintColor: tint } : spec, { x: 0, y: 0, w: cw, h: ch });
+      drawWatermark(ctx, tint ? { ...spec, tintColor: tint } : spec, wmArea);
     }
     if (sel != null && shapes[sel]) drawSelection(ctx, shapes[sel]);
     if (ocrRect && (ocrRect.w > 1 || ocrRect.h > 1)) {
@@ -1517,16 +1523,14 @@ export default function PinPage() {
     ctx.setTransform(scale, 0, 0, scale, 0, 0);
     drawShapes(ctx, shapesRef.current, source, natW, natH, scale);
     // 水印逐层叠加烘焙进图片（与截图一致）
-    const bakeAutoWhite = pinImageIsDark(baseImgRef.current);
+    const bakeArea: Bounds = { x: 0, y: 0, w: cw, h: ch };
     for (const layer of wmLayersRef.current) {
-      const pinTint = wmTintOf(layer, bakeAutoWhite);
+      const pinTint = wmTintOf(
+        layer,
+        pinWmLuminance(baseImgRef.current, layer, bakeArea, natW, cw),
+      );
       const pinSpec = wmSpecOf(layer);
-      drawWatermark(ctx, pinTint ? { ...pinSpec, tintColor: pinTint } : pinSpec, {
-        x: 0,
-        y: 0,
-        w: cw,
-        h: ch,
-      });
+      drawWatermark(ctx, pinTint ? { ...pinSpec, tintColor: pinTint } : pinSpec, bakeArea);
     }
     annotatingRef.current = false;
     setAnnotating(false);

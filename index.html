@@ -10,7 +10,8 @@
   <body>
     <div id="root"></div>
     <!-- MathJax es5（DOCX 公式转换用）：同步加载挂到 window.MathJax，
-         不进 Vite 打包图以避开 Windows esbuild 大文件临时文件访问失败。 -->
+         文件内置在 public/mathjax/（3.2.2 单文件 + 许可），不进 Vite 打包图，
+         也不依赖 npm 包——避开 Windows esbuild 大文件临时文件访问失败。 -->
     <script src="/mathjax/tex-mml-chtml.js"></script>
     <script type="module" src="/src/main.tsx"></script>
   </body>

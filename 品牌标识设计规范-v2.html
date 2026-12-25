@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>InfoCard 新 Logo 预览 · v2</title>
+<title>InfoCard 品牌标识规范 · v2（定稿）</title>
 <style>
   :root{
     --ink:#0E2140; --ink-2:#34425F; --muted:#5A6883;
@@ -29,6 +29,8 @@
   .tile.light{background:#fff}
   .tile.dark{background:#14161C;border-color:#2A3040;color:#EAF2FF}
   .tile img{display:block}
+  /* 反白版不单独存文件：同一份单色矢量在运行时上色，这里用 CSS 等价呈现 */
+  .tile img.inv{filter:brightness(0) invert(1)}
   .tile span{font-size:12px;color:var(--muted)}
   .tile.dark span{color:#A9BAD5}
   .sizes{display:flex;align-items:flex-end;gap:28px;flex-wrap:wrap}
@@ -58,7 +60,7 @@
 <div class="wrap">
   <header>
     <div class="eyebrow">InfoCard · Brand Refresh · 2026.12</div>
-    <h1>新版 Logo / 图标预览</h1>
+    <h1>品牌标识规范 · Logo / 图标定稿</h1>
     <p>「开口卡片 + 信息竖线 + 定位点」：外框同时是字母 C 与一张展开的卡片，中间竖线是 I / 信息，右侧圆点代表钉住与定位。配色沿用当前默认「系统蓝」主题。</p>
   </header>
 
@@ -98,11 +100,11 @@
   <section class="card">
     <h2>04 · 徽标（带副标，水印用）</h2>
     <div class="row">
-      <div class="tile light"><img src="src/assets/brand/watermark/wm-badge.svg" width="300" alt="徽标·带副标·浅色背景"><span>浅色截图 · wm-badge.svg</span></div>
-      <div class="tile dark"><img src="src/assets/brand/watermark/wm-badge-dark.svg" width="300" alt="徽标·带副标·深色背景"><span>深色截图 · wm-badge-dark.svg</span></div>
+      <div class="tile light"><img src="src/assets/brand/watermark/wm-badge.svg" width="300" alt="徽标·带副标·浅色背景"><span>浅色截图 · 深墨 #3A3D42</span></div>
+      <div class="tile dark"><img class="inv" src="src/assets/brand/watermark/wm-badge.svg" width="300" alt="徽标·带副标·深色背景·反白"><span>深色截图 · 纯白（同一文件的白色版）</span></div>
     </div>
     <p class="note">标记 + 字标 + 副标「截图信息标注工具」。<strong>单色</strong>（浅底 <code>#3A3D42</code> / 深底纯白），标记、字标、副标同色同透明度；副标与字标<strong>等宽</strong>（墨迹左右两端与「InfoCard」对齐）。<strong>纯矢量 SVG</strong>，文字已全部转曲，文件里没有任何 <code>@font-face</code>、位图或脚本，换机器、换系统都不会变形；画布 1231×370（紧贴墨迹边界，四边留 4 px），放大到任意尺寸都不糊。</p>
-    <p class="note">截图/贴图水印的三个内置资源即 <code>wm-badge.svg</code>（带副标，出厂默认）、<code>wm-badge-plain.svg</code>（不带副标）与 <code>wm-badge-dark.svg</code>（反白版，深色截图用），默认高度 56 px，用户可在设置页三选一；设置页里反白版卡片用深底缩略格显示。</p>
+    <p class="note">内置资源只有<strong>两个源文件</strong>：<code>wm-badge.svg</code>（带副标，出厂默认）与 <code>wm-badge-plain.svg</code>（不带副标），默认高度 56 px。<strong>反白版不单独存文件</strong>——徽标是单色矢量，绘制时按颜色现上色（canvas <code>source-in</code>，见 <code>annot.ts</code> 的 <code>tintWatermarkImage</code>），所以「自动 / 深墨 / 白色」三档共用一个源，资源库不会膨胀；上面右侧那张就是这个文件反白后的效果。颜色三档在截图/贴图的水印面板里切换，「自动」按水印覆盖区域的底图亮度与对比度自动选白或深墨。</p>
   </section>
 
   <section class="card">

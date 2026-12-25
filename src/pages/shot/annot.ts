@@ -195,14 +195,72 @@ export function wmSpecOf(l: WmLayer): WatermarkSpec {
 export const TEXT_SIZE = 20;
 
 /**
- * 内置徽标的实际用色：auto 由底图亮度决定（深底→白，浅底→深墨）。
- * 非内置资源（用户自制的 PNG/SVG/文字）返回 undefined，不做任何改色。
+ * 内置徽标「自动」用色的分界（相对亮度）：
+ * 由白（L=1.0）与深墨 #3A3D42（L≈0.046）的 WCAG 对比度相等处解出，
+ * (1.05/(L+0.05)) = ((L+0.05)/0.096) → L ≈ 0.268。
+ * 旧的「平均亮度 <0.5 判白」在中间灰上会给出对比度更差的白色，故改用对比度择优。
  */
-export function wmTintOf(l: WmLayer, autoWhite: boolean): string | undefined {
+export const WM_TONE_SPLIT = 0.268;
+
+/** sRGB 单通道 → 线性值 */
+function srgbToLinear(c: number): number {
+  const s = c / 255;
+  return s <= 0.04045 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+}
+
+/**
+ * 采样区域的平均相对亮度（WCAG）。region 用源位图坐标，越界部分自动裁掉；
+ * 不传则取整幅。64×64 缩略图足够判断深浅，成本可忽略。
+ */
+export function sampleRelLuminance(bmp: CanvasImageSource, region?: Bounds): number {
+  try {
+    const cv = document.createElement("canvas");
+    cv.width = 64;
+    cv.height = 64;
+    const g = cv.getContext("2d", { willReadFrequently: true });
+    if (!g) return 1;
+    if (region) {
+      g.drawImage(bmp, region.x, region.y, Math.max(1, region.w), Math.max(1, region.h), 0, 0, 64, 64);
+    } else {
+      g.drawImage(bmp, 0, 0, 64, 64);
+    }
+    const d = g.getImageData(0, 0, 64, 64).data;
+    let sum = 0;
+    let n = 0;
+    for (let i = 0; i < d.length; i += 4) {
+      sum +=
+        0.2126 * srgbToLinear(d[i]) + 0.7152 * srgbToLinear(d[i + 1]) + 0.0722 * srgbToLinear(d[i + 2]);
+      n += 1;
+    }
+    return sum / Math.max(1, n);
+  } catch {
+    return 1;
+  }
+}
+
+/**
+ * 水印自身覆盖的采样框（源位图坐标外的 CSS 坐标，调用方按比例换算）。
+ * 铺满模式返回 undefined（代表整幅）；单个模式取水印落点周围 2 倍水印高的方框，
+ * 这样「白底大图 + 右下角深色水印」不会因为整图偏亮而给深墨、也不会判反。
+ */
+export function wmSampleRegionOf(l: WmLayer, area: Bounds): Bounds | undefined {
+  if (l.mode !== "single") return undefined;
+  const side = Math.max(8, Math.max(4, l.size) * 2);
+  const cx = area.x + area.w / 2 + l.offsetX;
+  const cy = area.y + area.h / 2 + l.offsetY;
+  return { x: cx - side / 2, y: cy - side / 2, w: side, h: side };
+}
+
+/**
+ * 内置徽标的实际用色：auto 由「水印覆盖区域」的相对亮度 + 对比度择优决定
+ * （深底→白，中等灰与浅底→深墨）。非内置资源（用户自制的 PNG/SVG/文字）返回
+ * undefined，不做任何改色。
+ */
+export function wmTintOf(l: WmLayer, luminance: number): string | undefined {
   if (!l.assetId || !l.assetId.startsWith("builtin:")) return undefined;
   if (l.tone === "ink") return "#3A3D42";
   if (l.tone === "white") return "#FFFFFF";
-  return autoWhite ? "#FFFFFF" : "#3A3D42";
+  return luminance < WM_TONE_SPLIT ? "#FFFFFF" : "#3A3D42";
 }
 
 export type Bounds = { x: number; y: number; w: number; h: number };

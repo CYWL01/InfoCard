@@ -23,8 +23,10 @@
   ↓ 1-6. Git / Node.js / Rust+MSVC / Python 3 / Inno Setup 6 / WebView2
   ↓ 7. git clone → npm ci
   ↓ 8. 把模型与 llama.cpp 运行时放进 src-tauri\resources\
-  ↓ 9. npm run installer
-桌面得到 InfoCard_2.1.0_x64_setup.exe
+  ↓ 9. npm run installer                     # 完整版
+       npm run installer -- --lite            # 轻量版（发 GitHub 用这个）
+桌面得到 InfoCard_2.1.0_x64_setup.exe（完整版，约 2.6 GB）
+     或 InfoCard_2.1.0_x64_setup_lite.exe（轻量版，约 1.1 GB）
 ```
 
 全程约 40～90 分钟，绝大部分时间在下载和首次编译。

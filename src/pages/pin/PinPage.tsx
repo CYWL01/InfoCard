@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent } from "react";
-import { getCurrentWindow } from "@tauri-apps/api/window";
+import { currentMonitor, getCurrentWindow } from "@tauri-apps/api/window";
+import { PhysicalPosition, PhysicalSize } from "@tauri-apps/api/dpi";
 import { listen } from "@tauri-apps/api/event";
 import { api, toLocalUrl } from "../../lib/api";
 import { isUsableDoc, readCache, vlmCacheKey, writeCache } from "../../lib/ocr-cache";
@@ -276,6 +277,58 @@ export default function PinPage() {
   const annotatorRef = useRef<AnnotatorHandle | null>(null);
   const toolRef = useRef<Tool>("select");
 
+  /* ── 标注态窗口放大 ──────────────────────────────────────────────
+     截图窗之所以不觉得面板被"框住"，是因为它本身就是全屏遮罩层，空间够。
+     贴图窗只有一张图那么大，同一个属性面板塞进去就必然被窗口尺寸挤住——
+     这不是标注工具内核的差别，是宿主窗口给的空间差别。
+     所以进标注态时把贴图窗撑到能装下面板（不超过当前显示器），退出时还原原尺寸/位置。 */
+  const savedGeomRef = useRef<{ w: number; h: number; x: number; y: number } | null>(null);
+
+  const expandForAnnotate = useCallback(async () => {
+    try {
+      const win = getCurrentWindow();
+      const scale = await win.scaleFactor();
+      const size = await win.outerSize();
+      const pos = await win.outerPosition();
+      savedGeomRef.current = { w: size.width, h: size.height, x: pos.x, y: pos.y };
+      const needW = Math.round(760 * scale);
+      const needH = Math.round(620 * scale);
+      if (size.width >= needW && size.height >= needH) return; // 已经够大，不折腾
+      let w = Math.max(size.width, needW);
+      let h = Math.max(size.height, needH);
+      let x = pos.x;
+      let y = pos.y;
+      const monitor = await currentMonitor();
+      if (monitor) {
+        const mw = monitor.size.width;
+        const mh = monitor.size.height;
+        const mx = monitor.position.x;
+        const my = monitor.position.y;
+        w = Math.min(w, mw);
+        h = Math.min(h, mh);
+        x = Math.min(Math.max(x, mx), mx + mw - w);
+        y = Math.min(Math.max(y, my), my + mh - h);
+      }
+      await win.setSize(new PhysicalSize(w, h));
+      await win.setPosition(new PhysicalPosition(x, y));
+    } catch {
+      /* 窗口 API 不可用时保持原样，面板仍会在窗口内收边 */
+    }
+  }, []);
+
+  const restoreAfterAnnotate = useCallback(async () => {
+    const g = savedGeomRef.current;
+    if (!g) return;
+    savedGeomRef.current = null;
+    try {
+      const win = getCurrentWindow();
+      await win.setSize(new PhysicalSize(g.w, g.h));
+      await win.setPosition(new PhysicalPosition(g.x, g.y));
+    } catch {
+      /* ignore */
+    }
+  }, []);
+
   const enterAnnotation = useCallback(
     (initialTool: Tool = "select", withWatermark = false) => {
       if (!info) return;
@@ -292,8 +345,9 @@ export default function PinPage() {
       dockWidthRef.current = 0;
       annotatingRef.current = true;
       setAnnotating(true);
+      void expandForAnnotate();
     },
-    [info],
+    [expandForAnnotate, info],
   );
 
   const cancelAnnotation = useCallback(() => {
@@ -301,7 +355,8 @@ export default function PinPage() {
     setAnnotating(false);
     setAnnotationBase(null);
     shrinkDock();
-  }, [shrinkDock]);
+    void restoreAfterAnnotate();
+  }, [restoreAfterAnnotate, shrinkDock]);
 
   /** 大模型 OCR：静默识别当前贴图，结果缓存；同一张图不重复识别。返回缓存或新结果。 */
   const runVlm = useCallback(

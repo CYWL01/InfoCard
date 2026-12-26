@@ -354,8 +354,8 @@ function StyleNum({
 }) {
   const hardMax = max ?? (unit === "%" ? 100 : undefined);
   return (
-    <div className="shot-style-row shot-slider-row">
-      <span className="shot-slider-label">{label}</span>
+    <div className="an-field is-slider">
+      <span className="an-field-label">{label}</span>
       <AnnotRangeInput value={value} min={min} max={hardMax} suffix={unit} ariaLabel={label} onChange={onChange} />
     </div>
   );
@@ -397,7 +397,7 @@ function StyleGroupCard({
 
 function MiniColorItem({ label, value, onChange }: { label: string; value: string; onChange: (v: string) => void }) {
   return (
-    <label className="shot-mini-item">
+    <label className="an-field-ctrl">
       <span>{label}</span>
       <input type="color" value={value} onChange={(e) => onChange(e.target.value)} aria-label={label} />
     </label>
@@ -421,9 +421,9 @@ function MiniNumItem({
 }) {
   const hardMax = max ?? (unit === "%" ? 100 : undefined);
   return (
-    <div className="shot-mini-item">
-      <span className="shot-mini-label">{label}</span>
-      <div className="shot-mini-row">
+    <div className="an-field-ctrl">
+      <span className="an-field-label">{label}</span>
+      <div className="an-field">
         <AnnotRangeInput value={value} onChange={onChange} min={min} max={hardMax} suffix={unit} ariaLabel={label} inputWidth={48} />
       </div>
     </div>
@@ -1824,11 +1824,11 @@ const Annotator = forwardRef<AnnotatorHandle, AnnotatorProps>(function Annotator
       )}
 
       {shownTool && (
-        <div className="shot-bar-settings shot-ctx-fields">
+        <div className="an-body an-fields">
           {(shownTool === "pen" || shownTool === "rect" || shownTool === "ellipse" || shownTool === "arrow" || shownTool === "text") && (
-            <div className="shot-ctx-field">
-              <span className="shot-ctx-label">{t("shotColor")}</span>
-              <div className="shot-ctx-control shot-ctx-swatches">
+            <div className="an-field">
+              <span className="an-field-label">{t("shotColor")}</span>
+              <div className="an-field-ctrl is-swatches">
                 {presetColors.map((c) => (
                   <button
                     key={c}
@@ -1852,9 +1852,9 @@ const Annotator = forwardRef<AnnotatorHandle, AnnotatorProps>(function Annotator
           )}
 
           {(shownTool === "pen" || shownTool === "rect" || shownTool === "ellipse" || shownTool === "arrow") && (
-            <div className="shot-ctx-field">
-              <span className="shot-ctx-label">{t("shotWidth")}</span>
-              <div className="shot-ctx-control shot-ctx-numrow">
+            <div className="an-field">
+              <span className="an-field-label">{t("shotWidth")}</span>
+              <div className="an-field-ctrl is-numrow">
                 <AnnotRangeInput value={effStroke} min={1} onChange={applyStroke} suffix="px" ariaLabel={t("shotWidth")} />
                 <span className="shot-style-preview">
                   <span style={{ height: Math.min(effStroke, 12), background: effColor }} />
@@ -1864,9 +1864,9 @@ const Annotator = forwardRef<AnnotatorHandle, AnnotatorProps>(function Annotator
           )}
 
           {shownTool === "text" && (
-            <div className="shot-ctx-field">
-              <span className="shot-ctx-label">{t("shotFontSize")}</span>
-              <div className="shot-ctx-control shot-ctx-numrow">
+            <div className="an-field">
+              <span className="an-field-label">{t("shotFontSize")}</span>
+              <div className="an-field-ctrl is-numrow">
                 <AnnotRangeInput value={effTextSize} min={8} onChange={applyTextSize} suffix="px" ariaLabel={t("shotFontSize")} />
                 <span className="shot-style-preview">
                   <span style={{ height: "auto", background: "transparent", color: effColor, fontSize: Math.max(10, Math.min(effTextSize, 26)) }}>
@@ -1879,9 +1879,9 @@ const Annotator = forwardRef<AnnotatorHandle, AnnotatorProps>(function Annotator
 
           {shownTool === "mosaic" && (
             <>
-              <div className="shot-ctx-field">
-                <span className="shot-ctx-label">{t("shotCellSize")}</span>
-                <div className="shot-ctx-control shot-ctx-numrow">
+              <div className="an-field">
+                <span className="an-field-label">{t("shotCellSize")}</span>
+                <div className="an-field-ctrl is-numrow">
                   <AnnotRangeInput value={effBlock} min={CELL_MIN} onChange={applyBlock} suffix="px" ariaLabel={t("shotCellSize")} />
                   <span className="shot-style-preview">
                     <span
@@ -1894,9 +1894,9 @@ const Annotator = forwardRef<AnnotatorHandle, AnnotatorProps>(function Annotator
                   </span>
                 </div>
               </div>
-              <div className="shot-ctx-field">
-                <span className="shot-ctx-label">提示</span>
-                <div className="shot-ctx-control">
+              <div className="an-field">
+                <span className="an-field-label">提示</span>
+                <div className="an-field-ctrl">
                   <span className="shot-hint-note">蜂窝为无源遮罩：不读取被遮内容，框外自动取色避开背景</span>
                 </div>
               </div>
@@ -1904,9 +1904,9 @@ const Annotator = forwardRef<AnnotatorHandle, AnnotatorProps>(function Annotator
           )}
 
           {(shownTool === "text" || shownTool === "rect" || shownTool === "ellipse") && (
-            <div className="shot-ctx-field shot-ctx-field-detail">
-              <span className="shot-ctx-label">详细样式</span>
-              <div className="shot-ctx-control">
+            <div className="an-field is-detail">
+              <span className="an-field-label">详细样式</span>
+              <div className="an-field-ctrl">
                 <button
                   type="button"
                   className={`shot-style-toggle${styleOpen ? " active" : ""}`}
@@ -2366,7 +2366,7 @@ const Annotator = forwardRef<AnnotatorHandle, AnnotatorProps>(function Annotator
           <div className="an-layer">
             <AnnotPanel
               panelRef={ctxPanelRef}
-              className="shot-ctx-panel an-panel"
+              className="an-panel"
               title={t(TOOLS.find((x) => x.id === shownTool)?.labelKey ?? "shotToolSelect")}
               pos={ctxPos ?? { x: 0, y: 0 }}
               hidden={!ctxPos}

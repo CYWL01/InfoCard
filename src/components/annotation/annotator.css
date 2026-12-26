@@ -1,0 +1,73 @@
+/* 标注工具外壳：画布、绘制层、文字输入、工具坞、面板容器
+   面板内部控件的样式仍沿用 .shot-* 令牌（与软件整体调性一致），
+   由 annotator 统一导入，宿主页不再各自定义一套。 */
+
+.an-stage {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  --sel-ink: rgba(255, 255, 255, 0.95);
+  --an-accent: #4c8dff;
+  --an-accent-rgb: 76, 141, 255;
+  --an-secondary: #a8d8e8;
+}
+
+.an-stage.is-inline {
+  position: relative;
+  inset: auto;
+}
+
+.an-canvas {
+  position: absolute;
+  left: 0;
+  top: 0;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.an-draw {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  cursor: crosshair;
+  touch-action: none;
+}
+
+.an-draw.text {
+  cursor: text;
+}
+
+/* 工具坞：near 模式浮在结果区附近，inline 模式排在容器底部 */
+.an-dock-wrap {
+  position: relative;
+  z-index: 30;
+  display: flex;
+  justify-content: center;
+  padding: 8px;
+}
+
+.an-dock-wrap.is-near {
+  position: absolute;
+  padding: 0;
+  z-index: 40;
+}
+
+.an-textarea {
+  position: absolute;
+  z-index: 6;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  resize: none;
+  overflow: hidden;
+  white-space: pre-wrap;
+  word-break: break-word;
+  caret-color: currentColor;
+  -webkit-font-smoothing: antialiased;
+}
+
+.an-textarea:focus {
+  outline: 0;
+}

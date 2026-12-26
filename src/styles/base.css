@@ -113,8 +113,12 @@ svg {
   background: var(--active-bg);
   color: var(--active-fg);
 }
+/* hover 只提亮底色并保持字色不变：换色系会让浅底 + 浅字变成"字看不见"
+   （用户 2026-12-26 反馈：「导出」按钮 hover 后文字消失）。 */
 .btn-primary:hover {
-  background: var(--jade-hover);
+  background: var(--active-bg);
+  color: var(--active-fg);
+  filter: brightness(1.06);
   box-shadow: var(--shadow-brand);
 }
 .btn-primary:disabled {

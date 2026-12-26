@@ -1026,10 +1026,19 @@ html[data-theme] .settings-window .icon-btn.close-btn:hover {
   display: flex; flex-direction: row; align-items: center; gap: var(--sp-3);
   min-width: 0; min-height: 68px; padding: var(--sp-3);
   box-sizing: border-box;
+  transition: transform var(--dur) var(--ease), box-shadow var(--dur) var(--ease),
+    border-color var(--dur) var(--ease);
+}
+/* 资源卡片 hover：轻微浮起放大 + 主题色描边（用户 2026-12-26 确认） */
+.settings-window .st-wm-card:hover,
+.settings-window .st-wm-card:focus-within {
+  transform: translateY(-2px) scale(1.02);
+  border-color: var(--accent);
+  box-shadow: 0 10px 24px -12px color-mix(in srgb, var(--accent) 55%, transparent);
+  z-index: 2;
 }
 .settings-window .st-wm-thumb {
-  width: 44px; height: 44px; flex: none;
-  border-radius: var(--radius-md); overflow: hidden;
+  width: 44px; height: 44px; flex: none;  border-radius: var(--radius-md); overflow: hidden;
   background-color: var(--surface-2);
   display: flex; align-items: center; justify-content: center; color: var(--muted);
 }
@@ -3776,3 +3785,23 @@ html[data-theme] .settings-window .st-block-head .st-wm-dir-tip {
   display: block !important; line-height: 28px;
 }
 
+
+/* 水印资源卡片：hover 浮起 + 主题色描边（覆盖前面 border-strong 的 hover 写法） */
+html[data-theme] .settings-window .st-wm-card {
+  transition: transform .16s ease, box-shadow .16s ease, border-color .16s ease;
+}
+/* 水印资源卡片：所有卡片（含默认、含自建）hover 一律浮起 + 主题色描边 + lift 阴影。
+   注意权重：上面 L1484 那条 ":is(.st-wm-card, .st-bg-import-grid .st-bg-gallery-item …):hover"
+   因为 :is() 取列表里最高的 2 个类，(0,5,1) 的权重压过了普通写法；
+   这里用同样的 :is() 写法把权重拉到同级，再靠排在文件末尾取胜，不要改成简写。 */
+html[data-theme] .settings-window :is(.st-wm-card, .st-wm-card.is-default):hover,
+html[data-theme] .settings-window :is(.st-wm-card, .st-wm-card.is-default):focus-visible {
+  transform: translateY(-3px) scale(1.015) !important;
+  border-color: var(--accent) !important;
+  box-shadow: var(--shadow-lift) !important;
+  z-index: 2;
+}
+
+/* ── 存储路径行的「导出」按钮 ──
+   和其它按钮（打开 / 修改路径 / 恢复默认路径）用同一个次要按钮样式，
+   不再刷强调色实心块：一排里只有它跳出来，用户明确不要（「和其他的样式保持一致」）。 */

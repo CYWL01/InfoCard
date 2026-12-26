@@ -8,6 +8,34 @@
     <title>InfoCard</title>
   </head>
   <body>
+    <!-- 启动占位：dev 下 vite 现编译整棵模块图要一两分钟，生产包没有这段开销。
+         没有它窗口就是纯白，看着像卡死。React 首次渲染后由 main.tsx 移除。 -->
+    <div id="boot-splash" aria-hidden="true">
+      <div class="boot-dot"></div>
+      <div class="boot-text">正在启动…</div>
+    </div>
+    <style>
+      #boot-splash {
+        position: fixed; inset: 0; display: flex; flex-direction: column;
+        align-items: center; justify-content: center; gap: 12px;
+        background: #f5f6f8; color: #6b7280;
+        font: 13px/1.6 "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+        user-select: none;
+      }
+      #boot-splash .boot-dot {
+        width: 10px; height: 10px; border-radius: 50%;
+        background: #9aa1ab;
+        animation: boot-pulse 1.1s ease-in-out infinite;
+      }
+      @keyframes boot-pulse {
+        0%, 100% { opacity: .25; transform: scale(.8); }
+        50% { opacity: 1; transform: scale(1); }
+      }
+      @media (prefers-color-scheme: dark) {
+        #boot-splash { background: #17181a; color: #9aa1ab; }
+        #boot-splash .boot-dot { background: #d5d8dd; }
+      }
+    </style>
     <div id="root"></div>
     <!-- MathJax es5（DOCX 公式转换用）：同步加载挂到 window.MathJax，
          文件内置在 public/mathjax/（3.2.2 单文件 + 许可），不进 Vite 打包图，

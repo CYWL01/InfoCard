@@ -32,10 +32,36 @@ export type FillStyle = {
   shadow?: ShadowStyle;
 };
 
+/** 标注工具（唯一一份定义，截图/贴图共用） */
+export type Tool =
+  | "select"
+  | "pen"
+  | "rect"
+  | "ellipse"
+  | "arrow"
+  | "text"
+  | "mosaic"
+  | "watermark"
+  | "ocr";
+
+/** 标注固定色板：不随主题变，朱红默认并置顶，白色靠描边保证浅底可见 */
+export const ANNOT_COLORS = [
+  "#FF3B30",
+  "#FFCC00",
+  "#34C759",
+  "#0A84FF",
+  "#AF52DE",
+  "#111827",
+  "#FFFFFF",
+];
+
+/** 笔宽档位 */
+export const ANNOT_STROKES = [2, 3, 5, 8];
+
 export const DEFAULT_TEXT_STYLE: TextStyle = {
   bgAlpha: 1,
   bgRadius: 6,
-  bgPadding: 6,
+  bgPadding: 8,
   borderAlpha: 1,
   borderWidth: 2,
   borderRadius: 6,
@@ -564,8 +590,9 @@ export function shapeBounds(s: Shape): Bounds {
   if (s.kind === "text") {
     const lay = layoutText(s);
     const pad = textPadOf(s.style);
-    // 多行文本框：bounds 用换行宽度 w（即使某行较短），便于角标/边柄覆盖整个框
-    const contentW = s.w && s.w > 0 ? s.w : lay.width;
+    // 文字框按**实际文字宽度**收口：拖出很宽的输入宽度时，背景/边框不再比文字宽一截，
+    // 四边留白相等、文字在框里居中（用户批注「应该把文字居中，为什么是靠边的」）
+    const contentW = lay.width;
     return {
       x: s.x - pad,
       y: s.y - pad,
@@ -1131,7 +1158,8 @@ export function drawShapes(
       const pad = textPadOf(s.style);
       const bx = s.x - pad;
       const by = s.y - pad;
-      const bw = (s.w && s.w > 0 ? s.w : lay.width) + pad * 2;
+      // 背景/边框按实际文字宽度画，四边留白一致，文字居中而不是贴左边
+      const bw = lay.width + pad * 2;
       const bh = lay.height + pad * 2;
       ctx.font = fontOf(s.size);
       ctx.textBaseline = "top";
@@ -1155,17 +1183,22 @@ export function drawShapes(
       }
       // 无背景时投影作用在字形/描边上
       if (!st.bg && st.shadow) applyShadow(ctx, st.shadow);
+      /* 每一行都按内容框**居中**排：单行时和原来一致，多行长短不一时
+         不再整体贴左边（用户批注「没有居中」） */
+      const cx = s.x + lay.width / 2;
+      ctx.textAlign = "center";
       for (let li = 0; li < lay.lines.length; li++) {
         const line = lay.lines[li];
         const ly = s.y + li * lay.lineHeight;
         if (st.outlineColor && st.outlineWidth > 0) {
           ctx.strokeStyle = rgbaOf(st.outlineColor, st.outlineAlpha);
           ctx.lineWidth = st.outlineWidth;
-          ctx.strokeText(line, s.x, ly);
+          ctx.strokeText(line, cx, ly);
         }
         ctx.fillStyle = s.color;
-        ctx.fillText(line, s.x, ly);
+        ctx.fillText(line, cx, ly);
       }
+      ctx.textAlign = "left";
       if (!st.bg && st.shadow) clearShadow(ctx);
     } else if (s.kind === "mosaic") {
       if (opts?.skipMosaic === i) {

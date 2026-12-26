@@ -94,6 +94,27 @@ html[data-show-line-numbers="false"] .ee-rich-scroll .ee-rich-zoom::before {
   text-indent: 0 !important;
 }
 
+/* ---------- 行号与列表序号不再相撞 ---------- */
+/* 早期为了避开行号槽把标记塞进内容框（list-style-position: inside），
+   结果 li 的首个子块是 <p>，标记被单独排到上一行，序号和内容分了家
+   （用户批注：内容怎么跑到序号下一行去了）。
+   现在标记仍挂在外面（outside），靠给列表补足内容缩进把标记推到行号槽右侧。 */
+.ee-rich-scroll .editor-prosemirror ol,
+.ee-rich-scroll .editor-prosemirror ul {
+  list-style-position: outside !important;
+  padding-inline-start: 2em !important;
+  margin-inline-start: 0 !important;
+}
+.ee-rich-scroll .editor-prosemirror > ol,
+.ee-rich-scroll .editor-prosemirror > ul {
+  /* 顶层列表：让出整条行号列 + 12px 间隙，标记再往里收 2em */
+  padding-inline-start: calc(var(--ee-line-num-width, 2.4em) + 12px + 2em) !important;
+}
+.ee-rich-scroll .editor-prosemirror li {
+  padding-left: 0 !important;
+  margin-left: 0 !important;
+}
+
 /* ---------- C6 隐藏行号：设置开关关闭时 ---------- */
 html[data-show-line-numbers="false"] .ee-rich-scroll .editor-prosemirror {
   counter-reset: none;

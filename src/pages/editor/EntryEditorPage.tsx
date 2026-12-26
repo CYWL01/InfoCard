@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import type { Editor } from "@tiptap/react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { listen } from "@tauri-apps/api/event";
@@ -15,7 +16,8 @@ import {
 import RichTextEditor from "../../components/rich/RichTextEditor";
 import MathField, { type MathFieldHandle } from "../../components/rich/MathField";
 import HandwriteMath from "../../components/rich/HandwriteMath";
-import { RICH_TOOLBAR, TABLE_TOOLBAR } from "../../components/rich/rich-toolbar";
+import { RICH_TOOLBAR, TABLE_TOOLBAR, ORDERED_VARIANTS, BULLET_VARIANTS, setOrderedVariant, setBulletVariant } from "../../components/rich/rich-toolbar";
+import type { OrderedVariant, BulletVariant } from "../../components/rich/RichTextEditor";
 import {
   htmlToMarkdown, htmlToPlainText, markdownToHtml,
   blocksToClipboardHtml, blocksToClipboardText, blocksToPlainText, parseOcrMarkdown, hasSuspiciousMath,
@@ -31,6 +33,19 @@ import { useEditorPrefsStore } from "../../store/editorPrefs";
 import katex from "katex";
 import "katex/dist/katex.min.css";
 import "./editor.css";
+
+/** 置顶图标：图钉（描边/实心两态，与窗口按钮其余图标一致；不用 emoji） */
+function PinIcon({ size = 14, filled = false, off = false }: { size?: number; filled?: boolean; off?: boolean }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill={filled ? "currentColor" : "none"} stroke="currentColor"
+      strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M9.5 3.5h5l-.7 5.2 3.2 3.1H6.9l3.3-3.1z" />
+      <path d="M12 11.8V20" />
+      {/* 未置顶：与主界面 PinOff 一致的斜线，一眼能看出当前是关的 */}
+      {off ? <path d="M4 4l16 16" /> : null}
+    </svg>
+  );
+}
 
 /** 统一编辑器来源：条目编辑 / OCR 识别结果 / 资料夹条目 / 翻译（同一窗口，仅标题与按钮不同） */
 type Source = "entry" | "ocr" | "stash" | "translate";
@@ -75,12 +90,22 @@ const phaseText: Record<string, string> = {
 };
 
 /** 公式弹窗常用模板：点击即插入光标处，完整多行对齐也可一键生成 */
+/* 模板一律插空档：点「分式」直接得到两个空占位框、光标落在第一格。
+   占位必须用 MathLive 的 \placeholder{}——写成 \frac{}{} 是空组，渲染出来什么都没有，
+   看着就是"点了没反应"。 */
 const MATH_TEMPLATES = [
-  { label: "分式", latex: "\\frac{a}{b}" },
-  { label: "根号", latex: "\\sqrt{x}" },
-  { label: "求和", latex: "\\sum_{i=1}^{n} i" },
-  { label: "多行对齐", latex: "\\begin{aligned}\na &= b + c \\\\\nd &= e - f\n\\end{aligned}" },
+  { label: "分式", latex: "\\frac{\\placeholder{}}{\\placeholder{}}" },
+  { label: "根号", latex: "\\sqrt{\\placeholder{}}" },
+  { label: "求和", latex: "\\sum_{i=1}^{n}\\placeholder{}" },
+  { label: "上下标", latex: "\\placeholder{}^{\\placeholder{}}_{\\placeholder{}}" },
+  { label: "多行对齐", latex: "\\begin{aligned}\\placeholder{} &= \\placeholder{}\\\\ \\placeholder{} &= \\placeholder{}\\end{aligned}" },
 ];
+
+/* \placeholder{} 只有 MathLive 认识：KaTeX 预览用 \phantom{0} 顶位，落库/导出前整段去掉，
+   否则 KaTeX 会报未定义命令、Word 导出也拿不到 OMML。 */
+const PLACEHOLDER_CMD = /\\placeholder\s*\{[^{}]*\}/g;
+const latexForPreview = (raw: string) => raw.replace(PLACEHOLDER_CMD, "\\phantom{0}");
+const latexForStore = (raw: string) => raw.replace(PLACEHOLDER_CMD, "").replace(/[ \t]{2,}/g, " ").trim();
 
 /* ---------------- Monaco worker 配置（代码编辑器） ---------------- */
 // 用相对路径绕过 monaco-editor 的 exports 限制（子路径默认不导出）。
@@ -303,6 +328,30 @@ export default function EntryEditorPage() {
   // 窗口状态：最大化 / 真全屏（用于工具栏按钮图标与点击切换）
   const [maximized, setMaximized] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
+  /** 列表样式小菜单：null 关闭；kind 决定显示编号还是符号；x/y 是 portal 到 body 的视口坐标 */
+  const [listMenu, setListMenu] = useState<null | { kind: "ol" | "ul"; x: number; y: number }>(null);
+
+  // 列表菜单：portal 到 body 用固定坐标，彻底躲开工具栏的 overflow 裁剪（点开就被遮住的问题）。
+  useEffect(() => {
+    if (!listMenu) return;
+    const onDown = (e: MouseEvent) => {
+      const el = e.target as HTMLElement | null;
+      if (el?.closest?.(".ee-list-menu") || el?.closest?.(".ee-list-btn-caret")) return;
+      setListMenu(null);
+    };
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setListMenu(null); };
+    const onScroll = () => setListMenu(null);
+    window.addEventListener("mousedown", onDown, true);
+    window.addEventListener("keydown", onKey, true);
+    window.addEventListener("scroll", onScroll, true);
+    window.addEventListener("resize", onScroll);
+    return () => {
+      window.removeEventListener("mousedown", onDown, true);
+      window.removeEventListener("keydown", onKey, true);
+      window.removeEventListener("scroll", onScroll, true);
+      window.removeEventListener("resize", onScroll);
+    };
+  }, [listMenu]);
   const winRef = useRef(getCurrentWindow());
   // 缩放仅作用于编辑内容（不缩放窗口 UI）：富文本字号 / 代码字号
   const [richZoom, setRichZoom] = useState(1);
@@ -685,6 +734,8 @@ export default function EntryEditorPage() {
   const [plainText, setPlainText] = useState("");
   /** 排版视图的当前 HTML：切到纯文本/源码时编辑器会卸载，切回来靠它还原 */
   const [layoutHtml, setLayoutHtml] = useState("");
+  /** 文档里是否已有表格：决定表格工具行是否常显（不能靠光标位置判断） */
+  const hasTable = useMemo(() => /<table[\s>]/i.test(layoutHtml || content?.html || ""), [layoutHtml, content?.html]);
   /** 已灌进编辑器的内容 key（`id:mode`）。同一窗口会接连打开不同条目，
       因此要按 key 判断"是否需要重灌"，而不是只跑一次。 */
   const syncedKeyRef = useRef("");
@@ -1271,7 +1322,12 @@ export default function EntryEditorPage() {
   /** 插入或更新公式：试渲染校验通过才写入 TipTap 节点 */
   const doInsertMath = useCallback(() => {
     if (!richEditor || !mathLatex.trim()) return;
-    const latex = mathLatex.trim();
+    // 落库前把 MathLive 专用占位符去掉，KaTeX / Word 导出都认不出 \placeholder
+    const latex = latexForStore(mathLatex);
+    if (!latex) {
+      push("公式里只有占位符，先填点内容", "err");
+      return;
+    }
     try {
       katex.renderToString(latex, { throwOnError: true, displayMode: mathDisplay });
     } catch {
@@ -1305,7 +1361,7 @@ export default function EntryEditorPage() {
   const mathPreview = (() => {
     if (!mathLatex.trim()) return "";
     try {
-      return katex.renderToString(mathLatex, { throwOnError: true, displayMode: mathDisplay });
+      return katex.renderToString(latexForPreview(mathLatex), { throwOnError: true, displayMode: mathDisplay });
     } catch (e) {
       return `⚠ ${String(e).slice(0, 100)}`;
     }
@@ -1339,6 +1395,26 @@ export default function EntryEditorPage() {
   // 标题栏拖动：纯手动单路径，与主窗 TitleBar 一致（不绑定原生 drag-region，避免双重进入）
   const startDrag = useCallback(() => {
     void winRef.current.startDragging().catch(() => {});
+  }, []);
+
+  // 置顶（always-on-top）：窗口级开关，随时切换，图标点亮表示已置顶
+  const [pinned, setPinned] = useState(false);
+  const togglePin = useCallback(() => {
+    void (async () => {
+      const next = !pinned;
+      try {
+        await winRef.current.setAlwaysOnTop(next);
+        setPinned(next);
+        push(next ? "已置顶：窗口保持在最前面" : "已取消置顶", "ok");
+      } catch {
+        push("置顶失败，请重试", "err");
+      }
+    })();
+  }, [pinned, push]);
+
+  // 打开窗口时读一次真实置顶状态，图标与窗口行为保持一致
+  useEffect(() => {
+    void winRef.current.isAlwaysOnTop().then(setPinned).catch(() => {});
   }, []);
 
   // 最大化 / 还原（保留任务栏、可继续拖动）
@@ -1614,6 +1690,17 @@ export default function EntryEditorPage() {
           )}
           <button
             type="button"
+            className={`ee-win-btn${pinned ? " on" : ""}`}
+            onClick={togglePin}
+            title={pinned ? "取消置顶" : "置顶（窗口保持在最前面）"}
+            aria-label={pinned ? "取消置顶" : "置顶"}
+            aria-pressed={pinned}
+          >
+            {/* 与主界面标题栏同一个状态表达：开=实心图钉，关=斜线图钉 */}
+            <PinIcon size={15} filled={pinned} off={!pinned} />
+          </button>
+          <button
+            type="button"
             className="ee-win-btn"
             onClick={toggleMax}
             title={maximized ? "还原" : "最大化"}
@@ -1734,6 +1821,31 @@ export default function EntryEditorPage() {
                 {RICH_TOOLBAR.map((btn) =>
                   btn.key.startsWith("sep") ? (
                     <span key={btn.key} className="ee-toolbar-sep" aria-hidden="true" />
+                  ) : btn.key === "ol" || btn.key === "ul" ? (
+                    <div key={btn.key} className="ee-list-btn-wrap">
+                      <button
+                        type="button"
+                        className={`ee-toolbar-btn${richEditor && btn.active?.(richEditor) ? " active" : ""}`}
+                        title={btn.title}
+                        disabled={!richEditor || richView !== "layout"}
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => { richEditor && btn.run(richEditor); }}
+                      >
+                        {btn.icon}
+                      </button>
+                      <button
+                        type="button"
+                        className="ee-list-btn-caret"
+                        title={btn.key === "ol" ? "选择编号样式（1./a./i./A.）" : "选择项目符号（•/◦/▪）"}
+                        disabled={!richEditor || richView !== "layout"}
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={(ev) => {
+                          const kind = btn.key as "ol" | "ul";
+                          const r = ev.currentTarget.getBoundingClientRect();
+                          setListMenu(listMenu?.kind === kind ? null : { kind, x: r.left, y: r.bottom + 4 });
+                        }}
+                      >▾</button>
+                    </div>
                   ) : (
                     <button
                       key={btn.key}
@@ -1777,7 +1889,31 @@ export default function EntryEditorPage() {
                 ><AlignLeft size={13} /><span>文本</span></button>
               </div>
             </div>
-            {mode === "rich" && richView === "layout" && richEditor?.isActive("table") && (
+            {/* 列表样式菜单：portal 到窗口 body，固定定位，浮在工具栏之上不被裁剪 */}
+            {listMenu && createPortal(
+              <div
+                className="ee-list-menu"
+                style={{ position: "fixed", left: listMenu.x, top: listMenu.y }}
+                onMouseDown={(e) => e.stopPropagation()}
+              >
+                {(listMenu.kind === "ol" ? ORDERED_VARIANTS : BULLET_VARIANTS).map((opt) => (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    title={opt.hint}
+                    onClick={() => {
+                      if (!richEditor) return;
+                      if (listMenu.kind === "ol") setOrderedVariant(richEditor, opt.value as OrderedVariant);
+                      else setBulletVariant(richEditor, opt.value as BulletVariant);
+                      setListMenu(null);
+                    }}
+                  >{opt.label}</button>
+                ))}
+              </div>,
+              document.body,
+            )}
+            {/* 表格工具：文档里有表格就常显（不再等光标落到单元格里才冒出来） */}
+            {mode === "rich" && richView === "layout" && hasTable && (
               <div className="ee-table-toolbar" role="toolbar" aria-label="表格工具">
                 {TABLE_TOOLBAR.map((btn) =>
                   btn.icon === null ? (
@@ -1918,6 +2054,17 @@ export default function EntryEditorPage() {
                   else setMathLatex((v) => (v ? `${v}\n${t.latex}` : t.latex));
                 }}>{t.label}</button>
               ))}
+              {/* 占位符：单独一个按钮，光标处直接插一个灰底方块（MathLive 的 \placeholder{}） */}
+              <button
+                type="button"
+                className="ee-math-ph-btn"
+                title="插入空占位框：先在键盘上点结构（分式/根号等），空格处再用它"
+                onClick={() => {
+                  const mf = mathFieldRef.current;
+                  if (mf) mf.insert("\\placeholder{}");
+                  else setMathLatex((v) => (v ? `${v}\\placeholder{}` : "\\placeholder{}"));
+                }}
+              >占位符 □</button>
             </div>
             {mathHandwritingOpen ? (
               <HandwriteMath
@@ -1932,11 +2079,23 @@ export default function EntryEditorPage() {
             <div className="ee-math-split">
               <div className="ee-math-split-col">
                 <div className="ee-math-split-label">所见即所得</div>
-                <MathField
-                  ref={mathFieldRef}
-                  initialValue={mathLatex}
-                  onChange={onMathFieldChange}
-                />
+                {/* 整个框都是点击区：点空白处也要把光标送进公式，避免"这一片点不进去" */}
+                <div
+                  className="ee-math-field-wrap"
+                  onMouseDown={(e) => {
+                    if (e.target !== e.currentTarget) return;
+                    const field = e.currentTarget.querySelector("math-field") as
+                      | (HTMLElement & { focus?: () => void })
+                      | null;
+                    field?.focus?.();
+                  }}
+                >
+                  <MathField
+                    ref={mathFieldRef}
+                    initialValue={mathLatex}
+                    onChange={onMathFieldChange}
+                  />
+                </div>
               </div>
               <div className="ee-math-split-col">
                 <div className="ee-math-split-label">LaTeX 源码（可直接改）</div>

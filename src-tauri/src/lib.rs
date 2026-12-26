@@ -730,21 +730,10 @@ pub fn run() {
                     .build()?;
             }
 
-            // dev 下主窗偶发停在 about:blank（JS 从未挂载 → 整窗空白，自愈 reload 也救不回来）。
-            // 原因是从配置建窗时若 dev 服务器尚未就绪，主窗 URL 会落到空白页；
-            // 这里在 debug 构建里显式再导航一次到 devUrl，保证主窗一定加载到前端页面。
-            if cfg!(debug_assertions) {
-                if let (Some(win), Some(dev_url)) = (
-                    app.get_webview_window("main"),
-                    app.config().build.dev_url.clone(),
-                ) {
-                    if let Err(e) = win.navigate(dev_url) {
-                        crate::log::log(&format!("[app] main 导航到 devUrl 失败: {e}"));
-                    } else {
-                        crate::log::log("[app] main 已显式导航到 devUrl");
-                    }
-                }
-            }
+            // dev 下主窗偶发停在 about:blank。实测根因是"建窗后立刻再 navigate 一次"
+            // 与 WebView2 自身的首次导航抢跑：抢输就整页落空、JS 永不挂载。
+            // 其它窗口用同一份 config 都能正常加载，说明配置里的 URL 本身没问题，
+            // 所以这里不再抢先导航；只在后面按需做一次"已确认空白才导航"的兜底。
 
             // 「新建资料」窗口点右上角 X：只隐藏不销毁，否则下次「新建」会点不动
             if let Some(new_win) = app.get_webview_window("stash-new") {
@@ -803,50 +792,78 @@ pub fn run() {
                     None
                 };
                 std::thread::spawn(move || {
-                    // dev 模式首屏要现编几千个模块（冷缓存常 >10s），沿用生产环境的
-                    // 2.5s 判定会把正在加载的页面中途 reload 掉 → 反复重来、整窗空白。
-                    // 所以 debug 构建给足等待时间，生产仍用紧凑的 2.5s / 3s。
-                    let (first_wait_ms, attempt_wait_ms) = if cfg!(debug_assertions) {
-                        (20000u64, 20000u64)
-                    } else {
-                        (2500u64, 3000u64)
-                    };
-                    std::thread::sleep(std::time::Duration::from_millis(first_wait_ms));
-                    if MAIN_VISIBLE.load(Ordering::SeqCst) {
-                        return;
-                    }
-                    for attempt in 1..=4 {
-                        if let Some(w) = wh.get_webview_window("main") {
-                            crate::log::log(&format!(
-                                "[app] main 未确认可见（mounted={}），自愈重载 #{attempt}",
-                                MAIN_PAGE_LOADED.load(Ordering::SeqCst)
-                            ));
-                            let cur = w.url().ok();
-                            let is_blank = cur
-                                .as_ref()
-                                .map(|u| u.as_str() == "about:blank")
-                                .unwrap_or(true);
-                            if is_blank {
-                                if let Some(u) = dev_url.clone() {
-                                    let _ = w.navigate(u);
-                                    crate::log::log("[app] main 在空白页，重新导航到 devUrl");
-                                } else {
-                                    let _ = w.reload();
-                                }
-                            } else {
-                                let _ = w.reload();
-                            }
-                            nudge_repaint(&w);
-                        }
-                        let ticks = attempt_wait_ms / 250;
+                    // 主窗白屏的真凶（实测）：
+                    // dev 首屏要现编上百个模块，主窗从被创建到真正 commit devUrl
+                    // 可能要几十秒；期间 `w.url()` 一直读作 about:blank。
+                    // 旧逻辑把这当成"空白页"→ 每 5~20s 重新导航一次，每次导航都把
+                    // 上一次的加载打断，于是永远 commit 不了 → 主窗永久纯白，连写进
+                    // index.html 的启动占位都看不到。
+                    // 现在的规矩：只导航一次，然后纯等待；期间绝不打断加载。
+                    let poll = |ms: u64| {
+                        let ticks = ms / 250;
                         for _ in 0..ticks {
                             std::thread::sleep(std::time::Duration::from_millis(250));
                             if MAIN_VISIBLE.load(Ordering::SeqCst) {
-                                return;
+                                return true;
+                            }
+                            if MAIN_PAGE_LOADED.load(Ordering::SeqCst) {
+                                return true;
                             }
                         }
+                        false
+                    };
+                    let dev_build = cfg!(debug_assertions);
+                    std::thread::sleep(std::time::Duration::from_millis(if dev_build {
+                        1500
+                    } else {
+                        2500
+                    }));
+                    if MAIN_VISIBLE.load(Ordering::SeqCst) {
+                        return;
                     }
-                    crate::log::log("[app] main 自愈失败：4 次重载后仍未确认可见");
+                    let Some(w0) = wh.get_webview_window("main") else {
+                        return;
+                    };
+                    // 只做一次「确认已经指着 devUrl」的兜底导航，之后不再干预。
+                    let cur = w0.url().ok();
+                    let is_blank = cur
+                        .as_ref()
+                        .map(|u| u.as_str() == "about:blank")
+                        .unwrap_or(true);
+                    if is_blank {
+                        if let Some(u) = dev_url.clone() {
+                            let _ = w0.navigate(u);
+                            crate::log::log("[app] main 停在空白页，导航到 devUrl（仅这一次）");
+                        }
+                    }
+                    // 第一段：最多等 100s（dev）/ 6s（release），全程不打断。
+                    let waited = if dev_build { 100_000 } else { 6_000 };
+                    if poll(waited) {
+                        if let Some(w) = wh.get_webview_window("main") {
+                            if MAIN_PAGE_LOADED.load(Ordering::SeqCst) {
+                                // 已挂载但没上报可见：显形 + 重绘，不重载。
+                                let _ = w.show();
+                                nudge_repaint(&w);
+                                crate::log::log("[app] main 已挂载，重绘显形");
+                            }
+                        }
+                        return;
+                    }
+                    // 第二段：确实卡死才重载一次，再等 60s。
+                    if let Some(w) = wh.get_webview_window("main") {
+                        crate::log::log("[app] main 长时间未挂载，兜底重载一次");
+                        let _ = w.reload();
+                        nudge_repaint(&w);
+                    }
+                    if poll(if dev_build { 60_000 } else { 3_000 }) {
+                        if let Some(w) = wh.get_webview_window("main") {
+                            let _ = w.show();
+                            nudge_repaint(&w);
+                            crate::log::log("[app] main 兜底重载后已挂载");
+                        }
+                        return;
+                    }
+                    crate::log::log("[app] main 自愈失败：等待 + 兜底重载后仍未挂载");
                 });
             }
 
@@ -1412,6 +1429,7 @@ pub fn run() {
             commands::get_log_dir,
             commands::open_dir,
             commands::open_data_dir,
+            commands::open_data_readme,
             commands::check_update,
             commands::get_image_edge_color,
             commands::get_all_tags,

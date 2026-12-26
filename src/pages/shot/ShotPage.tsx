@@ -59,12 +59,22 @@ import {
   type Shape,
   type ShadowStyle,
   type TextStyle,
+  type Tool,
   type WmLayer,
 } from "./annot";
 import "./shot.css";
-import { RangeNum, SliderNum } from "./SliderNum";
 import SelectField from "../../components/SelectField";
 import AnnotIcon from "../../components/annotation/AnnotIcon";
+import {
+  AnnotDock,
+  AnnotPanel,
+  AnnotRangeInput,
+  AnnotSep,
+  AnnotToolButton,
+  PANEL_H,
+  PANEL_W,
+  placePanelNear,
+} from "../../components/annotation/annot-ui";
 import WatermarkPanel, { type WmPanelPatch } from "../../components/annotation/WatermarkPanel";
 import {
   DEFAULT_MIXED,
@@ -127,7 +137,6 @@ function invalidateWmSettings() {
   wmSnapshot = null;
 }
 
-type Tool = "select" | "pen" | "rect" | "ellipse" | "arrow" | "text" | "mosaic" | "watermark";
 const TOOLS: { id: Tool; labelKey: I18nKey }[] = [
   { id: "select", labelKey: "shotToolSelect" },
   { id: "pen", labelKey: "shotToolPen" },
@@ -504,40 +513,8 @@ function decodeShotFrame(dataUrl: string): Promise<ImageBitmap> {
 }
 
 
-/** 数值输入框：滑杆负责快速调，这里可键入任意正整数（界面上限已取消，仅做安全钳制） */
-function NumField({
-  value,
-  min,
-  onCommit,
-  label,
-}: {
-  value: number;
-  min: number;
-  onCommit: (n: number) => void;
-  label: string;
-}) {
-  const [draft, setDraft] = useState(String(value));
-  useEffect(() => {
-    setDraft(String(value));
-  }, [value]);
-  const onChange = (raw: string) => {
-    setDraft(raw);
-    const n = Math.round(Number(raw));
-    if (Number.isFinite(n) && n >= min) onCommit(Math.min(100000, n));
-  };
-  return (
-    <input
-      className="shot-num-input"
-      type="number"
-      min={min}
-      step={1}
-      value={draft}
-      aria-label={label}
-      onChange={(e) => onChange(e.target.value)}
-      onBlur={() => setDraft(String(value))}
-    />
-  );
-}
+/* 数值行统一走 components/annotation/annot-ui.tsx 的 AnnotRangeInput
+   （滑块 + 手填数字、无上限时行程自动增长），这里不再另留一套封装 */
 
 /** 样式面板的一行开关 */
 function StyleToggle({
@@ -590,8 +567,6 @@ function StyleNum({
   min = 0,
   max,
   unit,
-  inputMin,
-  inputMax,
 }: {
   label: string;
   value: number;
@@ -599,22 +574,21 @@ function StyleNum({
   min?: number;
   max?: number;
   unit?: string;
-  /** 数字框允许更宽的范围（滑块仍按 min/max） */
-  inputMin?: number;
-  inputMax?: number;
 }) {
-  const fallbackMax = Math.max(min + 100, Math.round(Math.abs(value)) + 20);
+  // 百分比天然有界（0–100）；字号 / 间距 / 圆角这类不传 max，滑块行程自动增长
+  const hardMax = max ?? (unit === "%" ? 100 : undefined);
   return (
-    <SliderNum
-      label={label}
-      value={value}
-      min={min}
-      max={max ?? fallbackMax}
-      unit={unit}
-      inputMin={inputMin}
-      inputMax={inputMax}
-      onChange={onChange}
-    />
+    <div className="shot-style-row shot-slider-row">
+      <span className="shot-slider-label">{label}</span>
+      <AnnotRangeInput
+        value={value}
+        min={min}
+        max={hardMax}
+        suffix={unit}
+        ariaLabel={label}
+        onChange={onChange}
+      />
+    </div>
   );
 }
 
@@ -693,12 +667,12 @@ function MiniNumItem({
     <div className="shot-mini-item">
       <span className="shot-mini-label">{label}</span>
       <div className="shot-mini-row">
-        <RangeNum
+        <AnnotRangeInput
           value={value}
           onChange={onChange}
           min={min}
           max={hardMax}
-          unit={unit}
+          suffix={unit}
           ariaLabel={label}
           inputWidth={48}
         />
@@ -2462,8 +2436,11 @@ export default function ShotPage() {
       if (textPreview) drawDraftBox(ctx, textPreview, ink);
       // 马赛克拖动/缩放时 drawShapes 已在精确边界画单框，这里若再画 drawSelection
       // 会叠出第二个外扩框（锚点"好几圈"根因）；松手后 sel 仍在，选区框自动恢复。
-      if (!textEdit && sel != null && shapes[sel] && shapes[sel].kind !== "mosaic") {
-        drawSelection(ctx, shapes[sel], ink);
+      // 按下即拖（sel 还没来得及被 setState 刷到）时，也要按手势目标画框：
+      // 否则第二次按住形状移动的那一下框和锚点会整个消失（用户批注「二次移动就看不到锚点」）。
+      const liveSel = sel ?? gestureRef.current?.index ?? null;
+      if (!textEdit && liveSel != null && shapes[liveSel] && shapes[liveSel].kind !== "mosaic") {
+        drawSelection(ctx, shapes[liveSel], ink);
       }
       // 水印画在最上层，逐层叠加，并且只在截图选区内循环出现（选区未确定时铺满整个取景画面）
       if (wmLayers.length > 0) {
@@ -3365,10 +3342,12 @@ export default function ShotPage() {
           return;
         }
         setStyleOpen(true);
-        // 位置由 useLayoutEffect 按「选区附近空隙最大的一侧」统一落位（R7），
-        // 这里不再用鼠标坐标，避免右键点在哪面板就跳哪。
-        ctxDraggedRef.current = false;
-        setCtxPos(null);
+        // 位置：贴在鼠标旁边（不再按"选区附近空隙最大的一侧"另算一处），
+        // 靠近屏幕边缘自动翻面 + 钳进可视区，两侧标注用同一份 placePanelNear。
+        ctxDraggedRef.current = true;
+        setCtxPos(
+          placePanelNear(x, y, { w: PANEL_W, h: PANEL_H }, { w: window.innerWidth, h: window.innerHeight }),
+        );
         setCtxOpen(true);
       }}
     >
@@ -3641,149 +3620,106 @@ export default function ShotPage() {
               visibility: barPos ? "visible" : "hidden",
             }}
           >
-            <div className="shot-toolbar">
+            <AnnotDock className="shot-toolbar">
               {TOOLS.map((item) => (
-                <button
+                <AnnotToolButton
                   key={item.id}
-                  type="button"
-                  className={`shot-icon-btn${tool === item.id ? " active" : ""}`}
-                  title={t(item.labelKey)}
-                  aria-label={t(item.labelKey)}
+                  icon={item.id}
+                  label={t(item.labelKey)}
+                  active={tool === item.id}
+                  className="shot-icon-btn"
                   onClick={() => selectTool(item.id)}
-                >
-                  <AnnotIcon name={item.id} size={18} />
-                </button>
+                />
               ))}
-              <span className="shot-sep" />
-              <button
-                type="button"
-                className={`shot-icon-btn${longMode ? " active" : ""}`}
-                title={
+              <AnnotSep />
+              <AnnotToolButton
+                icon="long"
+                label={
                   longMode
                     ? longReady
                       ? "完成长截图采集，进入标注"
                       : "取消长截图"
                     : "长截图：框选后滚动鼠标，画面随滚动增减"
                 }
-                aria-label="长截图"
+                active={longMode}
+                className="shot-icon-btn"
                 onClick={toggleLongMode}
-              >
-                <AnnotIcon name="long" size={18} />
-              </button>
-              <span className="shot-sep" />
-              <button
-                type="button"
-                className="shot-icon-btn"
-                title={t("shotUndo")}
-                aria-label={t("shotUndo")}
+              />
+              <AnnotSep />
+              <AnnotToolButton
+                icon="undo"
+                label={t("shotUndo")}
                 disabled={historyPos <= 0}
-                onClick={undo}
-              >
-                <AnnotIcon name="undo" size={18} />
-              </button>
-              <button
-                type="button"
                 className="shot-icon-btn"
-                title={t("shotRedo")}
-                aria-label={t("shotRedo")}
+                onClick={undo}
+              />
+              <AnnotToolButton
+                icon="redo"
+                label={t("shotRedo")}
                 disabled={historyPos >= historyLen - 1}
+                className="shot-icon-btn"
                 onClick={redo}
-              >
-                <AnnotIcon name="redo" size={18} />
-              </button>
-              <span className="shot-sep" />
-              <button
-                type="button"
+              />
+              <AnnotSep />
+              <AnnotToolButton
+                icon="ocr"
+                label="OCR 识别：图片与文字都写入剪贴板，并打开结果窗口"
                 className="shot-icon-btn shot-ocr"
-                title={"OCR 识别：图片与文字都写入剪贴板，并打开结果窗口"}
-                aria-label={"OCR 识别"}
                 onClick={() => void finish("ocr")}
-              >
-                <AnnotIcon name="ocr" size={18} />
-              </button>
-              <button
-                type="button"
+              />
+              <AnnotToolButton
+                icon="translate"
+                label="翻译：识别选区文字并翻译（本地模型，中英互译，仅供参考；不写入剪贴板）"
                 className="shot-icon-btn shot-translate"
-                title={"翻译：识别选区文字并翻译（本地模型，中英互译，仅供参考；不写入剪贴板）"}
-                aria-label={"翻译"}
                 onClick={() => void finish("translate")}
-              >
-                <AnnotIcon name="translate" size={18} />
-              </button>
-              <button
-                type="button"
+              />
+              <AnnotToolButton
+                icon="pin"
+                label="贴到桌面"
                 className="shot-icon-btn shot-pin"
-                title={"贴到桌面"}
-                aria-label={"贴到桌面"}
                 onClick={() => void finish("pin")}
-              >
-                <AnnotIcon name="pin" size={18} />
-              </button>
-              <button
-                ref={confirmBtnRef}
-                type="button"
+              />
+              <AnnotToolButton
+                icon="check"
+                label={t("confirm")}
+                btnRef={confirmBtnRef}
                 className={`shot-icon-btn shot-confirm${longHover === 1 ? " long-hover" : ""}`}
-                title={t("confirm")}
-                aria-label={t("confirm")}
                 onClick={() => void finish()}
-              >
-                <AnnotIcon name="check" size={18} />
-              </button>
-              <button
-                ref={cancelBtnRef}
-                type="button"
+              />
+              <AnnotToolButton
+                icon="x"
+                label={t("cancel")}
+                btnRef={cancelBtnRef}
                 className={`shot-icon-btn shot-cancel${longHover === 2 ? " long-hover" : ""}`}
-                title={t("cancel")}
-                aria-label={t("cancel")}
                 onClick={() => void cancel()}
-              >
-                <AnnotIcon name="x" size={18} />
-              </button>
-            </div>
-
+              />
+            </AnnotDock>
           {ctxOpen && shownTool && (
-            <div
-              ref={ctxPanelRef}
+            <AnnotPanel
+              panelRef={ctxPanelRef}
               className="shot-ctx-panel"
-              style={{
-                left: ctxPos?.x ?? 0,
-                top: ctxPos?.y ?? 0,
-                visibility: ctxPos ? "visible" : "hidden",
+              title={t(TOOLS.find((x) => x.id === shownTool)?.labelKey ?? "shotToolSelect")}
+              pos={ctxPos ?? { x: 0, y: 0 }}
+              hidden={!ctxPos}
+              onMove={(next) => {
+                ctxDraggedRef.current = true;
+                // 拖动同样钳在可视区内，拖到边上不会把面板拖丢
+                const el = ctxPanelRef.current;
+                const r = el?.getBoundingClientRect();
+                const w = r?.width ?? PANEL_W;
+                const h = r?.height ?? PANEL_H;
+                setCtxPos({
+                  x: Math.round(Math.max(8, Math.min(next.x, window.innerWidth - w - 8))),
+                  y: Math.round(Math.max(8, Math.min(next.y, window.innerHeight - h - 8))),
+                });
+              }}
+              onDelete={sel == null ? undefined : () => deleteShape(sel)}
+              deleteLabel={t("delete")}
+              onClose={() => {
+                setCtxOpen(false);
+                ctxDraggedRef.current = false;
               }}
             >
-              <div
-                className="shot-ctx-head shot-drag-handle"
-                title={"拖动面板"}
-                onPointerDown={(e) =>
-                  startPanelDrag(
-                    e,
-                    () => ctxPos ?? { x: 0, y: 0 },
-                    setCtxPos,
-                    ctxDraggedRef,
-                  )
-                }
-              >
-                <span className="shot-grip" aria-hidden="true" />
-                <span className="shot-ctx-title">
-                  {t(TOOLS.find((x) => x.id === shownTool)?.labelKey ?? "shotToolSelect")}
-                </span>
-                {sel != null && (
-                  <button
-                    type="button"
-                    className="shot-ctx-delete"
-                    onPointerDown={(e) => e.stopPropagation()}
-                    onClick={() => deleteShape(sel)}
-                  >
-                    {t("delete")}
-                  </button>
-                )}
-              </div>
-              {/* 属性区独立滚动：wheel/touch 只阻止冒泡，不 preventDefault，保证内部滚动与输入正常 */}
-              <div
-                className="shot-ctx-body"
-                onWheel={(e) => e.stopPropagation()}
-                onTouchMove={(e) => e.stopPropagation()}
-              >
             {shownTool === "text" && (
               <div className="shot-tpl-row">
                 {TEXT_TEMPLATES.map((tpl) => (
@@ -3896,18 +3832,13 @@ export default function ShotPage() {
                   <div className="shot-ctx-field">
                     <span className="shot-ctx-label">{t("shotWidth")}</span>
                     <div className="shot-ctx-control shot-ctx-numrow">
-                      <input
-                        className="shot-width-input"
-                        type="range"
-                        min={1}
-                        max={Math.max(200, effStroke * 2)}
-                        step={1}
+                      <AnnotRangeInput
                         value={effStroke}
-                        aria-label={t("shotWidth")}
-                        onChange={(e) => applyStroke(Number(e.target.value))}
+                        min={1}
+                        onChange={applyStroke}
+                        suffix="px"
+                        ariaLabel={t("shotWidth")}
                       />
-                      <NumField value={effStroke} min={1} onCommit={applyStroke} label={t("shotWidth")} />
-                      <span className="shot-style-unit">px</span>
                       <span className="shot-style-preview">
                         <span style={{ height: Math.min(effStroke, 12), background: effColor }} />
                       </span>
@@ -3919,18 +3850,13 @@ export default function ShotPage() {
                   <div className="shot-ctx-field">
                     <span className="shot-ctx-label">{t("shotFontSize")}</span>
                     <div className="shot-ctx-control shot-ctx-numrow">
-                      <input
-                        className="shot-width-input"
-                        type="range"
-                        min={8}
-                        max={Math.max(600, effTextSize * 2)}
-                        step={1}
+                      <AnnotRangeInput
                         value={effTextSize}
-                        aria-label={t("shotFontSize")}
-                        onChange={(e) => applyTextSize(Number(e.target.value))}
+                        min={8}
+                        onChange={applyTextSize}
+                        suffix="px"
+                        ariaLabel={t("shotFontSize")}
                       />
-                      <NumField value={effTextSize} min={8} onCommit={applyTextSize} label={t("shotFontSize")} />
-                      <span className="shot-style-unit">px</span>
                       <span className="shot-style-preview">
                         <span
                           style={{
@@ -3952,23 +3878,13 @@ export default function ShotPage() {
                     <div className="shot-ctx-field">
                       <span className="shot-ctx-label">{t("shotCellSize")}</span>
                       <div className="shot-ctx-control shot-ctx-numrow">
-                        <input
-                          className="shot-width-input"
-                          type="range"
-                          min={CELL_MIN}
-                          max={Math.max(100, effBlock)}
-                          step={1}
-                          value={effBlock}
-                          aria-label={t("shotCellSize")}
-                          onChange={(e) => applyBlock(Number(e.target.value))}
-                        />
-                        <NumField
+                        <AnnotRangeInput
                           value={effBlock}
                           min={CELL_MIN}
-                          onCommit={applyBlock}
-                          label={t("shotCellSize")}
+                          onChange={applyBlock}
+                          suffix="px"
+                          ariaLabel={t("shotCellSize")}
                         />
-                        <span className="shot-style-unit">px</span>
                         <span className="shot-style-preview">
                           <span
                             style={{
@@ -4240,8 +4156,7 @@ export default function ShotPage() {
                   )}
                 </div>
               )}
-              </div>
-            </div>
+            </AnnotPanel>
           )}
           </div>
         </>

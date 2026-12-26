@@ -5,6 +5,17 @@ import { listen } from "@tauri-apps/api/event";
 import { api, toLocalUrl } from "../../lib/api";
 import { detRecCacheKey, isUsableDoc, readCache, vlmCacheKey, writeCache } from "../../lib/ocr-cache";
 import AnnotIcon from "../../components/annotation/AnnotIcon";
+import {
+  AnnotDock,
+  AnnotPanel,
+  AnnotRange,
+  AnnotSeg,
+  AnnotSep,
+  AnnotSwatches,
+  AnnotToolButton,
+  PANEL_W,
+  placePanelNear,
+} from "../../components/annotation/annot-ui";
 import WatermarkPanel, { type WmPanelPatch } from "../../components/annotation/WatermarkPanel";
 import { useI18nStore } from "../../store/i18n";
 import type {
@@ -17,6 +28,8 @@ import type {
   WatermarkAsset,
 } from "../../types";
 import {
+  ANNOT_COLORS,
+  ANNOT_STROKES,
   DEFAULT_TEXT_STYLE,
   TEXT_SIZE,
   WM_DEFAULTS,
@@ -36,6 +49,7 @@ import {
   wmSampleRegionOf,
   type Bounds,
   type Shape,
+  type Tool,
   type WmLayer,
 } from "../shot/annot";
 import { mixedFontCss } from "../../lib/shotFonts";
@@ -81,21 +95,8 @@ const EDGE_HIT_LOGICAL = 6;
 /** R5 软磁吸阈值（逻辑像素） */
 const SNAP_LOGICAL = 12;
 
-/** 标注工具集（与截图覆盖层保持一致，另加 OCR） */
-type Tool =
-  | "select"
-  | "pen"
-  | "rect"
-  | "ellipse"
-  | "arrow"
-  | "text"
-  | "mosaic"
-  | "watermark"
-  | "ocr";
+/** 标注工具集：Tool / 色板 / 笔宽档位统一来自 shot/annot（唯一一份定义） */
 type DrawTool = "pen" | "rect" | "ellipse" | "arrow" | "mosaic" | "ocr";
-
-const ANNOT_COLORS = ["#ff3b30", "#ffcc00", "#34c759", "#0a84ff", "#af52de", "#ffffff", "#111827"];
-const ANNOT_STROKES = [2, 3, 5, 8];
 
 /** 命中的边（可组合：靠角时同时命中两条边） */
 type Edge = { left: boolean; right: boolean; top: boolean; bottom: boolean };
@@ -296,6 +297,8 @@ export default function PinPage() {
   const [shapes, setShapes] = useState<Shape[]>([]);
   const [draft, setDraft] = useState<Shape | null>(null);
   const [sel, setSel] = useState<number | null>(null);
+  /** 右键属性面板：跟随鼠标出现，可拖动（与截图标注同一套 AnnotPanel） */
+  const [ctxPos, setCtxPos] = useState<{ x: number; y: number } | null>(null);
   const [ocrRect, setOcrRect] = useState<Bounds | null>(null);
   const [ocrBusy, setOcrBusy] = useState(false);
   /** 大模型 OCR：贴图创建后自动识别，结果缓存供右键查看；进度条贴边显示 */
@@ -383,6 +386,8 @@ export default function PinPage() {
   /** 进入标注前用户看到的图（切视图时用于兜底恢复） */
   const annotatingRef = useRef(false);
   annotatingRef.current = annotating;
+  const ctxPosRef = useRef<{ x: number; y: number } | null>(null);
+  ctxPosRef.current = ctxPos;
   const dpr = () => window.devicePixelRatio || 1;
 
   const showStatus = useCallback((msg: string) => {
@@ -1073,7 +1078,13 @@ export default function PinPage() {
       const spec = wmSpecOf(layer);
       drawWatermark(ctx, tint ? { ...spec, tintColor: tint } : spec, wmArea);
     }
-    if (sel != null && shapes[sel]) drawSelection(ctx, shapes[sel]);
+    // 选区虚线随底图明暗切换（深底白线 / 浅底近黑线），与截图标注同一套判定
+    // 按住形状移动/缩放的那一下 sel 可能还没刷新，用当前手势目标兜住，框和锚点不会消失
+    const liveSel = sel ?? moveRef.current?.index ?? null;
+    if (liveSel != null && shapes[liveSel]) {
+      const luma = img ? (pinLumaCache.get(img) ?? sampleRelLuminance(img)) : 0.5;
+      drawSelection(ctx, shapes[liveSel], luma < 0.5 ? "rgba(255, 255, 255, 0.95)" : "rgba(17, 24, 39, 0.9)");
+    }
     if (ocrRect && (ocrRect.w > 1 || ocrRect.h > 1)) {
       ctx.save();
       ctx.setLineDash([6, 4]);
@@ -1096,6 +1107,16 @@ export default function PinPage() {
           textCancelRef.current = true;
           textDraftRef.current = null;
           setTextDraft(null);
+          return;
+        }
+        // 先退右键属性面板，再退选中，最后才退出标注（逐层退出）
+        if (ctxPosRef.current) {
+          ctxPosRef.current = null;
+          setCtxPos(null);
+          return;
+        }
+        if (annotatingRef.current && sel != null) {
+          setSel(null);
           return;
         }
         if (annotatingRef.current) {
@@ -1743,21 +1764,23 @@ export default function PinPage() {
       const dH = (edge.top ? -dy : 0) + (edge.bottom ? dy : 0);
       const min = MIN_WIDTH_LOGICAL * scale;
       const max = MAX_WIDTH_LOGICAL * scale;
-      let s: number;
-      if (dW !== 0 && dH !== 0) {
-        s =
-          Math.abs(dW) / imgW >= Math.abs(dH) / imgH
-            ? (imgW + dW) / imgW
-            : (imgH + dH) / imgH;
-      } else if (dW !== 0) {
-        s = (imgW + dW) / imgW;
-      } else if (dH !== 0) {
-        s = (imgH + dH) / imgH;
+      const minH = MIN_WIDTH_LOGICAL * scale * (imgH / imgW) * 0.35;
+      // 缩放一律等比（用户批注：贴图很窄时缩放并不是等比）。
+      // 拖角取相对变化更大的一轴；拖单条边也按那一轴的相对变化整体缩放另一轴，
+      // 锚点放在被拖边的对侧，图片不再被单向拉变形。
+      let nextImgW: number;
+      let nextImgH: number;
+      if (dW !== 0 || dH !== 0) {
+        const sW = dW !== 0 ? (imgW + dW) / imgW : 1;
+        const sH = dH !== 0 ? (imgH + dH) / imgH : 1;
+        const s = dW !== 0 && dH !== 0
+          ? (Math.abs(dW) / imgW >= Math.abs(dH) / imgH ? sW : sH)
+          : dW !== 0 ? sW : sH;
+        nextImgW = Math.min(max, Math.max(min, imgW * s));
+        nextImgH = Math.max(minH * 0.35, nextImgW * (imgH / imgW));
       } else {
         return;
       }
-      const nextImgW = Math.min(max, Math.max(min, imgW * s));
-      const nextImgH = nextImgW * (imgH / imgW);
       const width = nextImgW + pad * 2 + dockW;
       const height = nextImgH + pad * 2 + dockH;
       const oldLeft = start.x + pad;
@@ -1928,6 +1951,23 @@ export default function PinPage() {
       onContextMenu={(e) => {
         e.preventDefault();
         e.stopPropagation();
+        // 标注态：右键就地弹出属性面板（贴鼠标、可拖、可关），位置统一走 placePanelNear，
+        // 靠近窗口哪条边都翻到另一侧，不会再被窗口裁掉一半而"看着不见了"
+        if (annotatingRef.current) {
+          const r = rootRef.current?.getBoundingClientRect();
+          const vb = {
+            w: r?.width ?? window.innerWidth,
+            h: r?.height ?? window.innerHeight,
+          };
+          const p = placePanelNear(
+            e.clientX - (r?.left ?? 0),
+            e.clientY - (r?.top ?? 0),
+            { w: PANEL_W, h: Math.min(vb.h - 16, 340) },
+            vb,
+          );
+          setCtxPos(p);
+          return;
+        }
         // 独立置顶菜单窗：用物理屏幕坐标，CSS 坐标需乘 DPI。
         const scale = dpr();
         void api.openPinMenu(label, e.screenX * scale, e.screenY * scale).catch(() => {});
@@ -2015,10 +2055,10 @@ export default function PinPage() {
 
       {annotating && (
         <div className="pin-dock" ref={dockRef}>
-          <div className="pin-float pin-toolbar" onPointerDown={(e) => e.stopPropagation()}>
+          <AnnotDock onPointerDown={(e) => e.stopPropagation()}>
             <button
               type="button"
-              className="pin-grip"
+              className="an-tool is-grip"
               title={L("拖动窗口（也可在图片空白处按住拖动，或按中键拖动）", "Drag window (or drag empty image area / middle button)")}
               onPointerDown={(e) => {
                 e.stopPropagation();
@@ -2028,12 +2068,12 @@ export default function PinPage() {
               <AnnotIcon name="grip" size={16} />
             </button>
             {drawTools.map((t) => (
-              <button
+              <AnnotToolButton
                 key={t.id}
-                type="button"
-                className={`pin-tool${tool === t.id ? " active" : ""}`}
-                title={L(t.zh, t.en)}
-                aria-label={L(t.zh, t.en)}
+                icon={t.id}
+                iconSize={16}
+                label={L(t.zh, t.en)}
+                active={tool === t.id}
                 disabled={ocrBusy && t.id === "ocr"}
                 onClick={() => {
                   setTextDraft(null);
@@ -2045,85 +2085,48 @@ export default function PinPage() {
                   setTool(t.id);
                   setSel(null);
                 }}
-              >
-                <AnnotIcon name={t.id} size={16} />
-              </button>
+              />
             ))}
-            <span className="pin-tool-sep" />
-            <button
-              type="button"
-              className="pin-tool"
-              title={"撤销"}
-              disabled={histIdx <= 0}
-              onClick={undo}
-            >
-              <AnnotIcon name="undo" size={16} />
-            </button>
-            <button
-              type="button"
-              className="pin-tool"
-              title={"重做"}
+            <AnnotSep />
+            <AnnotToolButton icon="undo" iconSize={16} label="撤销" disabled={histIdx <= 0} onClick={undo} />
+            <AnnotToolButton
+              icon="redo"
+              iconSize={16}
+              label="重做"
               disabled={histIdx >= histLen - 1}
               onClick={redo}
-            >
-              <AnnotIcon name="redo" size={16} />
-            </button>
-            <button
-              type="button"
-              className="pin-tool"
-              title={"删除选中"}
+            />
+            <AnnotToolButton
+              icon="trash"
+              iconSize={16}
+              label="删除选中"
               disabled={sel == null}
               onClick={() => {
                 if (sel == null) return;
                 commitShapes(shapesRef.current.filter((_, i) => i !== sel));
               }}
-            >
-              <AnnotIcon name="trash" size={16} />
-            </button>
-            <span className="pin-tool-sep" />
-            <button
-              type="button"
-              className="pin-tool pin-ok"
-              title={"保存标注"}
-              onClick={() => void bakeAnnotation()}
-            >
-              <AnnotIcon name="check" size={16} />
-            </button>
-            <button
-              type="button"
-              className="pin-tool pin-cancel"
-              title={"放弃标注"}
-              onClick={cancelAnnotation}
-            >
-              <AnnotIcon name="x" size={16} />
-            </button>
-          </div>
-
+            />
+            <AnnotSep />
+            <AnnotToolButton icon="check" iconSize={16} label="保存标注" primary onClick={() => void bakeAnnotation()} />
+            <AnnotToolButton icon="x" iconSize={16} label="放弃标注" danger onClick={cancelAnnotation} />
+          </AnnotDock>
           {showStyleBar && (
-            <div className="pin-float pin-stylebar" onPointerDown={(e) => e.stopPropagation()}>
-              {ANNOT_COLORS.map((c) => (
-                <button
-                  key={c}
-                  type="button"
-                  className={`pin-swatch${color === c ? " active" : ""}`}
-                  style={{ background: c }}
-                  title={c}
-                  onClick={() => setColor(c)}
-                />
-              ))}
-              <span className="pin-tool-sep" />
+            <AnnotDock className="pin-stylebar" onPointerDown={(e) => e.stopPropagation()}>
+              <AnnotSwatches colors={ANNOT_COLORS} value={color} onChange={setColor} />
+              <AnnotSep />
               {ANNOT_STROKES.map((w) => (
                 <button
                   key={w}
                   type="button"
-                  className={`pin-stroke${stroke === w ? " active" : ""}`}
+                  className={`an-tool${stroke === w ? " is-active" : ""}`}
                   title={`${w}px`}
+                  style={{ minWidth: 24, height: 24 }}
                   onClick={() => setStroke(w)}
                 >
-                  <span style={{ width: w + 2, height: w + 2 }} />
+                  <span className="an-dot" style={{ width: w + 2, height: w + 2 }} />
                 </button>
               ))}
-            </div>
+            </AnnotDock>
           )}
 
           {tool === "watermark" && (
@@ -2162,33 +2165,27 @@ export default function PinPage() {
               lightSwatch="#ffffff"
               renderNums={() => (
                 <>
-                  <div className="pin-wm-row">
-                    <span>{"大小"}</span>
-                    <input type="range" min={8} max={400} value={effWmSize} onChange={(e) => applyWm({ size: Number(e.target.value) })} />
-                    <em>{effWmSize}</em>
-                  </div>
-                  <div className="pin-wm-row">
-                    <span>{"透明度"}</span>
-                    <input type="range" min={0} max={100} value={Math.round(effWmAlpha * 100)} onChange={(e) => applyWm({ alpha: Number(e.target.value) / 100 })} />
-                    <em>{Math.round(effWmAlpha * 100)}%</em>
-                  </div>
-                  <div className="pin-wm-row">
-                    <span>{"角度"}</span>
-                    <input type="range" min={-180} max={180} value={effWmAngle} onChange={(e) => applyWm({ angle: Number(e.target.value) })} />
-                    <em>{effWmAngle}°</em>
-                  </div>
+                  <AnnotRange label="大小" min={8} max={400} value={effWmSize} onChange={(v) => applyWm({ size: v })} />
+                  <AnnotRange
+                    label="透明度"
+                    min={0}
+                    max={100}
+                    suffix="%"
+                    value={Math.round(effWmAlpha * 100)}
+                    onChange={(v) => applyWm({ alpha: v / 100 })}
+                  />
+                  <AnnotRange
+                    label="角度"
+                    min={-180}
+                    max={180}
+                    suffix="°"
+                    value={effWmAngle}
+                    onChange={(v) => applyWm({ angle: v })}
+                  />
                   {effWmMode === "tile" && (
                     <>
-                      <div className="pin-wm-row">
-                        <span>{"横向间距"}</span>
-                        <input type="range" min={0} max={400} value={effWmGapX} onChange={(e) => applyWm({ gapX: Number(e.target.value) })} />
-                        <em>{effWmGapX}</em>
-                      </div>
-                      <div className="pin-wm-row">
-                        <span>{"纵向间距"}</span>
-                        <input type="range" min={0} max={400} value={effWmGapY} onChange={(e) => applyWm({ gapY: Number(e.target.value) })} />
-                        <em>{effWmGapY}</em>
-                      </div>
+                      <AnnotRange label="横向间距" min={0} max={400} value={effWmGapX} onChange={(v) => applyWm({ gapX: v })} />
+                      <AnnotRange label="纵向间距" min={0} max={400} value={effWmGapY} onChange={(v) => applyWm({ gapY: v })} />
                     </>
                   )}
                 </>
@@ -2202,6 +2199,68 @@ export default function PinPage() {
             />
           )}
         </div>
+      )}
+
+      {/* 右键属性面板：与截图标注共用 AnnotPanel，跟随鼠标出现、拖标题可移动 */}
+      {annotating && ctxPos && (
+        <AnnotPanel
+          title={L(drawTools.find((t) => t.id === tool)?.zh ?? "属性", "Properties")}
+          pos={ctxPos}
+          onDelete={
+            sel == null
+              ? undefined
+              : () => {
+                  commitShapes(shapesRef.current.filter((_, i) => i !== sel));
+                  setCtxPos(null);
+                }
+          }
+          deleteLabel="删除本层"
+          width={252}
+          onMove={(next) => {
+            // 拖动也钳在窗口内：拖到边上不会把面板"拖丢"
+            const r = rootRef.current?.getBoundingClientRect();
+            const vb = { w: r?.width ?? window.innerWidth, h: r?.height ?? window.innerHeight };
+            const w = PANEL_W;
+            const h = Math.min(vb.h - 8, 340);
+            setCtxPos({
+              x: Math.round(Math.max(2, Math.min(next.x, vb.w - w - 2))),
+              y: Math.round(Math.max(2, Math.min(next.y, vb.h - h - 2))),
+            });
+          }}
+          onClose={() => setCtxPos(null)}
+        >
+          <div className="an-group">
+            <div className="an-group-head">
+              <span className="an-group-title">颜色</span>
+            </div>
+            <AnnotSwatches colors={ANNOT_COLORS} value={color} onChange={setColor} />
+          </div>
+          <div className="an-sep" />
+          <div className="an-group">
+            <div className="an-group-head">
+              <span className="an-group-title">粗细</span>
+            </div>
+            <AnnotSeg
+              options={ANNOT_STROKES.map((w) => ({ value: w, label: `${w}px` }))}
+              value={stroke}
+              onChange={setStroke}
+            />
+          </div>
+          <div className="an-sep" />
+          <div className="an-group">
+            <div className="an-group-head">
+              <span className="an-group-title">操作</span>
+            </div>
+            <div style={{ display: "flex", gap: 6 }}>
+              <button type="button" className="an-btn" style={{ flex: 1 }} onClick={undo} disabled={histIdx <= 0}>
+                撤销
+              </button>
+              <button type="button" className="an-btn" style={{ flex: 1 }} onClick={() => setCtxPos(null)}>
+                关闭
+              </button>
+            </div>
+          </div>
+        </AnnotPanel>
       )}
 
     </div>

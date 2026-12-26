@@ -292,6 +292,8 @@ export const api = {
   openDir: (path: string) => invoke<void>("open_dir", { path }),
   /** 在资源管理器里打开当前数据根（内含 说明.txt / 说明.html 讲清每个目录用途） */
   openDataDir: () => invoke<void>("open_data_dir"),
+  /** 直接打开数据目录里的「说明.html」（讲清每个子目录用途；没有 html 时退回 说明.txt） */
+  openDataReadme: () => invoke<void>("open_data_readme"),
   /** 检查 GitHub Release 是否比当前版本新（只比对，不下载） */
   checkUpdate: () =>
     invoke<{

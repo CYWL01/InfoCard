@@ -8,6 +8,8 @@ import Link from "@tiptap/extension-link";
 import TextAlign from "@tiptap/extension-text-align";
 import Placeholder from "@tiptap/extension-placeholder";
 import { Table, TableRow, TableCell, TableHeader } from "@tiptap/extension-table";
+import OrderedList from "@tiptap/extension-ordered-list";
+import BulletList from "@tiptap/extension-bullet-list";
 import { Mathematics } from "@tiptap/extension-mathematics";
 import TiptapImage from "@tiptap/extension-image";
 import { CellSelection, cellAround } from "@tiptap/pm/tables";
@@ -41,6 +43,95 @@ const HeightTableRow = TableRow.extend({
   },
 });
 
+/** 有序列表编号样式：1 / a / A / i / I，靠原生 <ol type> 生效，导出到 HTML/Word 也认 */
+export type OrderedVariant = "1" | "a" | "A" | "i" | "I";
+/** 无序列表符号：disc • / circle ◦ / square ▪ */
+export type BulletVariant = "disc" | "circle" | "square";
+
+const VariantOrderedList = OrderedList.extend({
+  addAttributes() {
+    return {
+      ...this.parent?.(),
+      variant: {
+        default: "1",
+        parseHTML: (el) => el.getAttribute("type") || "1",
+        renderHTML: (attrs) => (attrs.variant && attrs.variant !== "1" ? { type: attrs.variant } : {}),
+      },
+    };
+  },
+});
+
+const VariantBulletList = BulletList.extend({
+  addAttributes() {
+    return {
+      ...this.parent?.(),
+      variant: {
+        default: "disc",
+        parseHTML: (el) => el.getAttribute("data-bullet") || "disc",
+        renderHTML: (attrs) =>
+          attrs.variant && attrs.variant !== "disc" ? { "data-bullet": attrs.variant } : {},
+      },
+    };
+  },
+});
+
+/** 给光标所在列表换编号/符号样式；光标不在列表里时先套上列表再设样式 */
+export function setOrderedVariant(editor: Editor | null, variant: OrderedVariant): boolean {
+  if (!editor) return false;
+  if (!editor.isActive("orderedList")) {
+    editor.chain().focus().toggleOrderedList().run();
+  }
+  return editor.chain().focus().updateAttributes("orderedList", { variant }).run();
+}
+
+export function setBulletVariant(editor: Editor | null, variant: BulletVariant): boolean {
+  if (!editor) return false;
+  if (!editor.isActive("bulletList")) {
+    editor.chain().focus().toggleBulletList().run();
+  }
+  return editor.chain().focus().updateAttributes("bulletList", { variant }).run();
+}
+
+/** 表格「自动换行」开关：整个表格一个属性，渲染成 data-nowrap，CSS 控制单元格换行。 */
+const WrapTable = Table.extend({
+  addAttributes() {
+    return {
+      ...this.parent?.(),
+      nowrap: {
+        default: null,
+        parseHTML: (el) => (el.hasAttribute("data-nowrap") ? "1" : null),
+        renderHTML: (attrs) => (attrs.nowrap ? { "data-nowrap": "1" } : {}),
+      },
+      /* 表格边框：整表一个属性，值是完整的 CSS 边框（例如 "1px solid #d9e2dc" 或 "none"），
+         通过 CSS 变量 --tbl-border 交给单元格的 border 使用；导出读同一份 attrs。 */
+      borderCss: {
+        default: null as string | null,
+        parseHTML: (el) => el.getAttribute("data-border"),
+        renderHTML: (attrs: { borderCss?: string | null }) =>
+          attrs.borderCss
+            ? { "data-border": attrs.borderCss, style: `--tbl-border:${attrs.borderCss}` }
+            : {},
+      },
+    };
+  },
+});
+
+/** 单元格底色：选中单元格设背景色（"无"= 清空），与边框颜色一起走同一套色板。 */
+const cellBgAttrs = {
+  bg: {
+    default: null as string | null,
+    parseHTML: (el: HTMLElement) => el.getAttribute("data-bg"),
+    renderHTML: (attrs: { bg?: string | null }) =>
+      attrs.bg ? { "data-bg": attrs.bg, style: `background-color:${attrs.bg}` } : {},
+  },
+};
+const FillTableCell = TableCell.extend({ addAttributes() { return { ...this.parent?.(), ...cellBgAttrs }; } });
+const FillTableHeader = TableHeader.extend({ addAttributes() { return { ...this.parent?.(), ...cellBgAttrs }; } });
+
+/** 表格边框色板（同一套给边框和底色用，色值中性、深浅主题都能看清） */
+const BORDER_COLORS = ["#d9e2dc", "#8c9a93", "#111827", "#d96a5e"] as const;
+const CELL_BG_COLORS = ["#f6f8f7", "#fdf6e3", "#eaf3ee", "#eaf1fb", "#fdecec"] as const;
+
 /** 当前光标所在 tableRow 设置行高（px；0/null 表示自动） */
 export function setCurrentRowHeight(editor: Editor | null, value: number | null): boolean {
   if (!editor) return false;
@@ -61,6 +152,36 @@ export function setCurrentColumnWidth(editor: Editor | null, value: number | nul
   if (!editor || !editor.isActive("table")) return false;
   const width = value && value > 0 ? [value] : null;
   return editor.commands.setCellAttribute("colwidth", width);
+}
+
+/** 整张表恢复自动列宽：清掉所有单元格的 colwidth */
+export function autoColumnWidth(editor: Editor | null): boolean {
+  if (!editor || !editor.isActive("table")) return false;
+  const { state, view } = editor;
+  const tr = state.tr;
+  state.doc.descendants((node, pos) => {
+    if (node.type.name === "tableCell" || node.type.name === "tableHeader") {
+      tr.setNodeMarkup(pos, undefined, { ...node.attrs, colwidth: null });
+    }
+  });
+  if (!tr.docChanged) return true;
+  view.dispatch(tr);
+  return true;
+}
+
+/** 整张表恢复自动行高：清掉所有行高 */
+export function autoRowHeight(editor: Editor | null): boolean {
+  if (!editor || !editor.isActive("table")) return false;
+  const { state, view } = editor;
+  const tr = state.tr;
+  state.doc.descendants((node, pos) => {
+    if (node.type.name === "tableRow") {
+      tr.setNodeMarkup(pos, undefined, { ...node.attrs, height: null });
+    }
+  });
+  if (!tr.docChanged) return true;
+  view.dispatch(tr);
+  return true;
 }
 
 const EditorImage = TiptapImage.extend({
@@ -180,8 +301,19 @@ export type RichEditorProps = {
   onImageError?: (message: string) => void;
 };
 
-type MenuState = {
-  /** 视口坐标（portal 到 body 后以窗口为基准） */
+/**
+ * 表格边缘「＋」的命中信息。
+ * 一条线两侧各出一个「＋」（横线上下、竖线左右），点哪个方向就插到哪一侧，
+ * 所以 hint 里带的是两个按钮，而不是单个坐标。
+ */
+type EdgeHint = {
+  kind: "row" | "col";
+  /** 作为插入锚点的单元格（插入行时用它定位是哪一排） */
+  cell: HTMLElement;
+  buttons: { side: "before" | "after"; left: number; top: number; title: string }[];
+};
+
+type MenuState = {  /** 视口坐标（portal 到 body 后以窗口为基准） */
   vx: number;
   vy: number;
   /** 菜单高度，用于判断靠近底部时向上翻转 */
@@ -269,15 +401,19 @@ export default function RichTextEditor({
   const editor = useEditor({
     editable,
     extensions: [
-      StarterKit,
+      // 列表交给下面自定义的 Variant*（要带编号/符号样式属性），StarterKit 自带的关掉
+      StarterKit.configure({ orderedList: false, bulletList: false }),
+      VariantOrderedList,
+      VariantBulletList,
       Underline,
       Link.configure({ openOnClick: false, autolink: true, HTMLAttributes: { title: "Ctrl+点击打开链接" } }),
       TextAlign.configure({ types: ["heading", "paragraph"] }),
       Placeholder.configure({ placeholder }),
-      Table.configure({ resizable: true, lastColumnResizable: false }),
+      // 列宽可用鼠标拖竖线调整（不做数值输入）；行高由下面的 startRowDrag 拖横线
+      WrapTable.configure({ resizable: true, cellMinWidth: 42, handleWidth: 6 }),
       HeightTableRow,
-      TableHeader,
-      TableCell,
+      FillTableHeader,
+      FillTableCell,
       // 图片节点（v4 阶段 7）：src 存相对 key，导出时读回二进制
       EditorImage.configure({ allowBase64: true, inline: false }),
       // 公式编辑：LaTeX 存 data-latex，KaTeX 渲染；点击节点回调外层弹窗编辑。
@@ -408,8 +544,19 @@ export default function RichTextEditor({
     [editor, menu]
   );
 
-  const copyCells = useCallback(
-    (kind: "col" | "row") => {
+  /* 表格当前边框值：从 table 节点的 borderCss 里解析出颜色/粗细，
+     换颜色或换粗细时保留另一半，不会一次改丢一个。 */
+  const currentBorderCss = (): string => String(editor?.getAttributes("table").borderCss ?? "");
+  const currentBorderColor = (): string | null => {
+    const m = currentBorderCss().match(/(#[0-9a-fA-F]{3,8}|rgba?\([^)]*\))/);
+    return m ? m[1] : null;
+  };
+  const currentBorderWidth = (): number | null => {
+    const m = currentBorderCss().match(/^(\d+(?:\.\d+)?)px/);
+    return m ? Number(m[1]) : null;
+  };
+
+  const copyCells = useCallback(    (kind: "col" | "row") => {
       if (!editor || menu?.pos == null) return;
       try {
         const $pos = editor.state.doc.resolve(menu.pos);
@@ -428,8 +575,250 @@ export default function RichTextEditor({
     [editor, menu]
   );
 
-  const menuItem = (label: string, onClick: () => void, hint?: string) => (
-    <button
+  /* ---------- 表格「＋」：鼠标停在横线/竖线上就出现，点一下在该处插入一行/一列 ---------- */
+  const [edge, setEdge] = useState<EdgeHint | null>(null);
+  const edgeRef = useRef<EdgeHint | null>(null);
+  edgeRef.current = edge;
+  const edgeRaf = useRef(0);
+  /** 光标反馈直接写在鼠标下的元素上（内联样式），不吃任何 CSS 优先级 */
+  const cursorElRef = useRef<HTMLElement | null>(null);
+  const setHoverCursor = useCallback((el: HTMLElement | null, kind: "col" | "row" | null) => {
+    const prev = cursorElRef.current;
+    if (prev && prev !== el) prev.style.cursor = "";
+    if (!el || !kind) {
+      if (el) el.style.cursor = "";
+      cursorElRef.current = null;
+      return;
+    }
+    el.style.cursor = kind === "col" ? "col-resize" : "row-resize";
+    cursorElRef.current = el;
+  }, []);
+  /** 正在拖行高的目标（tr + 起始鼠标 y + 起始高度 + 当前高度） */
+  const rowDragRef = useRef<{ tr: HTMLElement; startY: number; startH: number; height: number } | null>(null);
+
+  const applyEdge = useCallback((side: "before" | "after") => {
+    const hint = edgeRef.current;
+    if (!editor || !hint) return;
+    try {
+      const pos = editor.view.posAtDOM(hint.cell, 0);
+      const chain = editor.chain().focus().setTextSelection(pos);
+      if (hint.kind === "row") {
+        if (side === "before") chain.addRowBefore().run();
+        else chain.addRowAfter().run();
+      } else if (side === "before") chain.addColumnBefore().run();
+      else chain.addColumnAfter().run();
+    } catch (e) {
+      void api.logLine(`[rich-editor] edge insert fail: ${e}`);
+    }
+    setEdge(null);
+  }, [editor]);
+
+  const trackEdge = useCallback((ev: React.MouseEvent<HTMLDivElement>) => {
+    const host = hostRef.current;
+    if (!host || !editor || !editable) return;
+    if (rowDragRef.current) return;   // 正在拖行高，不弹「＋」
+    if (edgeRaf.current) return;
+    edgeRaf.current = requestAnimationFrame(() => { edgeRaf.current = 0; });
+    const target = ev.target as HTMLElement;
+    // 手指停在「＋」上时保持不动，点下去才生效
+    if (target.closest(".rich-table-edge-btn")) return;
+    const table = target.closest("table") as HTMLElement | null;
+    if (!table || !host.contains(table)) {
+      setHoverCursor(null, null);
+      if (edgeRef.current) setEdge(null);
+      return;
+    }
+    const hostRect = host.getBoundingClientRect();
+    const tableRect = table.getBoundingClientRect();
+    const rows = Array.from(table.querySelectorAll("tr")) as HTMLElement[];
+    if (!rows.length) return;
+    const THRESH = 8;
+    const BTN = 18;
+    /* 两个「＋」离线的距离：留出比 THRESH 更宽的空档，
+       这样鼠标压在线上时不会被按钮接走事件 —— 列宽拖拽和 resize 光标都要在线上生效 */
+    const GAP = 10;
+
+    // 竖线（插入列）：看光标所在那一排单元格的左右边界；两个「＋」左右分列，贴着鼠标所在高度
+    const rowUnder = rows.find((r) => {
+      const rr = r.getBoundingClientRect();
+      return ev.clientY >= rr.top - THRESH && ev.clientY <= rr.bottom + THRESH;
+    }) ?? rows[0];
+    const cells = Array.from(rowUnder.querySelectorAll("th,td")) as HTMLElement[];
+    let best: { dist: number; hint: EdgeHint } | null = null;
+    const clampX = (n: number) => Math.max(2, Math.min(n, hostRect.width - BTN - 2));
+    const clampY = (n: number) => Math.max(2, Math.min(n, hostRect.height - BTN - 2));
+    const colHint = (cell: HTMLElement, lineX: number): EdgeHint => ({
+      kind: "col",
+      cell,
+      buttons: [
+        { side: "before", left: clampX(lineX - hostRect.left - BTN - GAP), top: clampY(ev.clientY - hostRect.top - BTN / 2), title: "在左侧插入一列" },
+        { side: "after", left: clampX(lineX - hostRect.left + GAP), top: clampY(ev.clientY - hostRect.top - BTN / 2), title: "在右侧插入一列" },
+      ],
+    });
+    for (const cell of cells) {
+      const cr = cell.getBoundingClientRect();
+      const d = Math.abs(ev.clientX - cr.left);
+      if (d <= THRESH && (!best || d < best.dist)) best = { dist: d, hint: colHint(cell, cr.left) };
+    }
+    const lastCell = cells[cells.length - 1];
+    if (lastCell) {
+      const cr = lastCell.getBoundingClientRect();
+      const d = Math.abs(ev.clientX - cr.right);
+      if (d <= THRESH && (!best || d < best.dist)) best = { dist: d, hint: colHint(lastCell, cr.right) };
+    }
+
+    // 横线（插入行）：看每一排的上边界，最后一排下边界也算一条；两个「＋」上下分列，落在表格左侧
+    for (let i = 0; i < rows.length; i++) {
+      const rr = rows[i].getBoundingClientRect();
+      const firstCell = rows[i].querySelector("th,td") as HTMLElement | null;
+      if (!firstCell) continue;
+      const lines: number[] = [rr.top];
+      if (i === rows.length - 1) lines.push(rr.bottom);
+      for (const y of lines) {
+        const d = Math.abs(ev.clientY - y);
+        if (d > THRESH || (best && d >= best.dist)) continue;
+        // 两个「＋」上下分列，且贴着鼠标所在横向位置（不再固定挂在表格左边框）
+        const left = clampX(ev.clientX - hostRect.left - BTN / 2);
+        best = {
+          dist: d,
+          hint: {
+            kind: "row",
+            cell: firstCell,
+            buttons: [
+              { side: "before", left, top: clampY(y - hostRect.top - BTN - GAP), title: "在上方插入一行" },
+              { side: "after", left, top: clampY(y - hostRect.top + GAP), title: "在下方插入一行" },
+            ],
+          },
+        };
+      }
+    }
+    const next = best ? best.hint : null;
+    const prev = edgeRef.current;
+    // 光标反馈跟着命中结果走：竖线→左右箭头，横线→上下箭头，离开线立刻恢复
+    setHoverCursor(next ? (ev.target as HTMLElement) : null, next ? next.kind : null);
+    if (!next) { if (prev) setEdge(null); return; }
+    if (prev && prev.kind === next.kind && prev.cell === next.cell) {
+      const same = prev.buttons.every((b, i) => {
+        const n = next.buttons[i];
+        return n && n.side === b.side && Math.abs(b.left - n.left) < 1 && Math.abs(b.top - n.top) < 1;
+      });
+      if (same) return;
+    }
+    setEdge(next);
+  }, [editor, editable, setHoverCursor]);
+
+  useEffect(() => {
+    const host = hostRef.current;
+    if (!host) return;
+    // 滚动/窗口尺寸变化后坐标失效，直接收掉
+    const hide = () => setEdge(null);
+    host.addEventListener("scroll", hide, true);
+    window.addEventListener("resize", hide);
+    return () => {
+      host.removeEventListener("scroll", hide, true);
+      window.removeEventListener("resize", hide);
+    };
+  }, []);
+
+  useEffect(() => {
+    const host = hostRef.current;
+    if (!host) return;
+    // 悬停在横线上 → 上下箭头；悬停在竖线上 → 左右箭头（用户要求拖拽前就有形状反馈）
+    host.classList.toggle("is-row-resize", !!edge && edge.kind === "row");
+    host.classList.toggle("is-col-resize", !!edge && edge.kind === "col");
+  }, [edge]);
+
+  /* 表格宽度策略的判定：只有用户手动拖过列宽（单元格带 colwidth）才标记为“按用户宽度”，
+     新建表保持 .is-col-sized 缺席 → 铺满编辑区。 */
+  useEffect(() => {
+    if (!editor) return;
+    const mark = () => {
+      const root = editor.view.dom as HTMLElement;
+      root.querySelectorAll("table").forEach((t) => {
+        const sized = !!t.querySelector("td[colwidth], th[colwidth]");
+        (t as HTMLElement).classList.toggle("is-col-sized", sized);
+      });
+    };
+    mark();
+    editor.on("update", mark);
+    editor.on("create", mark);
+    return () => {
+      editor.off("update", mark);
+      editor.off("create", mark);
+    };
+  }, [editor]);
+
+  /* ---------- 行高拖拽：鼠标停在表格横线上直接拖，改上面那一排的高度 ---------- */
+  const rowDrag = rowDragRef;
+
+  useEffect(() => {
+    if (!editor || !editable) return;
+    const onMove = (ev: MouseEvent) => {
+      const drag = rowDrag.current;
+      if (!drag) return;
+      const next = Math.max(24, Math.round(drag.startH + (ev.clientY - drag.startY)));
+      drag.height = next;
+      drag.tr.style.height = `${next}px`;
+      ev.preventDefault();
+    };
+    const onUp = () => {
+      const drag = rowDrag.current;
+      rowDrag.current = null;
+      document.body.classList.remove("rich-row-resizing");
+      if (!drag) return;
+      try {
+        const view = editor.view;
+        const pos = view.posAtDOM(drag.tr, 0);
+        const $pos = view.state.doc.resolve(pos);
+        for (let depth = $pos.depth; depth > 0; depth--) {
+          const node = $pos.node(depth);
+          if (node.type.name === "tableRow") {
+            view.dispatch(
+              view.state.tr.setNodeMarkup($pos.before(depth), undefined, { ...node.attrs, height: drag.height })
+            );
+            break;
+          }
+        }
+      } catch (e) {
+        void api.logLine(`[rich-editor] row height fail: ${e}`);
+      }
+    };
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+    return () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+    };
+  }, [editor, editable]);
+
+  const startRowDrag = (ev: React.MouseEvent<HTMLDivElement>) => {
+    if (!editable || ev.button !== 0) return;
+    const host = hostRef.current;
+    const target = ev.target as HTMLElement;
+    if (!host || target.closest(".rich-table-edge-btn")) return;
+    const table = target.closest("table") as HTMLElement | null;
+    if (!table || !host.contains(table)) return;
+    const rows = Array.from(table.querySelectorAll("tr")) as HTMLElement[];
+    const TOL = 4;
+    let picked: { tr: HTMLElement; y: number; dist: number } | null = null;
+    for (const tr of rows) {
+      const r = tr.getBoundingClientRect();
+      const d = Math.abs(ev.clientY - r.bottom);
+      if (d <= TOL && (!picked || d < picked.dist)) picked = { tr, y: ev.clientY, dist: d };
+    }
+    if (!picked) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    rowDrag.current = {
+      tr: picked.tr,
+      startY: picked.y,
+      startH: picked.tr.getBoundingClientRect().height,
+      height: Math.round(picked.tr.getBoundingClientRect().height),
+    };
+    document.body.classList.add("rich-row-resizing");
+  };
+
+  const menuItem = (label: string, onClick: () => void, hint?: string) => (    <button
       key={label}
       type="button"
       title={hint}
@@ -442,8 +831,35 @@ export default function RichTextEditor({
 
   return (
     <>
-      <div ref={hostRef} className={`rich-editor-host ${className}`} onContextMenu={onContextMenu}>
+      <div
+        ref={hostRef}
+        className={`rich-editor-host ${className}`}
+        onContextMenu={onContextMenu}
+        onMouseMove={trackEdge}
+        onMouseLeave={() => {
+          setHoverCursor(null, null);
+          setEdge(null);
+        }}
+        onMouseDownCapture={startRowDrag}
+      >
         <EditorContent editor={editor} />
+        {edge && edge.buttons.map((b) => (
+          <button
+            key={b.side}
+            type="button"
+            className="rich-table-edge-btn"
+            style={{ left: b.left, top: b.top }}
+            title={b.title}
+            aria-label={b.title}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => applyEdge(b.side)}
+          >
+            <svg width={12} height={12} viewBox="0 0 24 24" fill="none" stroke="currentColor"
+              strokeWidth={2.4} strokeLinecap="round" aria-hidden="true">
+              <path d="M12 5v14M5 12h14" />
+            </svg>
+          </button>
+        ))}
       </div>
       {menu && createPortal(
         <div
@@ -466,28 +882,72 @@ export default function RichTextEditor({
               {menuItem("上方插入行", () => runTable((e) => { e.chain().focus().addRowBefore().run(); }))}
               {menuItem("下方插入行", () => runTable((e) => { e.chain().focus().addRowAfter().run(); }))}
               {menuItem("删除本行", () => runTable((e) => { e.chain().focus().deleteRow().run(); }))}
-              {menuItem("设置行高…", () => runTable((e) => {
-                const attrs = e.getAttributes("tableRow");
-                const current = Number(attrs.height) || 0;
-                const raw = window.prompt("行高（像素，0 或留空表示自动）", String(current || ""));
-                if (raw === null) return;
-                const n = Math.max(0, Math.min(400, Number(raw) || 0));
-                setCurrentRowHeight(e, n || null);
-              }), "设置当前行的高度，0 表示自动")}
-              {menuItem("设置列宽…", () => runTable((e) => {
-                const attrs = e.getAttributes("tableCell");
-                const list = Array.isArray(attrs.colwidth) ? attrs.colwidth : [];
-                const current = Math.round(Number(list[0]) || 0);
-                const raw = window.prompt("列宽（像素，0 或留空表示自动）", String(current || ""));
-                if (raw === null) return;
-                const n = Math.max(0, Math.min(1200, Number(raw) || 0));
-                setCurrentColumnWidth(e, n || null);
-              }), "设置当前单元格所在列的宽度，0 表示自动")}
               <span className="rich-table-menu-sep" />
               {menuItem("合并单元格", () => runTable((e) => { e.chain().focus().mergeCells().run(); }))}
               {menuItem("拆分单元格", () => runTable((e) => { e.chain().focus().splitCell().run(); }))}
-              {menuItem("切换表头行", () => runTable((e) => { e.chain().focus().toggleHeaderRow().run(); }))}
-              {menuItem("切换表头列", () => runTable((e) => { e.chain().focus().toggleHeaderColumn().run(); }))}
+              <span className="rich-table-menu-sep" />
+              {/* 边框与底色：整表/单元格外观，就地改、立刻生效、可撤销 */}
+              <div className="rich-table-style">
+                <span className="rich-table-style-label">边框</span>
+                <div className="rich-table-style-row">
+                  {[
+                    { label: "无", css: "0 solid transparent" },
+                    { label: "细", css: "1px solid" },
+                    { label: "中", css: "2px solid" },
+                  ].map((o) => (
+                    <button
+                      key={o.label}
+                      type="button"
+                      className="rich-table-style-btn"
+                      onClick={() => {
+                        const css = o.css.includes("solid")
+                          ? `${o.css} ${currentBorderColor() ?? "#d9e2dc"}`
+                          : o.css;
+                        runTable((e) => { e.chain().focus().updateAttributes("table", { borderCss: css }).run(); });
+                      }}
+                    >
+                      {o.label}
+                    </button>
+                  ))}
+                  {BORDER_COLORS.map((c) => (
+                    <button
+                      key={c}
+                      type="button"
+                      className="rich-table-swatch"
+                      style={{ background: c }}
+                      title={`边框颜色 ${c}`}
+                      onClick={() => {
+                        const w = currentBorderWidth() ?? 1;
+                        runTable((e) => {
+                          e.chain().focus().updateAttributes("table", { borderCss: `${w}px solid ${c}` }).run();
+                        });
+                      }}
+                    />
+                  ))}
+                </div>
+              </div>
+              <div className="rich-table-style">
+                <span className="rich-table-style-label">底色</span>
+                <div className="rich-table-style-row">
+                  <button
+                    type="button"
+                    className="rich-table-style-btn"
+                    onClick={() => editor?.chain().focus().setCellAttribute("bg", null).run()}
+                  >
+                    无
+                  </button>
+                  {CELL_BG_COLORS.map((c) => (
+                    <button
+                      key={c}
+                      type="button"
+                      className="rich-table-swatch"
+                      style={{ background: c }}
+                      title={`单元格底色 ${c}`}
+                      onClick={() => editor?.chain().focus().setCellAttribute("bg", c).run()}
+                    />
+                  ))}
+                </div>
+              </div>
             </>
           ) : (
             menuItem("插入表格", () => {

@@ -20,7 +20,8 @@
 .rich-editor-host .ProseMirror td {
   min-width: 42px;
   padding: 6px 9px;
-  border: 1px solid var(--border, #dbe4df);
+  /* 边框由表格属性驱动（工具栏「边框」）：线型/粗细/颜色三者写在 table 的 data-* 上 */
+  border: var(--tbl-border, 1px solid var(--border, #dbe4df));
   /* OCR 表格以单元格为单位居中显示（2026-11-26 用户要求） */
   text-align: center;
   vertical-align: middle;
@@ -31,6 +32,13 @@
 .rich-editor-host .ProseMirror th {
   background: color-mix(in srgb, var(--text-2, #587066) 9%, transparent);
   font-weight: 600;
+}
+
+/* 自动换行：默认折行；整表关闭换行时单元格单行显示（超宽由表格自己撑开） */
+.rich-editor-host .ProseMirror table[data-nowrap] th,
+.rich-editor-host .ProseMirror table[data-nowrap] td {
+  white-space: nowrap;
+  word-break: normal;
 }
 
 .rich-editor-host .ProseMirror tr:nth-child(even) td {
@@ -55,6 +63,62 @@
   pointer-events: none;
 }
 
+/* 表格宽高拖拽：竖线改列宽、横线改行高（不做输入数值的按钮） */
+/* 新建的表格一律铺满编辑区（width:100%，自动排版，列按内容比例分）。
+   只有**用户手动拖过列宽**（单元格上带 colwidth）才转成固定布局、按拖出来的宽度走，
+   拖过之后不再被拉回铺满 —— 判定交给 RichTextEditor 打的 .is-col-sized 标记，
+   不能再用 ":has(colgroup col[style*=width])"，因为 ProseMirror 建表时就会写出 col 宽度，
+   一旦按它判定，新表也会退化成窄表（用户批注「希望表格一创建和之前一样铺满编辑器」）。 */
+.rich-editor-host .ProseMirror table { width: 100%; table-layout: auto; }
+.rich-editor-host .ProseMirror table.is-col-sized {
+  table-layout: fixed;
+  width: auto;
+}
+.rich-editor-host .ProseMirror table .resize-cursor {
+  cursor: col-resize;
+}
+/* 悬停到列分隔线：整块编辑器都变左右箭头，拖拽前就能看出这里能拖 */
+.rich-editor-host.is-col-resize,
+.rich-editor-host.is-col-resize .ProseMirror,
+.rich-editor-host.is-col-resize .ProseMirror * {
+  cursor: col-resize !important;
+}
+.rich-editor-host.is-col-resize .rich-table-edge-btn { cursor: pointer !important; }
+.rich-editor-host.is-row-resize .ProseMirror tr,
+.rich-editor-host.is-row-resize .ProseMirror th,
+.rich-editor-host.is-row-resize .ProseMirror td {
+  cursor: row-resize;
+}
+body.rich-row-resizing,
+body.rich-row-resizing * {
+  cursor: row-resize !important;
+  user-select: none !important;
+}
+
+/* 表格边缘「＋」：鼠标停在横线/竖线上出现，点一下在该处插入一行/一列 */
+.rich-table-edge-btn {
+  position: absolute;
+  z-index: 6;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 1px solid color-mix(in srgb, var(--accent, #2f8f6b) 55%, transparent);
+  border-radius: 50%;
+  background: var(--surface, #fff);
+  color: var(--accent, #2f8f6b);
+  cursor: pointer;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.16);
+  transition: background-color .12s ease, color .12s ease, transform .12s ease;
+}
+.rich-table-edge-btn:hover {
+  background: var(--accent, #2f8f6b);
+  color: var(--accent-text, #fff);
+  transform: scale(1.12);
+}
+
 .rich-editor-host .ProseMirror p {
   margin: 0.4em 0;
 }
@@ -64,6 +128,10 @@
   margin: 0.4em 0;
   padding-left: 1.8em;
 }
+
+/* 无序列表符号样式（data-bullet）；有序列表用原生 <ol type> 自动生效 */
+.rich-editor-host .ProseMirror ul[data-bullet="circle"] { list-style-type: circle; }
+.rich-editor-host .ProseMirror ul[data-bullet="square"] { list-style-type: square; }
 
 /* 菜单 portal 到窗口 body，fixed 定位 + 最高 z-index：
    彻底脱离 .ee-rich-scroll 的 overflow 裁剪与内容区层叠，浮在编辑窗口所有内容之上。 */
@@ -114,6 +182,52 @@ html[data-theme="dark"] .rich-table-menu {
   height: 1px;
   margin: 3px 4px;
   background: var(--border, #e2e8e4);
+}
+
+/* 边框 / 底色两行：标签 + 一排小按钮 + 色块，跟菜单其它项同一套字色与 hover */
+.rich-table-style {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 5px 2px;
+}
+.rich-table-style-label {
+  flex: none;
+  width: 28px;
+  color: var(--text-3, var(--text-2, #667));
+  font-size: 12px;
+}
+.rich-table-style-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.rich-table-menu .rich-table-style-btn {
+  width: auto;
+  padding: 2px 7px;
+  border: 1px solid var(--border, #e2e8e4);
+  border-radius: 6px;
+  font-size: 12px;
+  line-height: 18px;
+  text-align: center;
+}
+.rich-table-menu .rich-table-style-btn:hover {
+  border-color: var(--accent, #2f8f6b);
+  color: var(--accent, #2f8f6b);
+}
+.rich-table-menu .rich-table-swatch {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 1px solid var(--border, #e2e8e4);
+  border-radius: 999px;
+  cursor: pointer;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .35);
+}
+.rich-table-menu .rich-table-swatch:hover {
+  border-color: var(--accent, #2f8f6b);
+  transform: scale(1.08);
 }
 
 /* 图片节点（v4 阶段 7）：不撑破编辑区，选中态可辨识 */

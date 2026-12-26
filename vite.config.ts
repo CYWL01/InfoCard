@@ -47,6 +47,13 @@ export default defineConfig({
     host: "127.0.0.1",
     port: 1420,
     strictPort: true,
+    // dev 冷启动白屏的真凶之一：首屏要现编近 200 个模块（settings.css 174KB、
+    // ShotPage/SettingsPage 各 170KB+），串行编译要几十秒，期间页面停在
+    // "正在启动…"，或被自愈逻辑中途 reload 掉 → 整窗空白。
+    // warmup 让 vite 在服务起来后就先把入口依赖图预转换一遍，窗口打开时基本命中缓存。
+    warmup: {
+      clientFiles: ["./src/main.tsx"],
+    },
   },
   resolve: {
     alias: {

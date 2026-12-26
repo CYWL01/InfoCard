@@ -79,7 +79,7 @@ pub struct Settings {
     /// 贴图拖到屏幕/窗口边缘时自动吸附
     #[serde(default = "default_true")]
     pub pin_snap_enabled: bool,
-    /// 截图水印默认资源 id（空字符串 = 内置 InfoCard 徽标，带「截图信息标注工具」副标）
+    /// 截图水印默认资源 id（空字符串 = 内置 InfoCard 徽标，带「信息标注」副标）
     #[serde(default)]
     pub default_watermark_id: String,
     /// 截图水印默认模式："tile" = 文档式平铺排列 / "single" = 单独一个

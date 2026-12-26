@@ -1,3 +1,4 @@
+
 /* =========================================================
    InfoCard · 截图覆盖层
    2026-11 液态光学玻璃（Optical Liquid Glass）
@@ -9,26 +10,28 @@
    ========================================================= */
 
 html,
-body {
+body
+{
   /* 窗口透明：底图就绪前不露黑底，消除激活瞬间的黑屏闪烁 */
   background: transparent;
 }
-
 /* 窗口作用域：让设计系统的 [data-window="shot"] token 重映射拿到真实配方。
    具体数值与下方 .shot-root 保持一致，仅提升到 html 以便跨层继承。 */
-html[data-window="shot"] {
+html[data-window="shot"]
+{
   --shot-glass: rgba(10, 20, 38, 0.26);
   --shot-glass-blur: 28px;
   --shot-edge: rgba(255, 255, 255, 0.58);
   --shot-saturate: 1.32;
 }
-html[data-theme="light"][data-window="shot"] {
+html[data-theme="light"][data-window="shot"]
+{
   /* 淡冷白玻璃：在浅色底图上也能靠冷色调 + 高光边读出边界，避免灰白塑料条 */
   --shot-glass: rgba(232, 242, 252, 0.26);
   --shot-edge: rgba(20, 43, 83, 0.24);
 }
-
-.shot-root {
+.shot-root
+{
   /* 标注默认色（运行时由 ShotPage 内联覆盖为主题 accent） */
   --shot-accent: #5b8def;
   --shot-accent-rgb: 91, 141, 239;
@@ -71,13 +74,13 @@ html[data-theme="light"][data-window="shot"] {
   -webkit-user-select: none;
   font-family: inherit;
 }
-
-.shot-root.is-ready {
+.shot-root.is-ready
+{
   opacity: 1;
 }
-
 /* 浅色主题：面板是冰白玻璃 + 深蓝文字 */
-html[data-theme="light"] .shot-root {
+html[data-theme="light"] .shot-root
+{
   color-scheme: light;
   --shot-text: var(--text-1, #142b53);
   --shot-text-soft: rgba(20, 43, 83, 0.78);
@@ -94,33 +97,33 @@ html[data-theme="light"] .shot-root {
   --shot-edge-outer: rgba(20, 43, 83, 0.22);
   --shot-shadow: 0 22px 56px -28px rgba(20, 43, 83, 0.34), 0 3px 12px -8px rgba(20, 43, 83, 0.22);
 }
-
-html[data-theme="dark"] .shot-root {
+html[data-theme="dark"] .shot-root
+{
   color-scheme: dark;
 }
-
 /* ---------------- 冻结帧 / 画布 ---------------- */
 
-.shot-crop {
+.shot-crop
+{
   width: 100vw;
   height: 100vh;
 }
-
-.shot-crop .ReactCrop__child-wrapper {
+.shot-crop .ReactCrop__child-wrapper
+{
   width: 100vw;
   height: 100vh;
   overflow: hidden;
 }
-
 /* 合成舞台：全分辨率底图 */
-.shot-stage {
+.shot-stage
+{
   position: relative;
   width: 100vw;
   height: 100vh;
   overflow: hidden;
 }
-
-.shot-crop .ReactCrop__child-wrapper .shot-img {
+.shot-crop .ReactCrop__child-wrapper .shot-img
+{
   position: absolute;
   inset: 0;
   z-index: 1;
@@ -131,9 +134,9 @@ html[data-theme="dark"] .shot-root {
   object-fit: fill;
   pointer-events: none;
 }
-
 /* 长截图采集状态提示：贴在底部，不与顶部说明栏混淆 */
-.shot-long-tip {
+.shot-long-tip
+{
   position: fixed;
   z-index: 32;
   left: 50%;
@@ -149,9 +152,9 @@ html[data-theme="dark"] .shot-root {
   white-space: nowrap;
   pointer-events: none;
 }
-
 /* 长截图实时预览：纯预览小窗，固定在右上角，不参与点击 */
-.shot-long-preview {
+.shot-long-preview
+{
   position: fixed;
   z-index: 33;
   top: 16px;
@@ -171,12 +174,14 @@ html[data-theme="dark"] .shot-root {
   font-size: 11px;
 }
 [data-theme="dark"] .shot-long-preview,
-html[data-theme="dark"] .shot-long-preview {
+html[data-theme="dark"] .shot-long-preview
+{
   background: var(--ds-fill-1, #242a35);
   color: var(--ds-text, #e9eff7);
   border-color: var(--ds-line, rgba(255, 255, 255, 0.14));
 }
-.shot-long-preview-head {
+.shot-long-preview-head
+{
   flex: 0 0 auto;
   display: flex;
   justify-content: space-between;
@@ -184,7 +189,8 @@ html[data-theme="dark"] .shot-long-preview {
   border-bottom: 1px solid var(--ds-line, rgba(0, 0, 0, 0.1));
   font-weight: 600;
 }
-.shot-long-preview-body {
+.shot-long-preview-body
+{
   flex: 1 1 auto;
   min-height: 60px;
   overflow: hidden;
@@ -194,44 +200,46 @@ html[data-theme="dark"] .shot-long-preview {
     )
     50% / 12px 12px;
 }
-.shot-long-preview-body img {
+.shot-long-preview-body img
+{
   display: block;
   width: 100%;
   height: auto;
 }
-.shot-long-preview-empty {
+.shot-long-preview-empty
+{
   display: block;
   padding: 18px 8px;
   text-align: center;
   opacity: 0.6;
 }
-
 /* 长截图采集期间：隐藏冻结帧 img，露出并抓到下层真实滚动画面 */
-.shot-img.long-hidden {
+.shot-img.long-hidden
+{
   visibility: hidden;
 }
-
 /* 长截图采集期间：选区内的预览画布也必须隐藏。
    它画的是静态长图，会盖住下层真实画面 —— 抓屏拍到它自己，
    frame_changed 永远判“无变化”，导致只推第一帧、长图不动。 */
-.shot-long-view.long-hidden {
+.shot-long-view.long-hidden
+{
   visibility: hidden;
 }
-
 /* 长截图滚动预览：只在选区内显示最新抓取的一屏，原冻结帧仍作选区外底图 */
-.shot-long-view {
+.shot-long-view
+{
   position: absolute;
   z-index: 2;
   pointer-events: none;
 }
-
 /* 选区外暗色遮罩：ReactCrop 自带的 mask 默认 50% 黑，但会被 stage 里有 z-index 的
    图片/画布覆盖掉，这里显式抬到画布之上、选区 UI 之下。 */
-.shot-crop .ReactCrop__crop-mask {
+.shot-crop .ReactCrop__crop-mask
+{
   z-index: 3;
 }
-
-.shot-crop .ReactCrop__crop-selection {
+.shot-crop .ReactCrop__crop-selection
+{
   z-index: 4;
   /* 单色单线：颜色由底图亮度决定（--sel-ink，深底白 / 浅底近黑），不再叠外发光 */
   border: 2px solid var(--sel-ink, rgba(255, 255, 255, 0.95));
@@ -241,39 +249,39 @@ html[data-theme="dark"] .shot-long-preview {
   animation: none !important;
   box-shadow: none;
 }
-
 /* 关掉 react-image-crop 自带 CSS 里那条滚动虚线（marching ants）。
    它的选择器 `.ReactCrop__crop-selection:not(...)` 权重高于普通类选择器，
    不做 !important 覆盖会一直生效 —— 表现为选区内侧一圈不断滚动的黑白虚线。 */
 .shot-crop .ReactCrop__crop-selection,
 .shot-crop .ReactCrop__crop-selection:focus,
-.shot-crop .ReactCrop__crop-selection:not(.ReactCrop--no-animate .ReactCrop__crop-selection) {
+.shot-crop .ReactCrop__crop-selection:not(.ReactCrop--no-animate .ReactCrop__crop-selection)
+{
   background-image: none !important;
   background: none !important;
   animation: none !important;
 }
-
-.shot-crop .ReactCrop__drag-handle {
+.shot-crop .ReactCrop__drag-handle
+{
   width: 14px;
   height: 14px;
   background: var(--sel-ink, #fff);
   border: 2px solid var(--sel-ink, #fff);
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
 }
-
 /* 选区已确定且正在标注（sel-active）：隐藏 ReactCrop 自己那套青色多层框，
    只保留标注画布上的单框（白虚线 + 深色投影），避免「双框叠加」。
    选区边界仍由暗色 mask + 尺寸标签 + 工具栏位置表达；回到选择工具时青色框恢复。 */
-.shot-crop.sel-active .ReactCrop__crop-selection {
+.shot-crop.sel-active .ReactCrop__crop-selection
+{
   border-color: transparent;
   box-shadow: none;
 }
-
-.shot-crop.sel-active .ReactCrop__drag-handle {
+.shot-crop.sel-active .ReactCrop__drag-handle
+{
   opacity: 0;
 }
-
-.shot-annot {
+.shot-annot
+{
   position: fixed;
   inset: 0;
   z-index: 5;
@@ -281,9 +289,9 @@ html[data-theme="dark"] .shot-long-preview {
   height: 100vh;
   pointer-events: none;
 }
-
 /* Alt+Q 悬停窗口高亮：与手动框选统一（2px 主题边框 + 8 个控制点 + 外发光） */
-.shot-window-hl {
+.shot-window-hl
+{
   position: fixed;
   z-index: 4;
   pointer-events: none;
@@ -314,8 +322,8 @@ html[data-theme="dark"] .shot-long-preview {
     0 0 18px rgba(var(--shot-accent-rgb), 0.55),
     0 0 0 100vmax rgba(6, 16, 34, 0.5);
 }
-
-.shot-window-hl > span {
+.shot-window-hl > span
+{
   position: absolute;
   left: -2px;
   bottom: 100%;
@@ -336,17 +344,17 @@ html[data-theme="dark"] .shot-long-preview {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-
 /* 内容区模式：同样的 2px 边框/控制点/外发光，仅用辅助色区分内层 */
-.shot-window-hl.content {
+.shot-window-hl.content
+{
   border-color: rgba(var(--shot-secondary-rgb), 0.98);
   box-shadow:
     0 0 0 1px rgba(255, 255, 255, 0.65),
     0 0 18px rgba(var(--shot-secondary-rgb), 0.6),
     0 0 0 100vmax rgba(6, 16, 34, 0.55);
 }
-
-.shot-window-hl-mode {
+.shot-window-hl-mode
+{
   display: inline-block;
   margin-left: 6px;
   padding: 0 6px;
@@ -358,27 +366,27 @@ html[data-theme="dark"] .shot-long-preview {
   line-height: 16px;
   vertical-align: 1px;
 }
-
-.shot-window-hl.content .shot-window-hl-mode {
+.shot-window-hl.content .shot-window-hl-mode
+{
   background: rgba(var(--shot-secondary-rgb), 0.45);
 }
-
-.shot-draw-layer {
+.shot-draw-layer
+{
   position: fixed;
   inset: 0;
   z-index: 6;
   cursor: crosshair;
 }
-
-.shot-draw-layer.text {
+.shot-draw-layer.text
+{
   cursor: text;
 }
-
 /* 文字编辑框：无自身边框/光环。编辑框由 canvas 的 drawTextEditGuide 统一绘制
    （虚线锚点框，与最终选中态一致），textarea 只负责字形，做到所见即所得。
    2026-11-24：删除旧的白色虚线 outline + 黑边 + 主题蓝光环（"蓝色边框"/"锚点两圈"根因）。 */
 .shot-text-input,
-.shot-textarea {
+.shot-textarea
+{
   position: fixed;
   z-index: 20;
   margin: 0;
@@ -393,15 +401,16 @@ html[data-theme="dark"] .shot-long-preview {
   cursor: text !important;
 }
 .shot-text-input:focus,
-.shot-textarea:focus {
+.shot-textarea:focus
+{
   outline: none;
   box-shadow: none;
 }
-
 /* 文字输入区域的单排虚线框：直接用 difference 与真实底图逐像素反色——
    浅底显示深色、深底显示浅色，任意背景都清晰且始终只有一层。
    DOM 元素与底图同处 .shot-root 层叠上下文，混合才有效（canvas 透明层做不到）。 */
-.shot-text-guide {
+.shot-text-guide
+{
   position: fixed;
   z-index: 19;
   pointer-events: none;
@@ -409,24 +418,24 @@ html[data-theme="dark"] .shot-long-preview {
   mix-blend-mode: difference;
   box-sizing: border-box;
 }
-
-.shot-text-input {
+.shot-text-input
+{
   min-width: 40px;
   max-width: 60vw;
   white-space: pre;
 }
-
-.shot-textarea {
+.shot-textarea
+{
   resize: none;
   overflow: hidden;
   white-space: pre-wrap;
   overflow-wrap: break-word;
   word-break: break-word;
 }
-
 /* ---------------- 提示 / 尺寸 / 状态 ---------------- */
 
-.shot-size {
+.shot-size
+{
   position: fixed;
   z-index: 31;
   padding: 6px 14px;
@@ -449,14 +458,14 @@ html[data-theme="dark"] .shot-long-preview {
   white-space: nowrap;
   pointer-events: none;
 }
-
-.shot-size {
+.shot-size
+{
   padding: 3px 10px;
   font-variant-numeric: tabular-nums;
 }
-
 /* 退化到选区内时：半透明底，让背后的画面可见（尺寸胶囊默认在选区外侧） */
-.shot-size.is-inside {
+.shot-size.is-inside
+{
   background: rgba(12, 18, 30, 0.34);
   border-color: rgba(255, 255, 255, 0.3);
   box-shadow: 0 2px 10px -6px rgba(0, 0, 0, 0.6);
@@ -464,10 +473,10 @@ html[data-theme="dark"] .shot-long-preview {
   -webkit-backdrop-filter: blur(4px) saturate(1.15);
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.55);
 }
-
 /* ---------------- 工具栏 / 设置栏 / 弹出面板 ---------------- */
 
-.shot-bar-wrap {
+.shot-bar-wrap
+{
   position: fixed;
   z-index: 30;
   display: flex;
@@ -475,14 +484,14 @@ html[data-theme="dark"] .shot-long-preview {
   align-items: flex-end;
   gap: 8px;
 }
-
 /* 真玻璃面板（L2/L4 统一材质）：薄底 + 真模糊（采冻结底图）+ 内高光 + 外圈勾边。
    2026-11-24：删除旧的三层渐变 + --shot-scrim 叠加（浅色底图上叠成灰白塑料条），
    与全局设计系统共用同一套 --ds-* token；shot 例外窗的 token 重映射见 glass-system.css。 */
 .shot-toolbar,
 .shot-bar-settings,
 .shot-ctx-panel,
-.shot-style-panel {
+.shot-style-panel
+{
   position: relative;
   color: var(--ds-text-on-glass, var(--shot-text));
   background-color: var(--ds-fill-content, var(--shot-glass));
@@ -496,32 +505,32 @@ html[data-theme="dark"] .shot-long-preview {
   backdrop-filter: blur(var(--ds-blur-content, var(--shot-glass-blur))) saturate(var(--ds-saturate, var(--shot-saturate)));
   -webkit-backdrop-filter: blur(var(--ds-blur-content, var(--shot-glass-blur))) saturate(var(--ds-saturate, var(--shot-saturate)));
 }
-
-.shot-toolbar {
+.shot-toolbar
+{
   display: flex;
   align-items: center;
   gap: 4px;
   padding: 6px;
   border-radius: var(--ds-radius-panel);
 }
-
-.shot-bar-settings {
+.shot-bar-settings
+{
   display: flex;
   align-items: center;
   gap: 12px;
   padding: 8px 12px;
   border-radius: var(--ds-radius-panel);
 }
-
-.shot-set-group {
+.shot-set-group
+{
   display: flex;
   align-items: center;
   gap: 6px;
 }
-
 /* ---------------- 按钮 ---------------- */
 
-.shot-icon-btn {
+.shot-icon-btn
+{
   display: grid;
   place-items: center;
   width: 32px;
@@ -534,14 +543,14 @@ html[data-theme="dark"] .shot-long-preview {
   cursor: pointer;
   transition: background 140ms ease, color 140ms ease, box-shadow 140ms ease, border-color 140ms ease;
 }
-
-.shot-icon-btn:hover {
+.shot-icon-btn:hover
+{
   background: var(--shot-hover-bg);
   color: var(--shot-text);
 }
-
 /* 选中态：实心主题色块 + 白色图标（2026-11-24 去玻璃后） */
-.shot-icon-btn.active {
+.shot-icon-btn.active
+{
   background: var(--shot-accent, #ff3b30);
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
@@ -550,15 +559,15 @@ html[data-theme="dark"] .shot-long-preview {
   box-shadow: none;
   text-shadow: none;
 }
-
-.shot-icon-btn:disabled {
+.shot-icon-btn:disabled
+{
   opacity: 0.35;
   cursor: default;
   background: transparent;
   box-shadow: none;
 }
-
-.shot-icon-btn.shot-confirm {
+.shot-icon-btn.shot-confirm
+{
   background: linear-gradient(160deg, rgba(var(--shot-accent-rgb), 0.98), rgba(var(--shot-accent-rgb), 0.74));
   border-color: rgba(255, 255, 255, 0.45);
   color: #fff;
@@ -566,44 +575,44 @@ html[data-theme="dark"] .shot-long-preview {
     inset 0 1px 0 rgba(255, 255, 255, 0.55),
     0 8px 20px -10px rgba(var(--shot-accent-rgb), 0.85);
 }
-
-.shot-icon-btn.shot-confirm:hover {
+.shot-icon-btn.shot-confirm:hover
+{
   background: linear-gradient(160deg, rgba(var(--shot-accent-rgb), 1), rgba(var(--shot-accent-rgb), 0.84));
   color: #fff;
 }
-
-.shot-icon-btn.shot-cancel:hover {
+.shot-icon-btn.shot-cancel:hover
+{
   background: linear-gradient(160deg, rgba(var(--shot-secondary-rgb), 0.92), rgba(var(--shot-secondary-rgb), 0.68));
   color: #142b53;
 }
-
 /* 长截图穿透期间 CSS :hover 无效：由全局鼠标钩子驱动 .long-hover 高亮 */
-.shot-icon-btn.long-hover {
+.shot-icon-btn.long-hover
+{
   border-color: #fff;
   box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.45), 0 0 0 4px rgba(255, 255, 255, 0.9);
   transform: translateY(-1px) scale(1.06);
   filter: brightness(1.12);
 }
-
-.shot-icon-btn.shot-confirm.long-hover {
+.shot-icon-btn.shot-confirm.long-hover
+{
   background: var(--shot-accent, #ff3b30);
 }
-
-.shot-icon-btn.shot-cancel.long-hover {
+.shot-icon-btn.shot-cancel.long-hover
+{
   background: rgba(var(--shot-secondary-rgb), 0.95);
   color: #142b53;
 }
-
-.shot-sep {
+.shot-sep
+{
   width: 1px;
   height: 18px;
   margin: 0 4px;
   background: var(--shot-line);
 }
-
 /* ---------------- 色板 / 模式按钮 ---------------- */
 
-.shot-swatch {
+.shot-swatch
+{
   width: 22px;
   height: 22px;
   padding: 0;
@@ -613,19 +622,19 @@ html[data-theme="dark"] .shot-long-preview {
   cursor: pointer;
   transition: transform 120ms ease, box-shadow 120ms ease;
 }
-
-.shot-swatch:hover {
+.shot-swatch:hover
+{
   transform: scale(1.06);
 }
-
-.shot-swatch.active {
+.shot-swatch.active
+{
   border-color: #fff;
   box-shadow:
     0 0 0 2px rgba(var(--shot-accent-rgb), 0.9),
     0 0 12px rgba(var(--shot-secondary-rgb), 0.55);
 }
-
-.shot-color-input {
+.shot-color-input
+{
   width: 24px;
   height: 24px;
   padding: 0;
@@ -634,21 +643,21 @@ html[data-theme="dark"] .shot-long-preview {
   background: transparent;
   cursor: pointer;
 }
-
-.shot-style-label {
+.shot-style-label
+{
   min-width: 34px;
   color: var(--shot-text-soft);
   font-size: 12px;
   white-space: nowrap;
 }
-
-.shot-style-unit {
+.shot-style-unit
+{
   color: var(--shot-text-dim);
   font-size: 11px;
   font-style: normal;
 }
-
-.shot-mode-btn {
+.shot-mode-btn
+{
   height: 24px;
   padding: 0 10px;
   border: 1px solid var(--shot-field-border);
@@ -659,137 +668,51 @@ html[data-theme="dark"] .shot-long-preview {
   cursor: pointer;
   transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
 }
-
-.shot-mode-btn:hover {
+.shot-mode-btn:hover
+{
   background: var(--shot-hover-bg);
   color: var(--shot-text);
 }
-
-.shot-mode-btn.active {
+.shot-mode-btn.active
+{
   border-color: rgba(255, 255, 255, 0.45);
   background: linear-gradient(135deg, rgba(var(--shot-accent-rgb), 0.98), rgba(var(--shot-accent-rgb), 0.76));
   color: #fff;
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45);
 }
-
 /* 蜂窝模式的说明文字（无源遮罩提示） */
-.shot-hint-note {
+.shot-hint-note
+{
   font-size: 11px;
   line-height: 1.45;
   color: var(--shot-text-soft);
   opacity: 0.85;
 }
-
-/* ---------------- 输入控件 ---------------- */
-
-.shot-num-input,
 .shot-wm-text,
 .shot-font-select,
 .shot-font-grid .shot-font-grid-select,
-.shot-tpl-btn {
+.shot-tpl-btn
+{
   border: 1px solid var(--shot-field-border);
   background: var(--shot-field-bg);
   color: var(--shot-text);
   outline: none;
   transition: border-color 140ms ease, box-shadow 140ms ease, background 140ms ease;
 }
-
-.shot-num-input {
-  width: 62px;
-  height: 24px;
-  padding: 0 6px;
-  border-radius: 10px;
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
-}
-
-.shot-num-input:hover,
 .shot-wm-text:hover,
-.shot-font-select:hover {
+.shot-font-select:hover
+{
   background: var(--shot-hover-bg);
 }
-
-.shot-num-input:focus,
 .shot-wm-text:focus,
 .shot-font-select:focus,
-.shot-font-grid .shot-font-grid-select:focus {
+.shot-font-grid .shot-font-grid-select:focus
+{
   border-color: rgba(var(--shot-accent-rgb), 0.85);
   box-shadow: 0 0 0 3px rgba(var(--shot-accent-rgb), 0.18);
 }
-
-/* ---------------- 纯拉杆数值行 ---------------- */
-
-.shot-range,
-.shot-width-input {
-  -webkit-appearance: none;
-  appearance: none;
-  min-width: 0;
-  height: 20px;
-  margin: 0;
-  background: transparent;
-  cursor: pointer;
-}
-
-.shot-range {
-  width: 100%;
-  height: 6px;
-  border-radius: 999px;
-  background: linear-gradient(
-    90deg,
-    rgba(var(--shot-accent-rgb), 0.95) var(--pct, 50%),
-    rgba(255, 255, 255, 0.18) var(--pct, 50%)
-  );
-}
-
-.shot-width-input {
-  flex: 1;
-}
-
-.shot-range::-webkit-slider-runnable-track {
-  height: 6px;
-  border-radius: 999px;
-  background: transparent;
-}
-
-.shot-width-input::-webkit-slider-runnable-track {
-  height: 6px;
-  border-radius: 999px;
-  background: linear-gradient(90deg, var(--gold, rgba(var(--shot-accent-rgb), 0.95)), rgba(var(--shot-secondary-rgb), 0.85));
-  box-shadow:
-    inset 0 1px 2px rgba(10, 22, 42, 0.42),
-    inset 0 1px 0 rgba(255, 255, 255, 0.4);
-}
-
-.shot-range::-webkit-slider-thumb,
-.shot-width-input::-webkit-slider-thumb {
-  -webkit-appearance: none;
-  appearance: none;
-  width: 14px;
-  height: 14px;
-  margin-top: -4px;
-  border-radius: 50%;
-  border: 1px solid rgba(255, 255, 255, 0.95);
-  background: radial-gradient(circle at 35% 30%, #ffffff 0%, #eaf2ff 55%, #c9ddf7 100%);
-  box-shadow:
-    0 0 0 1px rgba(20, 43, 83, 0.28),
-    0 3px 8px -2px rgba(20, 43, 83, 0.55),
-    0 0 12px rgba(var(--shot-accent-rgb), 0.45);
-  cursor: grab;
-}
-
-.shot-range:focus-visible,
-.shot-width-input:focus-visible {
-  outline: none;
-}
-
-.shot-range:focus-visible::-webkit-slider-thumb,
-.shot-width-input:focus-visible::-webkit-slider-thumb {
-  box-shadow:
-    0 0 0 2px rgba(var(--shot-accent-rgb), 0.9),
-    0 0 14px rgba(var(--shot-accent-rgb), 0.55);
-}
-
-.shot-slider-row {
+.shot-slider-row
+{
   display: grid;
   grid-template-columns: minmax(58px, max-content) minmax(84px, 1fr) 62px auto;
   align-items: center;
@@ -798,14 +721,14 @@ html[data-theme="dark"] .shot-long-preview {
   color: var(--shot-text-soft);
   font-size: 11px;
 }
-
-.shot-slider-label {
+.shot-slider-label
+{
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-
-.shot-num-readout {
+.shot-num-readout
+{
   justify-self: end;
   min-width: 62px;
   text-align: right;
@@ -814,10 +737,10 @@ html[data-theme="dark"] .shot-long-preview {
   color: var(--shot-text);
   white-space: nowrap;
 }
-
 /* ---------------- 右键属性面板（替代底部设置栏 + 右上样式面板） ---------------- */
 
-.shot-ctx-panel {
+.shot-ctx-panel
+{
   position: fixed;
   z-index: 36;
   width: min(480px, calc(100vw - 16px));
@@ -832,9 +755,9 @@ html[data-theme="dark"] .shot-long-preview {
   scrollbar-width: thin;
   scrollbar-color: rgba(var(--accent-rgb), 0.45) transparent;
 }
-
 /* 属性区：独立滚动，滚轮/触摸不冒泡到画布 */
-.shot-ctx-body {
+.shot-ctx-body
+{
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
@@ -848,25 +771,25 @@ html[data-theme="dark"] .shot-long-preview {
   scrollbar-width: thin;
   scrollbar-color: rgba(var(--accent-rgb), 0.45) transparent;
 }
-
-.shot-ctx-body::-webkit-scrollbar {
+.shot-ctx-body::-webkit-scrollbar
+{
   width: 6px;
 }
-
-.shot-ctx-body::-webkit-scrollbar-track {
+.shot-ctx-body::-webkit-scrollbar-track
+{
   background: transparent;
 }
-
-.shot-ctx-body::-webkit-scrollbar-thumb {
+.shot-ctx-body::-webkit-scrollbar-thumb
+{
   background: rgba(var(--accent-rgb), 0.42);
   border-radius: 999px;
 }
-
-.shot-ctx-body::-webkit-scrollbar-thumb:hover {
+.shot-ctx-body::-webkit-scrollbar-thumb:hover
+{
   background: rgba(var(--accent-rgb), 0.65);
 }
-
-.shot-ctx-head {
+.shot-ctx-head
+{
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -877,13 +800,13 @@ html[data-theme="dark"] .shot-long-preview {
   font-size: 12px;
   letter-spacing: 0.2px;
 }
-
-.shot-ctx-head > span {
+.shot-ctx-head > span
+{
   color: var(--jade, var(--shot-accent));
   font-weight: 600;
 }
-
-.shot-ctx-delete {
+.shot-ctx-delete
+{
   height: 26px;
   padding: 0 12px;
   border: 1px solid rgba(var(--shot-secondary-rgb), 0.8);
@@ -894,14 +817,14 @@ html[data-theme="dark"] .shot-long-preview {
   cursor: pointer;
   transition: background 140ms ease, color 140ms ease;
 }
-
-.shot-ctx-delete:hover {
+.shot-ctx-delete:hover
+{
   background: rgba(var(--shot-secondary-rgb), 0.55);
   color: #142b53;
 }
-
 /* 面板内复用原有参数栏/样式栏，去掉它们自身的浮层外观 */
-.shot-ctx-panel .shot-bar-settings {
+.shot-ctx-panel .shot-bar-settings
+{
   flex-wrap: wrap;
   max-width: 100%;
   padding: 0;
@@ -913,8 +836,8 @@ html[data-theme="dark"] .shot-long-preview {
   -webkit-backdrop-filter: none;
   gap: 8px 12px;
 }
-
-.shot-ctx-panel .shot-style-panel {
+.shot-ctx-panel .shot-style-panel
+{
   position: static;
   width: 100%;
   max-height: none;
@@ -927,65 +850,65 @@ html[data-theme="dark"] .shot-long-preview {
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
 }
-
 /* ---------------- 文字模板 / 水印 / 字体 ---------------- */
 
-.shot-tpl-row {
+.shot-tpl-row
+{
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
 }
-
-.shot-tpl-btn {
+.shot-tpl-btn
+{
   height: 26px;
   padding: 0 10px;
   border-radius: 999px;
   font-size: 11px;
   cursor: pointer;
 }
-
-.shot-tpl-btn:hover {
+.shot-tpl-btn:hover
+{
   border-color: rgba(var(--shot-accent-rgb), 0.8);
   background: var(--shot-hover-bg);
   color: var(--shot-text);
 }
-
-.shot-wm-panel {
+.shot-wm-panel
+{
   display: flex;
   flex-direction: column;
   gap: 8px;
   padding-top: 4px;
 }
-
-.shot-wm-modes {
+.shot-wm-modes
+{
   display: flex;
   gap: 6px;
 }
-
 /* 平铺/单排：加大并固定为水印面板首行，与下方参数用细线分隔（设置里的默认模式决定初始态） */
-.shot-wm-panel .shot-wm-modes {
+.shot-wm-panel .shot-wm-modes
+{
   order: -1;
   gap: 8px;
   padding-bottom: 8px;
   border-bottom: 1px solid var(--shot-line);
 }
-
-.shot-wm-panel .shot-wm-modes .shot-mode-btn {
+.shot-wm-panel .shot-wm-modes .shot-mode-btn
+{
   flex: 1;
   height: 30px;
   font-size: 12.5px;
   font-weight: 600;
 }
-
-.shot-wm-text-row {
+.shot-wm-text-row
+{
   display: flex;
   align-items: center;
   gap: 8px;
   font-size: 11px;
   color: var(--shot-text-soft);
 }
-
-.shot-wm-text {
+.shot-wm-text
+{
   flex: 1;
   min-width: 0;
   height: 26px;
@@ -993,35 +916,35 @@ html[data-theme="dark"] .shot-long-preview {
   border-radius: 10px;
   font-size: 12px;
 }
-
-.shot-wm-colors {
+.shot-wm-colors
+{
   display: flex;
   align-items: center;
   gap: 6px;
 }
-
-.shot-wm-nums {
+.shot-wm-nums
+{
   display: flex;
   flex-direction: column;
   gap: 4px;
 }
-
-.shot-wm-hint {
+.shot-wm-hint
+{
   color: var(--shot-text-dim);
   font-size: 10px;
 }
-
 /* 水印资源下拉（沿用独立类，避免与已移除的字体面板耦合） */
-.shot-font-select {
+.shot-font-select
+{
   height: 28px;
   padding: 0 8px;
   border-radius: 10px;
   font-size: 12px;
 }
-
 /* ---------------- 样式面板 ---------------- */
 
-.shot-style-panel {
+.shot-style-panel
+{
   position: fixed;
   top: 64px;
   right: 12px;
@@ -1034,29 +957,29 @@ html[data-theme="dark"] .shot-long-preview {
   scrollbar-width: thin;
   scrollbar-color: rgba(255, 255, 255, 0.28) transparent;
 }
-
-.shot-style-panel::-webkit-scrollbar {
+.shot-style-panel::-webkit-scrollbar
+{
   width: 8px;
 }
-
-.shot-style-panel::-webkit-scrollbar-thumb {
+.shot-style-panel::-webkit-scrollbar-thumb
+{
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.26);
 }
-
-.shot-style-section {
+.shot-style-section
+{
   display: flex;
   flex-direction: column;
   gap: 4px;
   padding: 8px 0;
   border-top: 1px solid var(--shot-line);
 }
-
-.shot-style-section:first-child {
+.shot-style-section:first-child
+{
   border-top: none;
 }
-
-.shot-style-row {
+.shot-style-row
+{
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1065,12 +988,12 @@ html[data-theme="dark"] .shot-long-preview {
   color: var(--shot-text-soft);
   font-size: 11px;
 }
-
-.shot-style-row.disabled {
+.shot-style-row.disabled
+{
   opacity: 0.45;
 }
-
-.shot-style-row input[type="color"] {
+.shot-style-row input[type="color"]
+{
   width: 34px;
   height: 22px;
   padding: 0;
@@ -1079,83 +1002,79 @@ html[data-theme="dark"] .shot-long-preview {
   background: transparent;
   cursor: pointer;
 }
-
-.shot-style-row input[type="checkbox"] {
+.shot-style-row input[type="checkbox"]
+{
   width: 16px;
   height: 16px;
   margin: 0;
   accent-color: var(--accent, var(--shot-accent));
   cursor: pointer;
 }
-
-.shot-style-panel .shot-num-input {
-  width: 64px;
-}
-
-.shot-style-row em {
+.shot-style-row em
+{
   color: var(--shot-text-dim);
   font-style: normal;
   font-size: 10px;
 }
-
-.shot-style-preview {
+.shot-style-preview
+{
   display: flex;
   align-items: center;
   min-width: 56px;
   padding-left: 10px;
   border-left: 1px solid var(--shot-line);
 }
-
-.shot-style-preview span {
+.shot-style-preview span
+{
   display: block;
   width: 100%;
   border-radius: 999px;
 }
-
 /* ---------------- 锚点光标（用 !important 穿透 ReactCrop） ---------------- */
 
 .shot-root[data-cursor="move"],
-.shot-root[data-cursor="move"] * {
+.shot-root[data-cursor="move"] *
+{
   cursor: move !important;
 }
-
 .shot-root[data-cursor="nwse-resize"],
-.shot-root[data-cursor="nwse-resize"] * {
+.shot-root[data-cursor="nwse-resize"] *
+{
   cursor: nwse-resize !important;
 }
-
 .shot-root[data-cursor="nesw-resize"],
-.shot-root[data-cursor="nesw-resize"] * {
+.shot-root[data-cursor="nesw-resize"] *
+{
   cursor: nesw-resize !important;
 }
-
 .shot-root[data-cursor="ew-resize"],
-.shot-root[data-cursor="ew-resize"] * {
+.shot-root[data-cursor="ew-resize"] *
+{
   cursor: ew-resize !important;
 }
-
 .shot-root[data-cursor="ns-resize"],
-.shot-root[data-cursor="ns-resize"] * {
+.shot-root[data-cursor="ns-resize"] *
+{
   cursor: ns-resize !important;
 }
-
 /* ---------------- 加载 / 错误 ---------------- */
 
-.shot-loading {
+.shot-loading
+{
   position: fixed;
   inset: 0;
   display: grid;
   place-items: center;
 }
-
-.shot-loading .spinner {
+.shot-loading .spinner
+{
   width: 22px;
   height: 22px;
   border-color: rgba(var(--shot-accent-rgb), 0.9);
   border-top-color: transparent;
 }
-
-.shot-busy {
+.shot-busy
+{
   position: fixed;
   inset: 0;
   z-index: 40;
@@ -1165,15 +1084,15 @@ html[data-theme="dark"] .shot-long-preview {
   backdrop-filter: blur(var(--shot-glass-blur, 22px)) saturate(var(--shot-saturate, 1.55));
   -webkit-backdrop-filter: blur(var(--shot-glass-blur, 22px)) saturate(var(--shot-saturate, 1.55));
 }
-
-.shot-busy .spinner {
+.shot-busy .spinner
+{
   width: 26px;
   height: 26px;
   border-color: rgba(var(--shot-accent-rgb), 0.9);
   border-top-color: transparent;
 }
-
-.shot-error {
+.shot-error
+{
   position: fixed;
   left: 50%;
   top: 56px;
@@ -1194,36 +1113,41 @@ html[data-theme="dark"] .shot-long-preview {
   color: var(--shot-text);
   font-size: 12px;
 }
-
 /* 标注面板文字完整可见：不省略、可换行、超屏内部滚动 */
-.shot-ctx-panel {
+.shot-ctx-panel
+{
   width: min(480px, calc(100vw - 16px));
   max-height: calc(100dvh - 16px);
 }
-.shot-style-panel {
+.shot-style-panel
+{
   width: min(380px, calc(100vw - 16px));
   max-height: calc(100dvh - 80px);
 }
 .shot-ctx-panel,
-.shot-ctx-panel * {
+.shot-ctx-panel *
+{
   white-space: normal;
 }
 .shot-ctx-panel button,
-.shot-ctx-panel .shot-num-input,
-.shot-ctx-panel .shot-style-unit {
+.shot-ctx-panel .shot-style-unit
+{
   white-space: nowrap;
 }
 .shot-ctx-panel .shot-style-row,
-.shot-ctx-panel .shot-slider-row {
+.shot-ctx-panel .shot-slider-row
+{
   flex-wrap: wrap;
   align-items: flex-start;
 }
-.shot-ctx-panel .shot-slider-row {
+.shot-ctx-panel .shot-slider-row
+{
   grid-template-columns: minmax(52px, max-content) minmax(60px, 1fr) 58px;
   gap: 6px;
 }
 .shot-ctx-panel .shot-style-row > span:first-child,
-.shot-ctx-panel .shot-slider-label {
+.shot-ctx-panel .shot-slider-label
+{
   flex: 1 1 140px;
   min-width: 0;
   white-space: normal;
@@ -1231,15 +1155,18 @@ html[data-theme="dark"] .shot-long-preview {
   text-overflow: clip;
   line-height: 1.35;
 }
-.shot-ctx-panel .shot-style-row em {
+.shot-ctx-panel .shot-style-row em
+{
   white-space: nowrap;
 }
 /* 右键标注面板：外层限高、标题固定、属性区独立滚动（属性区见 .shot-ctx-body） */
-.shot-ctx-panel {
+.shot-ctx-panel
+{
   max-height: calc(100dvh - 16px);
   overflow: hidden;
 }
-.shot-ctx-head {
+.shot-ctx-head
+{
   flex: 0 0 auto;
   position: sticky;
   top: 0;
@@ -1247,30 +1174,35 @@ html[data-theme="dark"] .shot-long-preview {
   /* 面板本身已是玻璃：标题栏不再叠第二层（禁止玻璃叠玻璃），靠分割线区分 */
   background: transparent;
 }
-.shot-ctx-body {
+.shot-ctx-body
+{
   scrollbar-width: thin;
   scrollbar-color: rgba(var(--accent-rgb), 0.5) transparent;
 }
-.shot-ctx-body::-webkit-scrollbar { width: 6px; }
-.shot-ctx-body::-webkit-scrollbar-track { background: transparent; }
-.shot-ctx-body::-webkit-scrollbar-thumb { background: rgba(var(--accent-rgb), .42); border-radius: 999px; }
-.shot-ctx-body::-webkit-scrollbar-thumb:hover { background: rgba(var(--accent-rgb), .65); }
-
-
+.shot-ctx-body::-webkit-scrollbar
+{ width: 6px; }
+.shot-ctx-body::-webkit-scrollbar-track
+{ background: transparent; }
+.shot-ctx-body::-webkit-scrollbar-thumb
+{ background: rgba(var(--accent-rgb), .42); border-radius: 999px; }
+.shot-ctx-body::-webkit-scrollbar-thumb:hover
+{ background: rgba(var(--accent-rgb), .65); }
 /* 右键属性面板打开时必须让工具栏按钮仍可点击（面板在 DOM 里位于工具栏之后，
    默认会盖住“马赛克/贴图/确认”等右侧按钮）；这里把工具栏抬到面板之上。 */
-.shot-bar-wrap .shot-toolbar {
+.shot-bar-wrap .shot-toolbar
+{
   position: relative;
   z-index: 41;
 }
-.shot-bar-wrap .shot-bar-settings {
+.shot-bar-wrap .shot-bar-settings
+{
   position: relative;
   z-index: 40;
 }
-.shot-bar-wrap .shot-ctx-panel {
+.shot-bar-wrap .shot-ctx-panel
+{
   z-index: 39;
 }
-
 /* =========================================================
    R4 属性面板排版重排 + R7 面板拖动（2026-11-19）
    - 固定标签列，行高统一，控件右侧对齐
@@ -1278,38 +1210,40 @@ html[data-theme="dark"] .shot-long-preview {
    - 面板可拖动：头部为拖拽区（grip 图标提示）
    ========================================================= */
 
-.shot-ctx-panel {
+.shot-ctx-panel
+{
   width: min(320px, calc(100vw - 16px));
   padding: 10px 12px;
   gap: 8px;
 }
-
-.shot-style-panel {
+.shot-style-panel
+{
   width: min(300px, calc(100vw - 16px));
   max-height: min(72vh, calc(100dvh - 96px));
   overflow-y: auto;
   padding: 10px 12px;
   gap: 6px;
 }
-
 /* 拖拽区 */
-.shot-drag-handle {
+.shot-drag-handle
+{
   cursor: grab;
   user-select: none;
   -webkit-user-select: none;
   touch-action: none;
   padding: 2px 2px 8px;
 }
-.shot-drag-handle:active {
+.shot-drag-handle:active
+{
   cursor: grabbing;
 }
-
-.shot-ctx-head {
+.shot-ctx-head
+{
   justify-content: flex-start;
   gap: 6px;
 }
-
-.shot-grip {
+.shot-grip
+{
   flex: none;
   width: 14px;
   height: 14px;
@@ -1321,8 +1255,8 @@ html[data-theme="dark"] .shot-long-preview {
   background-size: 5px 5px;
   background-position: 1px 1px;
 }
-
-.shot-ctx-title {
+.shot-ctx-title
+{
   flex: 1 1 auto;
   min-width: 0;
   color: var(--jade, var(--shot-accent));
@@ -1332,24 +1266,24 @@ html[data-theme="dark"] .shot-long-preview {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-
-.shot-ctx-delete {
+.shot-ctx-delete
+{
   margin-left: auto;
   flex: none;
 }
-
 /* 固定标签列：不再用 flex-grow 撑开导致右侧控件跳位 */
 .shot-ctx-panel .shot-style-row,
-.shot-style-panel .shot-style-row {
+.shot-style-panel .shot-style-row
+{
   display: flex;
   align-items: center;
   gap: 10px;
   min-height: 30px;
   flex-wrap: nowrap;
 }
-
 .shot-ctx-panel .shot-style-row > span:first-child,
-.shot-style-panel .shot-style-row > span:first-child {
+.shot-style-panel .shot-style-row > span:first-child
+{
   flex: 0 0 78px;
   width: 78px;
   min-width: 0;
@@ -1357,80 +1291,75 @@ html[data-theme="dark"] .shot-long-preview {
   white-space: normal;
   overflow-wrap: anywhere;
 }
-
 .shot-ctx-panel .shot-style-row.is-long > span:first-child,
-.shot-style-panel .shot-style-row.is-long > span:first-child {
+.shot-style-panel .shot-style-row.is-long > span:first-child
+{
   flex-basis: 92px;
   width: 92px;
 }
-
 .shot-ctx-panel .shot-style-row em,
-.shot-style-panel .shot-style-row em {
+.shot-style-panel .shot-style-row em
+{
   margin-left: 2px;
 }
-
-/* 控件尺寸统一 */
-.shot-num-input {
-  width: 64px;
-  height: 26px;
-  border-radius: var(--ds-radius-control);
-}
-
-.shot-mode-btn {
+.shot-mode-btn
+{
   height: 28px;
 }
-
-.shot-wm-modes .shot-mode-btn {
+.shot-wm-modes .shot-mode-btn
+{
   flex: 1;
   height: 30px;
 }
-
-.shot-swatch {
+.shot-swatch
+{
   width: 22px;
   height: 22px;
 }
-
-.shot-color-input {
+.shot-color-input
+{
   width: 26px;
   height: 26px;
   border-radius: var(--ds-radius-control);
 }
-
-.shot-tpl-btn {
+.shot-tpl-btn
+{
   height: 28px;
   padding: 0 11px;
 }
-
 /* 分组之间统一呼吸感 */
-.shot-style-section {
+.shot-style-section
+{
   gap: 8px;
   padding: 10px 0;
 }
-
-.shot-style-section:first-child {
+.shot-style-section:first-child
+{
   border-top: 0;
   padding-top: 2px;
 }
-
-.shot-wm-panel {
+.shot-wm-panel
+{
   gap: 10px;
 }
-
 /* ===== 水印图层条（多层水印） ===== */
-.shot-wm-layers {
+.shot-wm-layers
+{
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
   padding: 0 0 2px;
 }
-.shot-wm-layer-chips {
+.shot-wm-layer-chips
+{
   display: flex;
   align-items: center;
   gap: 6px;
   flex-wrap: wrap;
 }
-.shot-wm-layer {
+.shot-wm-layer
+{
   width: 24px;
   height: 24px;
   border-radius: var(--ds-radius-control);
@@ -1442,12 +1371,14 @@ html[data-theme="dark"] .shot-long-preview {
   cursor: pointer;
   transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
 }
-.shot-wm-layer.active {
+.shot-wm-layer.active
+{
   background: var(--shot-accent);
   border-color: var(--shot-accent);
   color: #fff;
 }
-.shot-wm-add {
+.shot-wm-add
+{
   width: 24px;
   height: 24px;
   border-radius: var(--ds-radius-control);
@@ -1459,11 +1390,13 @@ html[data-theme="dark"] .shot-long-preview {
   cursor: pointer;
   transition: color 120ms ease, border-color 120ms ease;
 }
-.shot-wm-add:hover {
+.shot-wm-add:hover
+{
   color: var(--shot-text);
   border-color: var(--shot-accent);
 }
-.shot-wm-del {
+.shot-wm-del
+{
   height: 24px;
   padding: 0 10px;
   border-radius: var(--ds-radius-control);
@@ -1473,11 +1406,11 @@ html[data-theme="dark"] .shot-long-preview {
   font-size: 11px;
   cursor: pointer;
 }
-.shot-wm-del:hover {
+.shot-wm-del:hover
+{
   color: var(--shot-danger, #e05a6a);
   border-color: var(--shot-danger, #e05a6a);
 }
-
 /* =========================================================
    右键设置面板文字可读性（2026-11-24）
    只提高文字自身的对比度与字号，不加深面板底色、不改 backdrop-filter，
@@ -1485,13 +1418,15 @@ html[data-theme="dark"] .shot-long-preview {
    ========================================================= */
 .shot-ctx-panel,
 .shot-ctx-panel .shot-style-panel,
-.shot-bar-wrap .shot-bar-settings {
+.shot-bar-wrap .shot-bar-settings
+{
   --shot-text-soft: rgba(234, 242, 255, 0.95);
   --shot-text-dim: rgba(234, 242, 255, 0.85);
 }
 html[data-theme="light"] .shot-ctx-panel,
 html[data-theme="light"] .shot-ctx-panel .shot-style-panel,
-html[data-theme="light"] .shot-bar-wrap .shot-bar-settings {
+html[data-theme="light"] .shot-bar-wrap .shot-bar-settings
+{
   --shot-text-soft: rgba(20, 43, 83, 0.95);
   --shot-text-dim: rgba(20, 43, 83, 0.85);
 }
@@ -1502,34 +1437,38 @@ html[data-theme="light"] .shot-bar-wrap .shot-bar-settings {
 .shot-ctx-panel .shot-style-unit,
 .shot-ctx-panel .shot-style-row em,
 .shot-ctx-panel .shot-mode-btn,
-.shot-ctx-panel .shot-num-input,
 .shot-ctx-panel .shot-wm-text,
 .shot-ctx-panel .shot-wm-text-row,
 .shot-ctx-panel .shot-font-select,
 .shot-ctx-panel .shot-ctx-label,
-.shot-ctx-panel .shot-tpl-btn {
+.shot-ctx-panel .shot-tpl-btn
+{
   font-size: 12px;
   font-weight: 500;
 }
-.shot-ctx-panel .shot-style-row.disabled {
+.shot-ctx-panel .shot-style-row.disabled
+{
   opacity: 0.72;
 }
-.shot-ctx-panel .shot-wm-hint {
+.shot-ctx-panel .shot-wm-hint
+{
   color: var(--shot-text-soft);
   font-size: 11px;
 }
 .shot-ctx-panel .shot-style-unit,
-.shot-ctx-panel .shot-style-row em {
+.shot-ctx-panel .shot-style-row em
+{
   color: var(--shot-text-soft);
 }
-.shot-ctx-title {
+.shot-ctx-title
+{
   color: var(--shot-text);
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
 }
-html[data-theme="light"] .shot-ctx-title {
+html[data-theme="light"] .shot-ctx-title
+{
   text-shadow: 0 1px 1px rgba(255, 255, 255, 0.75);
 }
-
 /* =========================================================
    右键设置面板布局重构（2026-11-24 第十九轮）
    收口前面散落多处的 .shot-ctx-panel / .shot-bar-settings /
@@ -1539,7 +1478,8 @@ html[data-theme="light"] .shot-ctx-title {
    ========================================================= */
 
 /* 面板外层：宽度/高度/间距只在这里最终定稿 */
-.shot-ctx-panel {
+.shot-ctx-panel
+{
   width: 340px;
   max-width: calc(100vw - 16px);
   max-height: calc(100dvh - 16px);
@@ -1549,9 +1489,9 @@ html[data-theme="light"] .shot-ctx-title {
   display: flex;
   flex-direction: column;
 }
-
 /* 标题栏：可拖拽，固定不随属性区滚动 */
-.shot-ctx-head {
+.shot-ctx-head
+{
   flex: 0 0 auto;
   display: flex;
   align-items: center;
@@ -1560,9 +1500,9 @@ html[data-theme="light"] .shot-ctx-title {
   margin-bottom: 10px;
   border-bottom: 1px solid var(--shot-line);
 }
-
 /* 属性区：唯一滚动容器 */
-.shot-ctx-body {
+.shot-ctx-body
+{
   flex: 1 1 auto;
   min-height: 0;
   display: flex;
@@ -1573,9 +1513,9 @@ html[data-theme="light"] .shot-ctx-title {
   overscroll-behavior: contain;
   padding-right: 2px;
 }
-
 /* 分区标题（样式区等）：与主标题同款下划线，弱化字号 */
-.shot-ctx-subhead {
+.shot-ctx-subhead
+{
   flex: 0 0 auto;
   padding: 2px 2px 6px;
   margin-bottom: 2px;
@@ -1585,9 +1525,9 @@ html[data-theme="light"] .shot-ctx-title {
   font-weight: 600;
   white-space: nowrap;
 }
-
 /* 基础参数区：字段行纵向排列，行距统一 */
-.shot-ctx-fields {
+.shot-ctx-fields
+{
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -1599,68 +1539,63 @@ html[data-theme="light"] .shot-ctx-title {
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
 }
-
 /* 字段行：左标签固定 76px，右控件占满剩余宽度并右对齐 */
-.shot-ctx-field {
+.shot-ctx-field
+{
   display: grid;
   grid-template-columns: 76px minmax(0, 1fr);
   align-items: center;
   gap: 10px;
   min-height: 30px;
 }
-.shot-ctx-label {
+.shot-ctx-label
+{
   flex: none;
   color: var(--shot-text-soft);
   font-size: 12px;
   line-height: 1.35;
   white-space: nowrap;
 }
-.shot-ctx-control {
+.shot-ctx-control
+{
   display: flex;
   align-items: center;
   justify-content: flex-end;
   gap: 8px;
   min-width: 0;
 }
-
 /* 色板行：色板左对齐铺开，颜色输入框收尾 */
-.shot-ctx-swatches {
+.shot-ctx-swatches
+{
   justify-content: flex-start;
   flex-wrap: wrap;
   gap: 6px;
 }
-
 /* 数字行：滑块占满，数字框/单位/预览固定靠右 */
-.shot-ctx-numrow {
+.shot-ctx-numrow
+{
   justify-content: flex-start;
   gap: 8px;
-}
-.shot-ctx-numrow .shot-width-input {
-  flex: 1 1 auto;
-  min-width: 60px;
-  width: auto;
-}
-.shot-ctx-numrow .shot-num-input {
-  flex: 0 0 60px;
-  width: 60px;
 }
 .shot-ctx-numrow .shot-style-unit,
-.shot-ctx-numrow .shot-style-preview {
+.shot-ctx-numrow .shot-style-preview
+{
   flex: 0 0 auto;
 }
-
 /* 模式切换行：两个按钮等宽 */
-.shot-ctx-modes {
+.shot-ctx-modes
+{
   justify-content: flex-start;
   gap: 8px;
 }
-.shot-ctx-modes .shot-mode-btn {
+.shot-ctx-modes .shot-mode-btn
+{
   flex: 1 1 0;
   min-width: 0;
 }
-
 /* 样式展开/收起按钮 */
-.shot-style-toggle {
+.shot-style-toggle
+{
   height: 26px;
   padding: 0 12px;
   border: 1px solid var(--shot-edge);
@@ -1672,20 +1607,20 @@ html[data-theme="light"] .shot-ctx-title {
   transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
 }
 .shot-style-toggle:hover,
-.shot-style-toggle.active {
+.shot-style-toggle.active
+{
   border-color: var(--shot-accent);
   background: var(--shot-hover-bg);
   color: var(--shot-text);
 }
-
 /* 样式区：作为属性区内的一个分区，不再独立浮层 */
-.shot-style-section-wrap {
+.shot-style-section-wrap
+{
   display: flex;
   flex-direction: column;
   gap: 8px;
   padding-top: 2px;
 }
-
 /* =========================================================
    右键面板 · 视觉定稿（2026-11-24 第二十轮 / 像素君重构）
    覆盖前面散落的重复定义。仅调整布局与对比度，
@@ -1693,7 +1628,8 @@ html[data-theme="light"] .shot-ctx-title {
    ========================================================= */
 
 /* ---- 固定 7 色板：白色加深色描边，选中态=外圈 + 内勾 ---- */
-.shot-swatch {
+.shot-swatch
+{
   width: 20px;
   height: 20px;
   flex: 0 0 auto;
@@ -1702,17 +1638,21 @@ html[data-theme="light"] .shot-ctx-title {
   background-clip: padding-box;
   position: relative;
 }
-.shot-swatch-light {
+.shot-swatch-light
+{
   border-color: rgba(20, 43, 83, 0.55);
 }
-.shot-swatch:hover {
+.shot-swatch:hover
+{
   transform: scale(1.08);
 }
-.shot-swatch.active {
+.shot-swatch.active
+{
   border-color: transparent;
   box-shadow: 0 0 0 2px var(--shot-glass, rgba(10, 20, 38, 0.26)), 0 0 0 4px var(--shot-accent);
 }
-.shot-swatch.active::after {
+.shot-swatch.active::after
+{
   content: "";
   position: absolute;
   left: 5px;
@@ -1724,29 +1664,31 @@ html[data-theme="light"] .shot-ctx-title {
   transform: rotate(45deg);
   filter: drop-shadow(0 0 1px rgba(0, 0, 0, 0.75));
 }
-
 /* 面板内色板单行铺开，不换行 */
-.shot-ctx-swatches {
+.shot-ctx-swatches
+{
   flex-wrap: nowrap;
   gap: 7px;
 }
-
 /* ---- 字段行：标签列收窄到 52px，控件统一左对齐 ---- */
-.shot-ctx-field {
+.shot-ctx-field
+{
   grid-template-columns: 52px minmax(0, 1fr);
   gap: 8px;
 }
-.shot-ctx-control {
+.shot-ctx-control
+{
   justify-content: flex-start;
 }
-
 /* ---- 文字预设：5 项紧凑一行，选中态用主题色填充 ---- */
-.shot-tpl-row {
+.shot-tpl-row
+{
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
 }
-.shot-ctx-panel .shot-tpl-btn {
+.shot-ctx-panel .shot-tpl-btn
+{
   flex: 0 0 auto;
   height: 26px;
   padding: 0 10px;
@@ -1755,24 +1697,27 @@ html[data-theme="light"] .shot-ctx-title {
   font-weight: 500;
 }
 .shot-ctx-panel .shot-tpl-btn.active,
-.shot-tpl-btn.active {
+.shot-tpl-btn.active
+{
   border-color: var(--shot-accent);
   background: var(--shot-active-bg);
   color: var(--shot-text);
 }
-
 /* ---- 详细样式：4 张紧凑卡片，标题行开关 + 两列参数网格 ---- */
-.shot-style-card {
+.shot-style-card
+{
   border: 0.5px solid var(--shot-line);
   border-radius: var(--ds-radius-control);
   padding: 9px 11px;
   background: var(--shot-field-bg);
 }
-.shot-style-card.on {
+.shot-style-card.on
+{
   background: rgba(var(--shot-accent-rgb, 91, 141, 239), 0.07);
   border-color: rgba(var(--shot-accent-rgb, 91, 141, 239), 0.32);
 }
-.shot-style-card-head {
+.shot-style-card-head
+{
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1782,7 +1727,8 @@ html[data-theme="light"] .shot-ctx-title {
   font-size: 12px;
   font-weight: 600;
 }
-.shot-style-card-grid {
+.shot-style-card-grid
+{
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px 10px;
@@ -1790,7 +1736,8 @@ html[data-theme="light"] .shot-ctx-title {
   padding-top: 9px;
   border-top: 1px solid var(--shot-line);
 }
-.shot-mini-item {
+.shot-mini-item
+{
   display: flex;
   align-items: center;
   gap: 6px;
@@ -1799,36 +1746,33 @@ html[data-theme="light"] .shot-ctx-title {
   color: var(--shot-text-soft);
 }
 /* 带拉杆的数值项改为一格上下两行：标签一行，拉杆 + 输入框一行 */
-.shot-mini-item:has(.shot-mini-row) {
+.shot-mini-item:has(.shot-mini-row)
+{
   flex-direction: column;
   align-items: stretch;
   gap: 3px;
 }
-.shot-mini-item .shot-mini-label {
+.shot-mini-item .shot-mini-label
+{
   flex: 0 0 auto;
   white-space: nowrap;
   font-size: 11px;
   color: var(--shot-text-soft);
 }
-.shot-mini-item .shot-mini-row {
+.shot-mini-item .shot-mini-row
+{
   display: flex;
   align-items: center;
   gap: 6px;
   min-width: 0;
 }
-.shot-mini-item .shot-mini-row .shot-range {
-  flex: 1 1 auto;
-  min-width: 44px;
-}
-.shot-mini-item .shot-mini-row .shot-num-input {
-  flex: 0 0 auto;
-  width: 48px;
-}
-.shot-mini-item > span {
+.shot-mini-item > span
+{
   flex: 0 0 auto;
   white-space: nowrap;
 }
-.shot-mini-item input[type="color"] {
+.shot-mini-item input[type="color"]
+{
   flex: 1 1 auto;
   min-width: 0;
   height: 24px;
@@ -1838,27 +1782,16 @@ html[data-theme="light"] .shot-ctx-title {
   background: transparent;
   cursor: pointer;
 }
-.shot-mini-item .shot-num-input {
-  flex: 1 1 auto;
-  min-width: 0;
-  width: auto;
-  height: 24px;
-  padding: 0 6px;
-  border: 1px solid var(--shot-field-border);
-  border-radius: var(--ds-radius-control);
-  background: var(--shot-field-bg);
-  color: var(--shot-text);
-  font-size: 11px;
-  text-align: center;
-}
-.shot-mini-item .shot-style-unit {
+.shot-mini-item .shot-style-unit
+{
   flex: 0 0 auto;
   font-size: 11px;
   font-style: normal;
   color: var(--shot-text-soft);
 }
 /* 迷你开关 */
-.shot-mini-switch {
+.shot-mini-switch
+{
   flex: 0 0 auto;
   width: 32px;
   height: 18px;
@@ -1870,7 +1803,8 @@ html[data-theme="light"] .shot-ctx-title {
   position: relative;
   transition: background 140ms ease, border-color 140ms ease;
 }
-.shot-mini-switch i {
+.shot-mini-switch i
+{
   position: absolute;
   top: 2px;
   left: 2px;
@@ -1880,41 +1814,47 @@ html[data-theme="light"] .shot-ctx-title {
   background: var(--shot-text-soft);
   transition: transform 140ms ease, background 140ms ease;
 }
-.shot-mini-switch.on {
+.shot-mini-switch.on
+{
   background: rgba(var(--shot-accent-rgb, 91, 141, 239), 0.9);
   border-color: transparent;
 }
-.shot-mini-switch.on i {
+.shot-mini-switch.on i
+{
   transform: translateX(14px);
   background: #fff;
 }
-
 /* =========================================================
    截图窗口实色材质收口（2026-11-24）：去玻璃，亮/暗两套。
    覆盖本文件顶部 html[data-window="shot"] 与 .shot-root 的玻璃配方。
    ========================================================= */
 /* 实色收口：把窗口级 --ds-radius-* 重映射为截图窗的紧凑档位（面板 10 / 控件 8）。
    shot.css 懒加载晚于 glass-system.css，此处覆盖其 24/24/12 默认值。 */
-html[data-window="shot"] {
+html[data-window="shot"]
+{
   --shot-glass-blur: 0px;
   --shot-saturate: 1;
   --ds-radius-panel: 10px;
   --ds-radius-nav: 10px;
   --ds-radius-control: 8px;
 }
-html[data-theme="light"][data-window="shot"] {
+html[data-theme="light"][data-window="shot"]
+{
   --shot-glass: #FFFFFF;
   --shot-edge: #D8DEE7;
 }
-html[data-theme="dark"][data-window="shot"] {
+html[data-theme="dark"][data-window="shot"]
+{
   --shot-glass: #242A35;
   --shot-edge: #3A4351;
 }
-.shot-root {
+.shot-root
+{
   --shot-glass-blur: 0px;
   --shot-saturate: 1;
 }
-html[data-theme="light"] .shot-root {
+html[data-theme="light"] .shot-root
+{
   --shot-glass: #FFFFFF;
   --shot-edge: #D8DEE7;
   --shot-line: #E2E7EE;
@@ -1925,7 +1865,8 @@ html[data-theme="light"] .shot-root {
   --shot-edge-outer: #D8DEE7;
   --shot-shadow: none;
 }
-html[data-theme="dark"] .shot-root {
+html[data-theme="dark"] .shot-root
+{
   --shot-glass: #242A35;
   --shot-edge: #3A4351;
   --shot-line: #333B48;
@@ -1940,25 +1881,45 @@ html[data-theme="dark"] .shot-root {
 .shot-toolbar,
 .shot-bar-settings,
 .shot-ctx-panel,
-.shot-style-panel {
+.shot-style-panel
+{
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
   box-shadow: none !important;
   background-image: none !important;
 }
-
 /* ---- 水印面板「资源」标签折字修复（2026-12-02） ----
    截图面板宽 320px，下拉触发器占满整行会挤压标签：标签固定列宽、不换行、不压缩。
-   特异性高于前面的 `.shot-ctx-panel * { white-space: normal }`。 */
+   特异性高于前面的 `.shot-ctx-panel *
+{ white-space: normal }
+`。 */
 .shot-ctx-panel .shot-wm-text-row > span,
-.shot-wm-text-row > span {
+.shot-wm-text-row > span
+{
   flex: 0 0 auto;
   min-width: 46px;
   white-space: nowrap;
   overflow-wrap: normal;
   word-break: keep-all;
 }
-.shot-ctx-panel .shot-wm-text-row .shot-font-select {
+.shot-ctx-panel .shot-wm-text-row .shot-font-select
+{
   flex: 1 1 auto;
   min-width: 0;
+}
+
+/* 数值行统一走共享 AnnotRangeInput（components/annotation/annot-ui.tsx） */
+.shot-slider-row .an-range,
+.shot-mini-item .shot-mini-row .an-range,
+.shot-ctx-numrow .an-range {
+  flex: 1 1 auto;
+  min-width: 44px;
+}
+.shot-ctx-numrow .an-num {
+  flex: 0 0 60px;
+}
+.shot-ctx-panel .an-num,
+.shot-ctx-panel .an-unit {
+  font-size: 12px;
+  font-weight: 500;
 }

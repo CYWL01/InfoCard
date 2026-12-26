@@ -434,7 +434,7 @@ Node 下限同时写在 `package.json` 的 `engines` 里（`npm` 会在不满足
 1. **程序目录下的 `data\`**（默认）：`db\infocard.db`、`index\`、`images\`（含 `images\watermarks`）、`clips\`、`editor\`、`pin\`、`stash\`、`wallpapers\`（含 `wallpapers\gallery`、索引 `gallery-index.json` 与一次性标记 `.gallery-migrated`、`.gallery-seeded`）、`brand-icons\`、`cache\`、`logs\`、`models\textai\`（模型面板下载的 GGUF，可能数 GB～十几 GB）、`settings.json`、`glossary.txt`、`custom-root.txt`（自定义数据目录指针，只有改过目录才有）、迁移标记 `.migrated`、`local\InfoCardWebView`（WebView2 profile）。另外 `tauri.conf.json` 的 `assetProtocol.scope` 仍放行 `$APPDATA/com.infocard.desktop/**` 与 `$APPCACHE/**`，只为读取与清理早期版本残留，运行时不会写入这些位置。
 2. 设置里指定的自定义绝对路径，记录在 `data\custom-root.txt`，重启生效。正式版重启后只会尝试把安装目录旧 `data\` 里的 `db`（复制）、`images`（复制）、`clips` 与 `editor`（移动）迁移到新目录；`settings.json`、`glossary.txt`、`stash\` 附件、`models\textai\`、壁纸与水印资源等**不会自动迁移**，需要时请手动复制。切换前建议先备份旧目录。
 
-数据根里自带两份程序生成的说明（`说明.txt`、`说明.html`，同一份清单渲染两种格式，只读）：逐个列出 `db\`、`index\`、`images\`、`local\` 等每个子目录是什么、能不能删。每次启动按当前版本重写（内容没变就跳过），手改会被覆盖。应用内「设置 → 关于 → 数据目录」可直接在资源管理器打开该目录。
+数据根里自带两份程序生成的说明（`说明.txt`、`说明.html`，同一份清单渲染两种格式，只读）：逐个列出 `db\`、`index\`、`images\`、`local\` 等每个子目录是什么、能不能删。每次启动按当前版本重写（内容没变就跳过），手改会被覆盖。应用内「设置 → 关于 → 打开数据目录」可直接在资源管理器打开该目录，「数据目录说明」按钮则直接打开其中那份 `说明.html`（缺失时退回 `说明.txt`）。
 
 - 仅支持 Windows，未对 4K 以上分辨率做专项验证。
 - 长截图依赖滚动内容的重叠特征，动画/全屏视频场景可能拼接失败。

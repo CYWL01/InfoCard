@@ -45,6 +45,12 @@ ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   </React.StrictMode>
 );
 
+// 首帧渲染后拆掉 index.html 里的启动占位，避免它压在新界面上
+requestAnimationFrame(() => {
+  const splash = document.getElementById("boot-splash");
+  if (splash) splash.remove();
+});
+
 // 启动兜底：确保主窗在 Tauri IPC/托盘就绪后套用当前配色的窗口、托盘和快捷方式图标。
 try {
   const runIcon = (attempt: number) => {

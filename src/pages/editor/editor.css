@@ -149,8 +149,7 @@ html[data-window="main"] body {
   background: var(--surface-hover);
   color: var(--text-1);
 }
-.ee-win-btn.ee-win-close:hover {
-  background: color-mix(in srgb, var(--accent) 16%, transparent);
+.ee-win-btn.ee-win-close:hover {  background: color-mix(in srgb, var(--accent) 16%, transparent);
   color: var(--accent);
 }
 .ee-kind {
@@ -172,10 +171,20 @@ html[data-window="main"] body {
 }
 
 /* ---------- OCR 来源：复制 / 导出菜单 / 识别进度 ---------- */
+/* 置顶等开关的激活态：与主界面标题栏 `.icon-btn.active` 完全同一套观感
+   （浅主题色底 + 主题色字，不是实心强调块，也不是另造一枚徽标） */
 .ee-win-btn.on {
-  background: color-mix(in srgb, var(--accent) 16%, transparent);
-  color: var(--accent);
+  background: var(--active-bg, color-mix(in srgb, var(--accent) 22%, transparent));
+  color: var(--active-fg, var(--accent));
+  box-shadow: none;
 }
+.ee-win-btn.on:hover {
+  background: var(--active-bg, color-mix(in srgb, var(--accent) 22%, transparent));
+  color: var(--active-fg, var(--accent));
+  filter: brightness(1.04);
+}
+/* 置顶态只用按钮本体表达（同主界面：开=实心图钉，关=带斜线图钉），
+   不再额外造「已置顶」徽标 —— 用户要求「参主界面的置顶按钮状态」 */
 .ee-export-wrap {
   position: relative;
 }
@@ -325,9 +334,13 @@ html[data-theme] .ee-export-menu {
 }
 .ee-table-tool-btn {
   flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   height: 22px;
   min-width: 30px;
   padding: 0 7px;
+  font-size: 12px;
   border: 1px solid transparent;
   border-radius: var(--ds-radius-control, 5px);
   background: transparent;
@@ -340,6 +353,12 @@ html[data-theme] .ee-export-menu {
 .ee-table-tool-btn.active { background: color-mix(in srgb, var(--accent) 20%, var(--surface)); color: var(--accent); }
 .ee-table-tool-btn:disabled { opacity: .45; cursor: default; }
 .ee-table-tool-btn + .ee-table-tool-btn { margin-left: 1px; }
+/* 表格行的「左/中/右」是纯文字按钮，和图标按钮混排时字重/字距对齐，避免看着比图标小一圈 */
+.ee-table-tool-btn:not(:has(svg)) {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: .5px;
+}
 
 /* ---------- 富文本格式工具栏 ---------- */
 .ee-toolbar-row {
@@ -428,10 +447,21 @@ html[data-theme] .ee-export-menu {
 }
 .ee-doc-blocks > div {
   position: relative;
-  padding-left: 3.4em;
+  /* 左内距按行号槽实宽算，不再写死 3.4em：缩放后行号变宽时内容会钻到行号底下 */
+  padding-left: calc(var(--ee-line-num-width, 2.4em) + 1.1em);
   counter-increment: ee-doc-ln;
   margin: 0 0 4px;
   min-height: 1.8em;
+}
+/* 列表的项目符号/序号默认画在内容框左侧，正好压到行号槽里——给列表留出自己的缩进，
+   并把标记收进内容框（inside），否则序号仍会横跨到行号列上 */
+.ee-doc-blocks > div > ol,
+.ee-doc-blocks > div > ul,
+.ee-doc-blocks ol,
+.ee-doc-blocks ul {
+  list-style-position: inside;
+  margin: 0;
+  padding-left: 2em;
 }
 .ee-doc-blocks > div::before {
   content: counter(ee-doc-ln);
@@ -543,6 +573,43 @@ html[data-show-line-numbers="false"] .ee-doc-blocks > div {
   margin: 0 5px;
   background: var(--border);
 }
+
+/* ---------- 列表样式小菜单（有序编号 / 无序符号） ---------- */
+.ee-list-btn-wrap { position: relative; display: inline-flex; align-items: center; }
+.ee-list-btn-wrap .ee-toolbar-btn { border-top-right-radius: 4px; border-bottom-right-radius: 4px; }
+.ee-list-btn-caret {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 14px; height: var(--ee-toolbtn-h, 28px);
+  padding: 0; border: 0; border-radius: var(--ds-radius-control);
+  background: transparent; color: var(--text-3);
+  font-size: 9px; line-height: 1; cursor: pointer;
+  transition: background-color var(--ds-dur-fast) var(--ease-out), color var(--ds-dur-fast) var(--ease-out);
+}
+.ee-list-btn-caret:hover:not(:disabled) { background: var(--surface-hover); color: var(--text-1); }
+.ee-list-btn-caret:disabled { opacity: .45; cursor: not-allowed; }
+/* 列表样式菜单：portal 到 body，固定定位 + 最高层级，浮在工具栏/正文之上，不再被 overflow 裁掉 */
+.ee-list-menu {
+  position: fixed; z-index: 2147483000;
+  min-width: 138px; padding: 5px;
+  display: flex; flex-direction: column; gap: 2px;
+  /* 底板必须**真正**不透明：--surface 本身是 rgba(…, .06~.6)，直接用它等于给菜单开了天窗，
+     下面正文照样透上来（用户批注「没改，还是半透明」）。这里先铺一层不透明的 --bg，
+     再叠一层极薄的 surface 提亮，任何主题下都不会透字。 */
+  background-color: var(--bg, #1b1b1b);
+  background-image: linear-gradient(
+    rgba(var(--surface-rgb, 255, 255, 255), 0.10),
+    rgba(var(--surface-rgb, 255, 255, 255), 0.10)
+  );
+  backdrop-filter: none;
+  border: 1px solid var(--border-strong, var(--border));
+  border-radius: var(--ds-radius-control); box-shadow: 0 14px 38px rgba(0, 0, 0, 0.26);
+  isolation: isolate;
+}
+.ee-list-menu button {
+  text-align: left; padding: 5px 8px; border: 0; border-radius: 6px;
+  background: transparent; color: var(--text-1); font-size: 12px; cursor: pointer;
+}
+.ee-list-menu button:hover { background: var(--surface-hover); }
 
 .ee-save {
   display: flex;
@@ -770,14 +837,30 @@ html[data-show-line-numbers="false"] .ee-doc-blocks > div {
 .ee-math-split { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .ee-math-split-col { min-width: 0; }
 .ee-math-split-label { font-size: 12px; color: #475569; font-weight: 600; margin-bottom: 5px; }
+/* 所见即所得：整块可点（公式铺满整列，点哪儿都在框内），宽度与右侧源码框完全对齐。
+   注意不要再给外层加内距——会和 math-field 自身 12/14 的内距叠加，框看着变窄。 */
+.ee-math-field-wrap {
+  display: block;
+  min-height: 92px;
+  padding: 0;
+  box-sizing: border-box;
+  cursor: text;
+}
+.ee-math-field-wrap math-field {
+  width: 100%;
+  min-height: 92px;
+}
 /* R10：MathLive 虚拟键盘层级提到遮罩(2000)之上，避免点键盘穿透关闭弹窗 */
 :root { --keyboard-zindex: 3000; }
 .ML__keyboard { z-index: 3000 !important; }
-/* R12：虚拟键盘根容器覆盖整屏但只应在底部按键区接收点击。
-   把非按键区域（toolbar/backdrop）设为穿透，保证键盘展开时仍能用鼠标点选公式位置。 */
-.ML__keyboard .MLK__toolbar,
+/* R12：虚拟键盘根容器覆盖整屏，只让真正要点的区域接收点击。
+   注意：分组标签（数字/字母/关系…）位于 .MLK__toolbar 里，
+   之前把整条 toolbar 设成 pointer-events:none，导致分组点不动——这里只放穿透外层背景，toolbar 与标签恢复可点。 */
 .ML__keyboard .MLK__backdrop,
 .ML__keyboard .MLK__resize-handle { pointer-events: none !important; }
+.ML__keyboard .MLK__toolbar,
+.ML__keyboard .MLK__tabs,
+.ML__keyboard .MLK__tab,
 .ML__keyboard .MLK__keycap,
 .ML__keyboard .MLK__key,
 .ML__keyboard .MLK__plate { pointer-events: auto !important; }
@@ -802,6 +885,11 @@ html[data-show-line-numbers="false"] .ee-doc-blocks > div {
 .ee-math-mode button.ee-math-source-toggle { margin-left: auto; background: #eff6ff; border-color: #bfdbfe; color: #1d4ed8; }
 .ee-math-templates { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
 .ee-math-templates button { padding: 4px 10px; font-size: 12px; background: #f1f5f9; }
+/* 占位符按钮：和模板按钮同排，但用虚线框表示"插空档"而不是套模板 */
+.ee-math-templates button.ee-math-ph-btn {
+  background: #fff; border-style: dashed; border-color: #94a3b8; color: #475569;
+}
+.ee-math-templates button.ee-math-ph-btn:hover { background: #f1f5f9; border-color: #64748b; }
 /* MathLive 所见即所得公式输入框 */
 .ee-math-dialog math-field {
   display: block; width: 100%; min-height: 88px;

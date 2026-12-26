@@ -923,9 +923,29 @@ pub fn open_data_dir() -> Result<(), String> {
     crate::clipboard::open_external(p.to_string_lossy().as_ref())
 }
 
+/// 打开数据目录里的「说明.html」：讲清每个子目录是什么、能不能删。
+/// 与数据目录自述文件同源（data_readme::ensure 保证存在），没有 html 时退回「说明.txt」。
+#[tauri::command]
+pub fn open_data_readme() -> Result<(), String> {
+    let dir = crate::paths::data_root();
+    if !dir.is_dir() {
+        std::fs::create_dir_all(&dir).map_err(|e| format!("创建数据目录失败: {e}"))?;
+    }
+    crate::data_readme::ensure(&dir);
+    let html = dir.join(crate::data_readme::HTML_NAME);
+    let txt = dir.join(crate::data_readme::TXT_NAME);
+    let file = if html.is_file() {
+        html
+    } else if txt.is_file() {
+        txt
+    } else {
+        return Err("数据目录说明文件不存在".into());
+    };
+    crate::clipboard::open_external(file.to_string_lossy().as_ref())
+}
+
 #[derive(serde::Serialize)]
-pub struct UpdateCheck {
-    pub ok: bool,
+pub struct UpdateCheck {    pub ok: bool,
     pub newer: bool,
     pub current: String,
     pub latest: String,

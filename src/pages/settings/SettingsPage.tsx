@@ -79,9 +79,9 @@ const SIZE_STATUS_TEXT: Record<SizeStatus, string> = {
 const CLEAR_PART_LABEL = {
   entries: "剪贴板数据",
   ocr: "OCR 缓存数据",
+  logs: "日志数据",
   cards: "信息卡片数据",
   stash: "资料夹数据",
-  logs: "日志数据",
 } as const;
 
 function sizeStatusOf(s: Partial<Settings> | null | undefined, state: SizeState): SizeStatus {
@@ -706,7 +706,7 @@ export default function SettingsPage() {
   const [logsError, setLogsError] = useState<string | null>(null);
   const [confirmClearLogs, setConfirmClearLogs] = useState(false);
   const [clearParts, setClearParts] = useState<Record<"entries" | "cards" | "stash" | "logs" | "ocr", boolean>>({
-    entries: true, cards: false, stash: false, logs: false, ocr: true,
+    entries: true, ocr: true, logs: true, cards: false, stash: false,
   });
   const [confirmSelectedClear, setConfirmSelectedClear] = useState(false);
 
@@ -3188,7 +3188,7 @@ export default function SettingsPage() {
                 <button className="btn btn-secondary btn-sm" onClick={() => void chooseDataRoot()}>修改路径</button>
                 <button className="btn btn-secondary btn-sm" onClick={() => void resetDataRoot()}>恢复默认路径</button>
                 <button
-                  className="btn btn-primary btn-sm"
+                  className="btn btn-secondary btn-sm"
                   disabled={busy}
                   onClick={() => {
                     setBackupPanelOpen(true);
@@ -3383,7 +3383,17 @@ export default function SettingsPage() {
                 }}
               >
                 <FolderOpen size={13} />
-                {"数据目录"}
+                {"打开数据目录"}
+              </button>
+              <button
+                className="btn btn-secondary btn-sm"
+                title={"直接打开数据目录里的「说明.html」：每个子目录是什么、能不能删"}
+                onClick={() => {
+                  void api.openDataReadme().catch((e) => push(String(e), "err"));
+                }}
+              >
+                <FileText size={13} />
+                {"数据目录说明"}
               </button>
             </div>
             {(updateState.state === "newer" || updateState.state === "error") && (

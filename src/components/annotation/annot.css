@@ -1,0 +1,502 @@
+/* =============================================================================
+   标注器 · 唯一实现样式（截图 Alt+Q / 贴图右键标注 共用）
+   -----------------------------------------------------------------------------
+   由设计稿 .design/annot-panel/annot-panel.css 定稿后落地。改动只改这一份：
+   pages/shot/shot.css 与 styles/pin.css 里不得再出现标注面板、工具坞、
+   属性面板、右键面板的样式。
+   ========================================================================== */
+
+.an-scope {
+  --an-gap-1: var(--ds-field-gap, 6px);
+  --an-gap-2: var(--ds-row-gap, 8px);
+  --an-gap-3: var(--ds-section-gap, 12px);
+  --an-pad: 10px;
+
+  --an-radius-panel: var(--ds-radius-window, 16px);
+  --an-radius-ctrl: var(--ds-radius-control, 10px);
+  --an-radius-btn: 8px;
+  --an-radius-pill: var(--ds-radius-pill, 999px);
+
+  --an-fs-body: var(--ds-fs-body, 13px);
+  --an-fs-label: var(--ds-fs-label, 12px);
+  --an-fs-cap: var(--ds-fs-caption, 11px);
+  --an-lh: 1.45;
+
+  --an-hit: var(--ds-hit-sm, 28px);
+  --an-icon: var(--ds-icon-md, 16px);
+
+  --an-dur: var(--ds-dur-fast, 140ms);
+  --an-ease: var(--ds-ease, cubic-bezier(.2, .8, .2, 1));
+
+  --an-fg: var(--text-1);
+  --an-fg-2: var(--text-2, var(--text-1));
+  --an-fg-3: var(--text-3, var(--text-2, var(--text-1)));
+  --an-accent: var(--accent);
+  --an-accent-fg: var(--accent-text, #182118);
+  --an-danger: #d96a5e;
+
+  --an-field-bg: var(--ds-veil, rgba(255, 255, 255, .06));
+  --an-hover-bg: var(--surface-hover, rgba(255, 255, 255, .08));
+  --an-edge: var(--border, rgba(255, 255, 255, .12));
+  --an-edge-strong: var(--border-strong, rgba(255, 255, 255, .22));
+  --an-shadow: var(--shadow-lift, 0 18px 44px -20px rgba(0, 0, 0, .55));
+
+  font-family: var(--font-ui);
+  font-size: var(--an-fs-body);
+  line-height: var(--an-lh);
+  color: var(--an-fg);
+  -webkit-font-smoothing: antialiased;
+}
+
+/* 面板底衬：截图/贴图窗口都是玻璃窗，底下是任意画面，薄的 veil 撑不住文字，
+   这两个值按主题取常量；其余一律走令牌。 */
+html[data-theme="dark"] .an-scope,
+html:not([data-theme]) .an-scope {
+  --an-panel-bg: rgba(20, 24, 26, 0.82);
+  --an-panel-bg-solid: rgba(20, 24, 26, 0.95);
+  --an-panel-edge: rgba(255, 255, 255, 0.12);
+  --an-track: rgba(255, 255, 255, 0.20);
+}
+html[data-theme="light"] .an-scope {
+  --an-panel-bg: rgba(250, 250, 247, 0.93);
+  --an-panel-bg-solid: rgba(255, 255, 255, 0.98);
+  --an-panel-edge: rgba(0, 0, 0, 0.12);
+  --an-track: rgba(0, 0, 0, 0.16);
+}
+
+/* ============================ 面板外壳 ============================ */
+.an-panel {
+  display: flex;
+  flex-direction: column;
+  width: 320px;
+  max-width: calc(100vw - 16px);
+  max-height: calc(100vh - 16px);
+  padding: var(--an-pad);
+  gap: var(--an-gap-2);
+  box-sizing: border-box;
+  border: 1px solid var(--an-panel-edge);
+  border-radius: var(--an-radius-panel);
+  background: var(--an-panel-bg);
+  backdrop-filter: blur(var(--ds-blur-transient, 22px)) saturate(150%);
+  -webkit-backdrop-filter: blur(var(--ds-blur-transient, 22px)) saturate(150%);
+  box-shadow: var(--an-shadow);
+  overflow: hidden;
+}
+
+.an-head {
+  display: flex;
+  align-items: center;
+  gap: var(--an-gap-2);
+  height: var(--an-hit);
+  flex: none;
+  cursor: grab;
+  user-select: none;
+}
+.an-head:active { cursor: grabbing; }
+
+/* 标题条右侧的关闭 ×：必须看得出"能点、点的是它"——
+   悬停给一块明确的浅底 + 加深图标，按下再压一下（用户批注「× 鼠标移上去没有反馈」）。
+   放在 .an-head 之后写，优先级压过通用的 .an-btn.is-ghost。 */
+.an-head .an-close {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--an-fg-3);
+  transition: background var(--an-dur) var(--an-ease), color var(--an-dur) var(--an-ease),
+    border-color var(--an-dur) var(--an-ease);
+}
+.an-head .an-close:hover {
+  background: var(--surface-hover, rgba(127, 127, 127, .18));
+  border-color: var(--an-edge);
+  color: var(--an-fg);
+}
+.an-head .an-close:active { transform: scale(.94); }
+.an-head .an-close:focus-visible { outline: 2px solid var(--an-accent); outline-offset: 1px; }
+
+.an-grip {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  color: var(--an-fg-3);
+  background-image: radial-gradient(circle, currentColor 0 1.1px, transparent 1.2px);
+  background-size: 4px 4px;
+  background-position: 0 0;
+  opacity: .9;
+}
+
+.an-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: var(--an-fs-body);
+  font-weight: 600;
+  letter-spacing: .01em;
+  color: var(--an-fg);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.an-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--an-gap-2);
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: 2px;
+  scrollbar-width: thin;
+}
+.an-body::-webkit-scrollbar { width: 8px; }
+.an-body::-webkit-scrollbar-thumb {
+  background: var(--an-edge-strong);
+  border-radius: var(--an-radius-pill);
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+
+/* ============================ 分区与字段 ============================ */
+.an-group { display: flex; flex-direction: column; gap: var(--an-gap-1); }
+
+.an-group-head { display: flex; align-items: center; gap: var(--an-gap-2); min-height: 20px; }
+.an-group-head > .an-group-title {
+  flex: 1 1 auto;
+  font-size: var(--an-fs-cap);
+  font-weight: 600;
+  letter-spacing: .06em;
+  color: var(--an-fg-2);
+}
+
+.an-sep { height: 1px; margin: 2px 0; background: var(--an-edge); flex: none; }
+
+.an-field {
+  display: grid;
+  grid-template-columns: 60px minmax(0, 1fr);
+  align-items: center;
+  column-gap: var(--an-gap-2);
+  min-height: var(--an-hit);
+}
+.an-field-label {
+  font-size: var(--an-fs-label);
+  color: var(--an-fg-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.an-field-ctrl { display: flex; align-items: center; gap: var(--an-gap-1); min-width: 0; }
+.an-field.is-off .an-field-label,
+.an-field.is-off .an-field-ctrl { opacity: .55; }
+
+/* ============================ 输入控件 ============================ */
+.an-input,
+.an-num,
+.an-select {
+  height: var(--an-hit);
+  min-width: 0;
+  padding: 0 8px;
+  box-sizing: border-box;
+  border: 1px solid var(--an-edge);
+  border-radius: var(--an-radius-ctrl);
+  background: var(--an-field-bg);
+  color: var(--an-fg);
+  font: inherit;
+  font-size: var(--an-fs-label);
+  transition: border-color var(--an-dur) var(--an-ease), background var(--an-dur) var(--an-ease);
+}
+.an-input { flex: 1 1 auto; }
+.an-input::placeholder { color: var(--an-fg-3); }
+.an-num {
+  flex: none;
+  width: 52px;
+  text-align: right;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  padding-right: 6px;
+}
+.an-num::-webkit-outer-spin-button,
+.an-num::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+
+.an-input:hover,
+.an-num:hover,
+.an-select:hover { border-color: var(--an-edge-strong); }
+.an-input:focus-visible,
+.an-num:focus-visible,
+.an-select:focus-visible {
+  outline: none;
+  border-color: var(--an-accent);
+  box-shadow: 0 0 0 2px rgba(var(--accent-rgb), .22);
+}
+
+.an-unit {
+  flex: none;
+  min-width: 18px;
+  font-size: var(--an-fs-cap);
+  font-family: var(--font-mono);
+  color: var(--an-fg-3);
+}
+
+/* 滑块：轨道 / 已选段 / 手柄 三件都清晰可辨 */
+.an-range {
+  flex: 1 1 auto;
+  width: auto;
+  min-width: 0;
+  height: 20px;
+  margin: 0;
+  padding: 0;
+  appearance: none;
+  -webkit-appearance: none;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+.an-range::-webkit-slider-runnable-track {
+  height: 5px;
+  border-radius: var(--an-radius-pill);
+  background:
+    linear-gradient(to right, var(--an-accent) var(--pct, 50%), transparent var(--pct, 50%)),
+    var(--an-track);
+}
+.an-range::-webkit-slider-thumb {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 12px;
+  height: 12px;
+  margin-top: -3.5px;
+  border-radius: 50%;
+  background: var(--an-accent);
+  border: 2px solid var(--an-panel-bg-solid);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, .28);
+  transition: transform var(--an-dur) var(--an-ease), box-shadow var(--an-dur) var(--an-ease);
+}
+.an-range:hover::-webkit-slider-thumb { transform: scale(1.15); }
+.an-range:focus-visible { outline: none; }
+.an-range:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 3px rgba(var(--accent-rgb), .28); }
+.an-range:disabled { cursor: not-allowed; }
+.an-range:disabled::-webkit-slider-thumb { background: var(--an-fg-3); }
+
+/* 色板：选中 = 主题色外环 + 留白，不动色块本身 */
+.an-swatches { display: flex; flex-wrap: wrap; align-items: center; gap: var(--an-gap-1); }
+.an-swatch {
+  position: relative;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid rgba(127, 127, 127, .45);
+  border-radius: 50%;
+  cursor: pointer;
+  transition: transform var(--an-dur) var(--an-ease), box-shadow var(--an-dur) var(--an-ease);
+}
+.an-swatch:hover { transform: scale(1.12); }
+.an-swatch.is-active { box-shadow: 0 0 0 2px var(--an-panel-bg-solid), 0 0 0 4px var(--an-accent); }
+
+.an-color-pick {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid var(--an-edge);
+  border-radius: var(--an-radius-ctrl);
+  background: var(--an-field-bg);
+  cursor: pointer;
+}
+.an-color-pick:hover { border-color: var(--an-edge-strong); }
+.an-color-pick::-webkit-color-swatch-wrapper { padding: 2px; }
+.an-color-pick::-webkit-color-swatch { border: 0; border-radius: 4px; }
+
+/* 分段控件 */
+.an-seg {
+  display: flex;
+  flex: 1 1 auto;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--an-edge);
+  border-radius: var(--an-radius-ctrl);
+  background: var(--an-field-bg);
+}
+.an-seg-btn {
+  flex: 1 1 0;
+  height: calc(var(--an-hit) - 6px);
+  padding: 0 6px;
+  border: 0;
+  border-radius: calc(var(--an-radius-ctrl) - 3px);
+  background: transparent;
+  color: var(--an-fg-2);
+  font: inherit;
+  font-size: var(--an-fs-label);
+  cursor: pointer;
+  transition: background var(--an-dur) var(--an-ease), color var(--an-dur) var(--an-ease);
+}
+.an-seg-btn:hover { background: var(--an-hover-bg); color: var(--an-fg); }
+.an-seg-btn.is-active {
+  background: var(--an-accent);
+  color: var(--an-accent-fg);
+  font-weight: 600;
+}
+.an-seg-btn.is-active:hover { background: var(--an-accent); color: var(--an-accent-fg); }
+
+/* 按钮 */
+.an-btn {
+  height: var(--an-hit);
+  padding: 0 10px;
+  border: 1px solid var(--an-edge);
+  border-radius: var(--an-radius-btn);
+  background: var(--an-field-bg);
+  color: var(--an-fg);
+  font: inherit;
+  font-size: var(--an-fs-label);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  transition: background var(--an-dur) var(--an-ease), border-color var(--an-dur) var(--an-ease), color var(--an-dur) var(--an-ease);
+}
+.an-btn:hover { background: var(--an-hover-bg); border-color: var(--an-edge-strong); }
+.an-btn:active { transform: translateY(.5px); }
+.an-btn:focus-visible { outline: 2px solid var(--an-accent); outline-offset: 1px; }
+.an-btn.is-ghost { background: transparent; border-color: transparent; color: var(--an-fg-2); }
+.an-btn.is-ghost:hover { background: var(--an-hover-bg); color: var(--an-fg); }
+.an-btn.is-danger { color: var(--an-danger); }
+.an-btn.is-danger:hover { background: rgba(217, 106, 94, .14); border-color: rgba(217, 106, 94, .45); }
+.an-btn:disabled { opacity: .4; cursor: not-allowed; }
+.an-btn:disabled:hover { background: var(--an-field-bg); border-color: var(--an-edge); }
+
+.an-linkbtn {
+  border: 0;
+  padding: 0 2px;
+  background: none;
+  color: var(--an-fg-2);
+  font: inherit;
+  font-size: var(--an-fs-cap);
+  cursor: pointer;
+  border-radius: 4px;
+}
+.an-linkbtn:hover { color: var(--an-accent); text-decoration: underline; text-underline-offset: 2px; }
+
+/* ============================ 工具坞 ============================ */
+.an-dock {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+  border: 1px solid var(--an-panel-edge);
+  border-radius: var(--an-radius-ctrl);
+  background: var(--an-panel-bg);
+  backdrop-filter: blur(var(--ds-blur-transient, 22px)) saturate(150%);
+  -webkit-backdrop-filter: blur(var(--ds-blur-transient, 22px)) saturate(150%);
+  box-shadow: 0 10px 30px -14px rgba(0, 0, 0, .5), var(--shadow-inset, inset 0 1px 0 rgba(255, 255, 255, .05));
+}
+.an-dock-sep { flex: none; width: 1px; height: 18px; margin: 0 3px; background: var(--an-edge); }
+
+.an-tool {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: var(--an-hit);
+  min-width: var(--an-hit);
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--an-radius-btn);
+  background: transparent;
+  color: var(--an-fg-2);
+  font: inherit;
+  font-size: var(--an-fs-label);
+  cursor: pointer;
+  transition: background var(--an-dur) var(--an-ease), color var(--an-dur) var(--an-ease), border-color var(--an-dur) var(--an-ease);
+}
+.an-tool svg { flex: none; }
+.an-tool:hover { background: var(--an-hover-bg); color: var(--an-fg); }
+.an-tool:focus-visible { outline: 2px solid var(--an-accent); outline-offset: 1px; }
+.an-tool.is-active {
+  background: var(--an-accent);
+  border-color: var(--an-accent);
+  color: var(--an-accent-fg);
+}
+.an-tool.is-primary { background: var(--an-accent); border-color: var(--an-accent); color: var(--an-accent-fg); }
+.an-tool.is-primary:hover { filter: brightness(1.06); }
+.an-tool.is-danger { color: var(--an-danger); background: transparent; }
+.an-tool.is-danger:hover { background: rgba(217, 106, 94, .16); color: var(--an-danger); }
+.an-tool:disabled { opacity: .35; cursor: not-allowed; }
+.an-tool:disabled:hover { background: transparent; color: var(--an-fg-2); }
+
+.an-dock.is-labeled .an-tool { padding: 0 8px; }
+
+/* 拖动窗口的把手：同一个工具按钮，只补抓取光标与轻微底衬 */
+.an-tool.is-grip {
+  cursor: grab;
+  background: var(--an-field-bg);
+  border-color: var(--an-edge);
+}
+.an-tool.is-grip:active { cursor: grabbing; }
+
+/* 线宽色点（编辑器的粗细/贴图的笔宽都用这一枚） */
+.an-dot {
+  display: block;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.an-tool[data-tip]:hover::after {
+  content: attr(data-tip);
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 6px);
+  transform: translateX(-50%);
+  padding: 3px 7px;
+  border-radius: 6px;
+  background: var(--an-panel-bg-solid);
+  border: 1px solid var(--an-panel-edge);
+  color: var(--an-fg);
+  font-size: var(--an-fs-cap);
+  line-height: 1.4;
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 5;
+}
+
+/* ============================ 水印面板 ============================ */
+.an-wm-layers { display: flex; align-items: center; gap: var(--an-gap-1); }
+.an-wm-chips { display: flex; align-items: center; gap: 4px; flex: 1 1 auto; }
+.an-wm-chip {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid var(--an-edge);
+  border-radius: 7px;
+  background: var(--an-field-bg);
+  color: var(--an-fg-2);
+  font: inherit;
+  font-size: var(--an-fs-cap);
+  font-family: var(--font-mono);
+  cursor: pointer;
+  transition: background var(--an-dur) var(--an-ease), color var(--an-dur) var(--an-ease), border-color var(--an-dur) var(--an-ease);
+}
+.an-wm-chip:hover { border-color: var(--an-edge-strong); color: var(--an-fg); }
+.an-wm-chip.is-active {
+  background: var(--an-accent);
+  border-color: var(--an-accent);
+  color: var(--an-accent-fg);
+  font-weight: 600;
+}
+.an-wm-chip.is-add { border-style: dashed; }
+
+.an-wm-hint {
+  font-size: var(--an-fs-label);
+  line-height: 1.55;
+  color: var(--an-fg-2);
+}
+
+/* 面板定位：由组件用 style 给 left/top，这里只管不挡住画布 */
+.an-float {
+  position: absolute;
+  z-index: 40;
+  touch-action: none;
+}
+
+

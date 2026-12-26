@@ -2,14 +2,52 @@ import type { ReactNode } from "react";
 import type { Editor } from "@tiptap/react";
 import {
   Bold, Italic, Underline as UnderlineIcon, Strikethrough,
-  Heading1, Heading2, Heading3, Paragraph, AlignLeft, AlignCenter, AlignRight,
+  Heading1, Heading2, Heading3, Paragraph,
   List, ListOrdered, Link as LinkIcon, Table as TableIcon,
-  Undo2, Redo2, Eraser, Braces as FormulaIcon, ImagePlus,
+  Undo2, Redo2, Eraser, ImagePlus,
 } from "../../lib/phosphor-icons";
-import { handleImageFiles, setCurrentColumnWidth, setCurrentRowHeight } from "./RichTextEditor";
+import { handleImageFiles, setBulletVariant, setOrderedVariant, type BulletVariant, type OrderedVariant } from "./RichTextEditor";
 
-/** 富文本工具栏按钮：编辑条目窗口与 OCR 结果窗口共用同一套定义 */
-export type RichToolBtn = {
+/** 列表样式备选：点列表按钮右侧的小箭头选，编号/符号直接换 */
+export const ORDERED_VARIANTS: { value: OrderedVariant; label: string; hint: string }[] = [
+  { value: "1", label: "1. 2. 3.", hint: "阿拉伯数字编号" },
+  { value: "a", label: "a. b. c.", hint: "小写字母编号" },
+  { value: "A", label: "A. B. C.", hint: "大写字母编号" },
+  { value: "i", label: "i. ii. iii.", hint: "小写罗马数字" },
+  { value: "I", label: "I. II. III.", hint: "大写罗马数字" },
+];
+export const BULLET_VARIANTS: { value: BulletVariant; label: string; hint: string }[] = [
+  { value: "disc", label: "• 实心圆点", hint: "实心圆点（默认）" },
+  { value: "circle", label: "◦ 空心圆点", hint: "空心圆点" },
+  { value: "square", label: "▪ 方块", hint: "方块" },
+];
+export { setBulletVariant, setOrderedVariant };
+
+/* ƒx：斜体 f 带钩 + 交叉的 x，跟 Word 的公式入口一致（纯积分号会被认成数学符号） */
+function FormulaIcon({ size = 15 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      strokeWidth={1.9} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M14.4 4.3c-1.9-.5-3 .4-3.3 2.2l-1.9 10.9c-.3 1.7-1.3 2.3-2.6 2.1" />
+      <path d="M6.5 9.5h5.9" />
+      <path d="M15.2 13.6l4.3 4.6M19.5 13.6l-4.3 4.6" />
+    </svg>
+  );
+}
+function AlignIcon({ dir, size = 15 }: { dir: "left" | "center" | "right"; size?: number }) {
+  const d =
+    dir === "left" ? "M4 6h16M4 12h10M4 18h13"
+      : dir === "center" ? "M4 6h16M7 12h10M5.5 18h13"
+        : "M4 6h16M10 12h10M7 18h13";
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      strokeWidth={1.9} strokeLinecap="round" aria-hidden="true">
+      <path d={d} />
+    </svg>
+  );
+}
+
+/** 富文本工具栏按钮：编辑条目窗口与 OCR 结果窗口共用同一套定义 */export type RichToolBtn = {
   key: string;
   title: string;
   icon: ReactNode | null;
@@ -54,41 +92,24 @@ const insertLink = (e: Editor) => {
 };
 
 /**
- * 两个编辑器窗口共用的完整工具栏（20 按钮 + 5 分隔线）。
- * 顺序、图标、title、行为在此唯一定义，保证两个窗口完全一致。
+ * 光标进入表格时显示的专用工具行；每项都有完整 title 鼠标提示。
+ * 插入行列不在这里放按钮：鼠标移到底线/竖线上会出现「＋」，点哪里就在哪里插。
+ * 行高、列宽、自动列宽/行高一律去掉，表格完全自动排版；只留「自动换行」一个开关。
  */
-/** 光标进入表格时显示的专用工具行；每项都有完整 title 鼠标提示。 */
 export const TABLE_TOOLBAR: RichToolBtn[] = [
-  { key: "rowBefore", title: "在上方插入一行", icon: "行↑", run: (e) => e.chain().focus().addRowBefore().run() },
-  { key: "rowAfter", title: "在下方插入一行", icon: "行↓", run: (e) => e.chain().focus().addRowAfter().run() },
-  { key: "colBefore", title: "在左侧插入一列", icon: "列←", run: (e) => e.chain().focus().addColumnBefore().run() },
-  { key: "colAfter", title: "在右侧插入一列", icon: "列→", run: (e) => e.chain().focus().addColumnAfter().run() },
   { key: "delRow", title: "删除当前行", icon: "删行", run: (e) => e.chain().focus().deleteRow().run() },
   { key: "delCol", title: "删除当前列", icon: "删列", run: (e) => e.chain().focus().deleteColumn().run() },
   { key: "sep1", title: "", icon: null, run: () => {} },
   { key: "merge", title: "合并选中单元格", icon: "合并", run: (e) => e.chain().focus().mergeCells().run() },
   { key: "split", title: "拆分当前单元格", icon: "拆分", run: (e) => e.chain().focus().splitCell().run() },
-  { key: "headRow", title: "切换表头行", icon: "表头行", run: (e) => e.chain().focus().toggleHeaderRow().run() },
-  { key: "headCol", title: "切换表头列", icon: "表头列", run: (e) => e.chain().focus().toggleHeaderColumn().run() },
   { key: "sep2", title: "", icon: null, run: () => {} },
   {
-    key: "rowHeight", title: "设置当前行高（像素，0 表示自动）", icon: "行高",
+    key: "wrap", title: "自动换行：关闭后单元格内容不折行（整表生效）", icon: "换行",
     run: (e) => {
-      const current = Number(e.getAttributes("tableRow").height) || 0;
-      const raw = window.prompt("行高（像素，0 或留空表示自动）", String(current || ""));
-      if (raw === null) return;
-      setCurrentRowHeight(e, Math.max(0, Math.min(400, Number(raw) || 0)) || null);
+      const on = !e.getAttributes("table").nowrap;
+      e.chain().focus().updateAttributes("table", { nowrap: on ? "1" : null }).run();
     },
-  },
-  {
-    key: "colWidth", title: "设置当前单元格列宽（像素，0 表示自动）", icon: "列宽",
-    run: (e) => {
-      const list = e.getAttributes("tableCell").colwidth;
-      const current = Math.round(Number(Array.isArray(list) ? list[0] : 0) || 0);
-      const raw = window.prompt("列宽（像素，0 或留空表示自动）", String(current || ""));
-      if (raw === null) return;
-      setCurrentColumnWidth(e, Math.max(0, Math.min(1200, Number(raw) || 0)) || null);
-    },
+    active: (e) => !e.getAttributes("table").nowrap,
   },
   { key: "sep3", title: "", icon: null, run: () => {} },
   { key: "cellLeft", title: "单元格内容左对齐", icon: "左", run: (e) => e.chain().focus().setTextAlign("left").run() },
@@ -110,9 +131,9 @@ export const RICH_TOOLBAR: RichToolBtn[] = [
   { key: "ul", title: "无序列表", icon: <List size={15} />, run: (e) => e.chain().focus().toggleBulletList().run(), active: (e) => e.isActive("bulletList") },
   { key: "ol", title: "有序列表", icon: <ListOrdered size={15} />, run: (e) => e.chain().focus().toggleOrderedList().run(), active: (e) => e.isActive("orderedList") },
   sep(3),
-  { key: "alignL", title: "左对齐", icon: <AlignLeft size={15} />, run: (e) => e.chain().focus().setTextAlign("left").run(), active: (e) => e.isActive({ textAlign: "left" }) },
-  { key: "alignC", title: "居中", icon: <AlignCenter size={15} />, run: (e) => e.chain().focus().setTextAlign("center").run(), active: (e) => e.isActive({ textAlign: "center" }) },
-  { key: "alignR", title: "右对齐", icon: <AlignRight size={15} />, run: (e) => e.chain().focus().setTextAlign("right").run(), active: (e) => e.isActive({ textAlign: "right" }) },
+  { key: "alignL", title: "左对齐", icon: <AlignIcon dir="left" />, run: (e) => e.chain().focus().setTextAlign("left").run(), active: (e) => e.isActive({ textAlign: "left" }) },
+  { key: "alignC", title: "居中", icon: <AlignIcon dir="center" />, run: (e) => e.chain().focus().setTextAlign("center").run(), active: (e) => e.isActive({ textAlign: "center" }) },
+  { key: "alignR", title: "右对齐", icon: <AlignIcon dir="right" />, run: (e) => e.chain().focus().setTextAlign("right").run(), active: (e) => e.isActive({ textAlign: "right" }) },
   sep(4),
   { key: "link", title: "插入链接", icon: <LinkIcon size={15} />, run: insertLink, active: (e) => e.isActive("link") },
   { key: "formula", title: "插入公式 (LaTeX)", icon: <FormulaIcon size={15} />, run: () => {} },

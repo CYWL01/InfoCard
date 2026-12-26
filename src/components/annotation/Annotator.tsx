@@ -382,13 +382,13 @@ function StyleGroupCard({
   fixed?: boolean;
 }) {
   return (
-    <div className={`shot-style-card${checked ? " on" : ""}`}>
-      <div className="shot-style-card-head">
+    <div className={`an-style-card${checked ? " on" : ""}`}>
+      <div className="an-style-card-head">
         <span>{label}</span>
         {fixed ? null : (
           <button
             type="button"
-            className={`shot-mini-switch${checked ? " on" : ""}`}
+            className={`an-mini-switch${checked ? " on" : ""}`}
             aria-label={label}
             aria-pressed={checked}
             onClick={() => onChange(!checked)}
@@ -397,7 +397,7 @@ function StyleGroupCard({
           </button>
         )}
       </div>
-      {checked && <div className="shot-style-card-grid">{children}</div>}
+      {checked && <div className="an-style-card-grid">{children}</div>}
     </div>
   );
 }
@@ -1751,12 +1751,12 @@ const Annotator = forwardRef<AnnotatorHandle, AnnotatorProps>(function Annotator
   const panelBody = (
     <>
       {shownTool === "text" && (
-        <div className="shot-tpl-row">
+        <div className="an-tpl-row">
           {TEXT_TEMPLATES.map((tpl) => (
             <button
               key={tpl.id}
               type="button"
-              className={`shot-tpl-btn${activeTpl === tpl.id ? " active" : ""}`}
+              className={`an-tpl-btn${activeTpl === tpl.id ? " active" : ""}`}
               onClick={() => applyTextTemplate(tpl.id, tpl.color, tpl.style)}
             >
               {t(tpl.labelKey)}
@@ -1798,7 +1798,7 @@ const Annotator = forwardRef<AnnotatorHandle, AnnotatorProps>(function Annotator
           presetColors={presetColors}
           lightSwatch={LIGHT_SWATCH}
           renderNums={() => (
-            <div className="shot-wm-nums">
+            <div className="an-wm-nums">
               <StyleNum label={t("wmSize")} value={effWmSize} min={8} unit="px" onChange={(v) => applyWm({ size: v })} />
               <StyleNum
                 label={t("wmAlpha")}
@@ -1842,7 +1842,7 @@ const Annotator = forwardRef<AnnotatorHandle, AnnotatorProps>(function Annotator
                   <button
                     key={c}
                     type="button"
-                    className={`shot-swatch${c.toUpperCase() === LIGHT_SWATCH ? " shot-swatch-light" : ""}${effColor.toLowerCase() === c.toLowerCase() ? " active" : ""}`}
+                    className={`an-swatch${c.toUpperCase() === LIGHT_SWATCH ? " an-swatch-light" : ""}${effColor.toLowerCase() === c.toLowerCase() ? " active" : ""}`}
                     style={{ background: c }}
                     title={c}
                     aria-label={c}
@@ -1865,7 +1865,7 @@ const Annotator = forwardRef<AnnotatorHandle, AnnotatorProps>(function Annotator
               <span className="an-field-label">{t("shotWidth")}</span>
               <div className="an-field-ctrl is-numrow">
                 <AnnotRangeInput value={effStroke} min={1} onChange={applyStroke} suffix="px" ariaLabel={t("shotWidth")} />
-                <span className="shot-style-preview">
+                <span className="an-style-preview">
                   <span style={{ height: Math.min(effStroke, 12), background: effColor }} />
                 </span>
               </div>
@@ -1877,7 +1877,7 @@ const Annotator = forwardRef<AnnotatorHandle, AnnotatorProps>(function Annotator
               <span className="an-field-label">{t("shotFontSize")}</span>
               <div className="an-field-ctrl is-numrow">
                 <AnnotRangeInput value={effTextSize} min={8} onChange={applyTextSize} suffix="px" ariaLabel={t("shotFontSize")} />
-                <span className="shot-style-preview">
+                <span className="an-style-preview">
                   <span style={{ height: "auto", background: "transparent", color: effColor, fontSize: Math.max(10, Math.min(effTextSize, 26)) }}>
                     Aa
                   </span>
@@ -1892,7 +1892,7 @@ const Annotator = forwardRef<AnnotatorHandle, AnnotatorProps>(function Annotator
                 <span className="an-field-label">{t("shotCellSize")}</span>
                 <div className="an-field-ctrl is-numrow">
                   <AnnotRangeInput value={effBlock} min={CELL_MIN} onChange={applyBlock} suffix="px" ariaLabel={t("shotCellSize")} />
-                  <span className="shot-style-preview">
+                  <span className="an-style-preview">
                     <span
                       style={{
                         height: 10,
@@ -1906,7 +1906,7 @@ const Annotator = forwardRef<AnnotatorHandle, AnnotatorProps>(function Annotator
               <div className="an-field">
                 <span className="an-field-label">提示</span>
                 <div className="an-field-ctrl">
-                  <span className="shot-hint-note">蜂窝为无源遮罩：不读取被遮内容，框外自动取色避开背景</span>
+                  <span className="an-hint-note">蜂窝为无源遮罩：不读取被遮内容，框外自动取色避开背景</span>
                 </div>
               </div>
             </>
@@ -1918,7 +1918,7 @@ const Annotator = forwardRef<AnnotatorHandle, AnnotatorProps>(function Annotator
               <div className="an-field-ctrl">
                 <button
                   type="button"
-                  className={`shot-style-toggle${styleOpen ? " active" : ""}`}
+                  className={`an-style-toggle${styleOpen ? " active" : ""}`}
                   title={t("shotStyle")}
                   aria-label={t("shotStyle")}
                   onClick={() => setStyleOpen((v) => !v)}
@@ -1932,7 +1932,7 @@ const Annotator = forwardRef<AnnotatorHandle, AnnotatorProps>(function Annotator
       )}
 
       {styleOpen && shownTool && (shownTool === "text" || shownTool === "rect" || shownTool === "ellipse") && (
-        <div className="shot-style-section-wrap">
+        <div className="an-style-section-wrap">
           {shownTool === "text" ? (
             <>
               <StyleGroupCard
@@ -2148,7 +2148,7 @@ const Annotator = forwardRef<AnnotatorHandle, AnnotatorProps>(function Annotator
           : cssVars
       }
     >
-      <AnnotDock className="shot-toolbar an-dock" onPointerDown={(e) => e.stopPropagation()}>
+      <AnnotDock className="an-toolbar an-dock" onPointerDown={(e) => e.stopPropagation()}>
         {leading}
         {TOOLS.map((item) => (
           <AnnotToolButton
@@ -2186,13 +2186,13 @@ const Annotator = forwardRef<AnnotatorHandle, AnnotatorProps>(function Annotator
         <AnnotToolButton
           icon="check"
           label={confirmLabel ?? t("confirm")}
-          className="shot-icon-btn shot-confirm"
+          className="shot-icon-btn an-confirm"
           onClick={onConfirm}
         />
         <AnnotToolButton
           icon="x"
           label={cancelLabel ?? t("cancel")}
-          className="shot-icon-btn shot-cancel"
+          className="shot-icon-btn an-cancel"
           onClick={onCancel}
         />
       </AnnotDock>

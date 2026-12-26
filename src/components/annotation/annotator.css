@@ -201,7 +201,7 @@
 /* 真玻璃面板（L2/L4 统一材质）：薄底 + 真模糊（采冻结底图）+ 内高光 + 外圈勾边。
    2026-11-24：删除旧的三层渐变 + --shot-scrim 叠加（浅色底图上叠成灰白塑料条），
    与全局设计系统共用同一套 --ds-* token；shot 例外窗的 token 重映射见 glass-system.css。 */
-.shot-toolbar,
+.an-toolbar,
 .shot-bar-settings,
 .shot-ctx-panel,
 .shot-style-panel
@@ -217,7 +217,7 @@
     0 0 0 1px var(--an-edge-strong),
     var(--ds-shadow, var(--an-shadow));
 }
-.shot-toolbar
+.an-toolbar
 {
   display: flex;
   align-items: center;
@@ -263,7 +263,7 @@
   background: transparent;
   box-shadow: none;
 }
-.shot-icon-btn.shot-confirm
+.shot-icon-btn.an-confirm
 {
   background: linear-gradient(160deg, rgba(var(--an-accent-rgb), 0.98), rgba(var(--an-accent-rgb), 0.74));
   border-color: rgba(255, 255, 255, 0.45);
@@ -272,12 +272,12 @@
     inset 0 1px 0 rgba(255, 255, 255, 0.55),
     0 8px 20px -10px rgba(var(--an-accent-rgb), 0.85);
 }
-.shot-icon-btn.shot-confirm:hover
+.shot-icon-btn.an-confirm:hover
 {
   background: linear-gradient(160deg, rgba(var(--an-accent-rgb), 1), rgba(var(--an-accent-rgb), 0.84));
   color: #fff;
 }
-.shot-icon-btn.shot-cancel:hover
+.shot-icon-btn.an-cancel:hover
 {
   background: linear-gradient(160deg, rgba(var(--an-secondary-rgb), 0.92), rgba(var(--an-secondary-rgb), 0.68));
   color: #142b53;
@@ -285,7 +285,7 @@
 
 /* ---------------- 色板 / 模式按钮 ---------------- */
 
-.shot-swatch
+.an-swatch
 {
   width: 22px;
   height: 22px;
@@ -296,7 +296,7 @@
   cursor: pointer;
   transition: transform 120ms ease, box-shadow 120ms ease;
 }
-.shot-swatch:hover
+.an-swatch:hover
 {
   transform: scale(1.06);
 }
@@ -326,7 +326,7 @@
 }
 
 /* 蜂窝模式的说明文字（无源遮罩提示） */
-.shot-hint-note
+.an-hint-note
 {
   font-size: 11px;
   line-height: 1.45;
@@ -336,7 +336,7 @@
 .shot-wm-text,
 .shot-font-select,
 .shot-font-grid .shot-font-grid-select,
-.shot-tpl-btn
+.an-tpl-btn
 {
   border: 1px solid var(--an-edge);
   background: var(--an-field-bg);
@@ -489,13 +489,13 @@
 }
 /* ---------------- 文字模板 / 水印 / 字体 ---------------- */
 
-.shot-tpl-row
+.an-tpl-row
 {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
 }
-.shot-tpl-btn
+.an-tpl-btn
 {
   height: 26px;
   padding: 0 10px;
@@ -503,7 +503,7 @@
   font-size: 11px;
   cursor: pointer;
 }
-.shot-tpl-btn:hover
+.an-tpl-btn:hover
 {
   border-color: rgba(var(--an-accent-rgb), 0.8);
   background: var(--an-hover-bg);
@@ -553,7 +553,7 @@
   align-items: center;
   gap: 6px;
 }
-.shot-wm-nums
+.an-wm-nums
 {
   display: flex;
   flex-direction: column;
@@ -613,7 +613,7 @@
   font-size: 11px;
 }
 
-.shot-style-preview
+.an-style-preview
 {
   display: flex;
   align-items: center;
@@ -695,7 +695,7 @@
 { background: rgba(var(--accent-rgb), .65); }
 /* 右键属性面板打开时必须让工具栏按钮仍可点击（面板在 DOM 里位于工具栏之后，
    默认会盖住“马赛克/贴图/确认”等右侧按钮）；这里把工具栏抬到面板之上。 */
-.shot-bar-wrap .shot-toolbar
+.shot-bar-wrap .an-toolbar
 {
   position: relative;
   z-index: 41;
@@ -764,7 +764,7 @@
   flex-wrap: nowrap;
 }
 
-.shot-swatch
+.an-swatch
 {
   width: 22px;
   height: 22px;
@@ -775,7 +775,7 @@
   height: 26px;
   border-radius: var(--ds-radius-control);
 }
-.shot-tpl-btn
+.an-tpl-btn
 {
   height: 28px;
   padding: 0 11px;
@@ -889,7 +889,7 @@ html[data-theme="light"] .shot-bar-wrap .shot-bar-settings
 .shot-ctx-panel .shot-wm-text-row,
 .shot-ctx-panel .shot-font-select,
 .shot-ctx-panel .shot-ctx-label,
-.shot-ctx-panel .shot-tpl-btn
+.shot-ctx-panel .an-tpl-btn
 {
   font-size: 12px;
   font-weight: 500;
@@ -1020,7 +1020,7 @@ html[data-theme="light"] .shot-ctx-title
   gap: 8px;
 }
 .shot-ctx-numrow .shot-style-unit,
-.shot-ctx-numrow .shot-style-preview
+.shot-ctx-numrow .an-style-preview
 {
   flex: 0 0 auto;
 }
@@ -1032,7 +1032,7 @@ html[data-theme="light"] .shot-ctx-title
 }
 
 /* 样式展开/收起按钮 */
-.shot-style-toggle
+.an-style-toggle
 {
   height: 26px;
   padding: 0 12px;
@@ -1044,15 +1044,15 @@ html[data-theme="light"] .shot-ctx-title
   cursor: pointer;
   transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
 }
-.shot-style-toggle:hover,
-.shot-style-toggle.active
+.an-style-toggle:hover,
+.an-style-toggle.active
 {
   border-color: var(--an-accent);
   background: var(--an-hover-bg);
   color: var(--an-fg);
 }
 /* 样式区：作为属性区内的一个分区，不再独立浮层 */
-.shot-style-section-wrap
+.an-style-section-wrap
 {
   display: flex;
   flex-direction: column;
@@ -1066,7 +1066,7 @@ html[data-theme="light"] .shot-ctx-title
    ========================================================= */
 
 /* ---- 固定 7 色板：白色加深色描边，选中态=外圈 + 内勾 ---- */
-.shot-swatch
+.an-swatch
 {
   width: 20px;
   height: 20px;
@@ -1076,11 +1076,11 @@ html[data-theme="light"] .shot-ctx-title
   background-clip: padding-box;
   position: relative;
 }
-.shot-swatch-light
+.an-swatch-light
 {
   border-color: rgba(20, 43, 83, 0.55);
 }
-.shot-swatch:hover
+.an-swatch:hover
 {
   transform: scale(1.08);
 }
@@ -1102,13 +1102,13 @@ html[data-theme="light"] .shot-ctx-title
   justify-content: flex-start;
 }
 /* ---- 文字预设：5 项紧凑一行，选中态用主题色填充 ---- */
-.shot-tpl-row
+.an-tpl-row
 {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
 }
-.shot-ctx-panel .shot-tpl-btn
+.shot-ctx-panel .an-tpl-btn
 {
   flex: 0 0 auto;
   height: 26px;
@@ -1119,7 +1119,7 @@ html[data-theme="light"] .shot-ctx-title
 }
 
 /* ---- 详细样式：4 张紧凑卡片，标题行开关 + 两列参数网格 ---- */
-.shot-style-card
+.an-style-card
 {
   border: 0.5px solid var(--an-edge);
   border-radius: var(--ds-radius-control);
@@ -1127,7 +1127,7 @@ html[data-theme="light"] .shot-ctx-title
   background: var(--an-field-bg);
 }
 
-.shot-style-card-head
+.an-style-card-head
 {
   display: flex;
   align-items: center;
@@ -1138,7 +1138,7 @@ html[data-theme="light"] .shot-ctx-title
   font-size: 12px;
   font-weight: 600;
 }
-.shot-style-card-grid
+.an-style-card-grid
 {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1186,7 +1186,7 @@ html[data-theme="light"] .shot-ctx-title
   color: var(--an-fg-2);
 }
 /* 迷你开关 */
-.shot-mini-switch
+.an-mini-switch
 {
   flex: 0 0 auto;
   width: 32px;
@@ -1201,7 +1201,7 @@ html[data-theme="light"] .shot-ctx-title
 }
 
 /* 面板/工具栏彻底无模糊，底为不透明白/深灰实色 */
-.shot-toolbar,
+.an-toolbar,
 .shot-bar-settings,
 .shot-ctx-panel,
 .shot-style-panel

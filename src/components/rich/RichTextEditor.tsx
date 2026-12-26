@@ -405,8 +405,9 @@ export default function RichTextEditor({
       Link.configure({ openOnClick: false, autolink: true, HTMLAttributes: { title: "Ctrl+点击打开链接" } }),
       TextAlign.configure({ types: ["heading", "paragraph"] }),
       Placeholder.configure({ placeholder }),
-      // 列宽可用鼠标拖竖线调整（不做数值输入）；行高由下面的 startRowDrag 拖横线
-      WrapTable.configure({ resizable: true, cellMinWidth: 42, handleWidth: 6 }),
+      // 列宽拖拽用我们自己的（只改被抓的那一列、总宽跟着变、其它列保持原宽），
+      // 所以关掉插件自带的 resizable 手柄；行高由下面的 startRowDrag 拖横线
+      WrapTable.configure({ resizable: false, cellMinWidth: 42 }),
       HeightTableRow,
       FillTableHeader,
       FillTableCell,
@@ -579,6 +580,20 @@ export default function RichTextEditor({
   }, []);
   /** 正在拖行高的目标（tr + 起始鼠标 y + 起始高度 + 当前高度） */
   const rowDragRef = useRef<{ tr: HTMLElement; startY: number; startH: number; height: number } | null>(null);
+  /**
+   * 正在拖列宽的目标。
+   * 口径（用户勾定）：只改这一列的宽度，其它列保持原宽，表格总宽跟着变；
+   * 所以拖之前先把所有列宽冻结成 px，拖的时候只动被抓的那一列。
+   */
+  const colDragRef = useRef<{
+    table: HTMLElement;
+    /** 每一列的单元格（按列序号） */
+    cols: HTMLElement[][];
+    col: number;
+    startX: number;
+    startW: number;
+    widths: number[];
+  } | null>(null);
 
   const applyEdge = useCallback((side: "before" | "after") => {
     const hint = edgeRef.current;
@@ -733,6 +748,79 @@ export default function RichTextEditor({
   }, [editor]);
 
   /* ---------- 行高拖拽：鼠标停在表格横线上直接拖，改上面那一排的高度 ---------- */
+  /* ---------- 列宽拖拽：鼠标停在竖线上直接拖，只改左边那一列，总宽跟着变 ---------- */
+  const commitColWidths = useCallback(
+    (table: HTMLElement, widths: number[]) => {
+      if (!editor) return;
+      try {
+        const view = editor.view;
+        const pos = view.posAtDOM(table, 0);
+        const $pos = view.state.doc.resolve(pos);
+        let depth = $pos.depth;
+        while (depth > 0 && $pos.node(depth).type.name !== "table") depth--;
+        if (depth <= 0) return;
+        const tableNode = $pos.node(depth);
+        const tablePos = $pos.before(depth);
+        const tr = view.state.tr;
+        tableNode.forEach((row, rowOffset) => {
+          if (row.type.name !== "tableRow") return;
+          let col = 0;
+          let cellOffset = 0;
+          row.forEach((cell) => {
+            const span = Number(cell.attrs.colspan) || 1;
+            const slice = widths.slice(col, col + span).filter((w) => w > 0);
+            if (slice.length) {
+              const cellPos = tablePos + 1 + rowOffset + 1 + cellOffset;
+              tr.setNodeMarkup(cellPos, undefined, { ...cell.attrs, colwidth: slice });
+            }
+            col += span;
+            cellOffset += cell.nodeSize;
+          });
+        });
+        if (tr.docChanged) view.dispatch(tr);
+      } catch (e) {
+        void api.logLine(`[rich-editor] col width fail: ${String(e)}`);
+      }
+    },
+    [editor]
+  );
+
+  useEffect(() => {
+    if (!editor || !editable) return;
+    const onMove = (ev: MouseEvent) => {
+      const drag = colDragRef.current;
+      if (!drag) return;
+      const next = Math.max(42, Math.round(drag.startW + (ev.clientX - drag.startX)));
+      drag.widths[drag.col] = next;
+      for (const cell of drag.cols[drag.col] ?? []) {
+        cell.style.width = `${next}px`;
+        cell.style.minWidth = `${next}px`;
+      }
+      drag.table.style.width = `${drag.widths.reduce((a, b) => a + b, 0)}px`;
+      ev.preventDefault();
+    };
+    const onUp = () => {
+      const drag = colDragRef.current;
+      colDragRef.current = null;
+      document.body.classList.remove("rich-col-resizing");
+      if (!drag) return;
+      const { table, widths } = drag;
+      // 拖拽期的临时内联宽度清掉，最终宽度交给 colwidth 属性（.is-col-sized 用它排版）
+      table.style.width = "";
+      table.querySelectorAll<HTMLElement>("th,td").forEach((c) => {
+        c.style.width = "";
+        c.style.minWidth = "";
+      });
+      commitColWidths(table, widths);
+    };
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+    return () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+    };
+  }, [editor, editable, commitColWidths]);
+
   const rowDrag = rowDragRef;
 
   useEffect(() => {
@@ -789,6 +877,61 @@ export default function RichTextEditor({
       const r = tr.getBoundingClientRect();
       const d = Math.abs(ev.clientY - r.bottom);
       if (d <= TOL && (!picked || d < picked.dist)) picked = { tr, y: ev.clientY, dist: d };
+    }
+    if (!picked) {
+      /* 没抓到横线 → 试竖线：抓的是某一列单元格的右边界，拖它就改这一列，
+         其它列宽冻结不动，总宽跟着变（用户勾定的口径）。 */
+      const rowUnder =
+        rows.find((r) => {
+          const rr = r.getBoundingClientRect();
+          return ev.clientY >= rr.top && ev.clientY <= rr.bottom;
+        }) ?? null;
+      const rowCells = rowUnder
+        ? (Array.from(rowUnder.querySelectorAll("th,td")) as HTMLElement[])
+        : [];
+      const simple =
+        rowCells.length > 0 &&
+        rowCells.every((c) => (Number(c.getAttribute("colspan")) || 1) === 1) &&
+        rows.every((r) => r.querySelectorAll("th,td").length === rowCells.length);
+      if (simple) {
+        let col = -1;
+        let dist = TOL + 1;
+        rowCells.forEach((c, i) => {
+          const d = Math.abs(ev.clientX - c.getBoundingClientRect().right);
+          if (d <= TOL && d < dist) {
+            dist = d;
+            col = i;
+          }
+        });
+        if (col >= 0) {
+          const cols: HTMLElement[][] = rowCells.map(() => []);
+          for (const r of rows) {
+            const cells = Array.from(r.querySelectorAll("th,td")) as HTMLElement[];
+            cells.forEach((c, i) => cols[i]?.push(c));
+          }
+          const widths = rowCells.map((c) => Math.round(c.getBoundingClientRect().width));
+          // 先冻结：所有列写成 px，拖一列不会把别的列挤动
+          cols.forEach((cells, i) => {
+            for (const c of cells) {
+              c.style.width = `${widths[i]}px`;
+              c.style.minWidth = `${widths[i]}px`;
+            }
+          });
+          table.style.width = `${widths.reduce((a, b) => a + b, 0)}px`;
+          ev.preventDefault();
+          ev.stopPropagation();
+          colDragRef.current = {
+            table,
+            cols,
+            col,
+            startX: ev.clientX,
+            startW: widths[col],
+            widths,
+          };
+          document.body.classList.add("rich-col-resizing");
+          return;
+        }
+      }
     }
     if (!picked) return;
     ev.preventDefault();

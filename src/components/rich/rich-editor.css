@@ -94,6 +94,12 @@ body.rich-row-resizing * {
   user-select: none !important;
 }
 
+body.rich-col-resizing,
+body.rich-col-resizing * {
+  cursor: col-resize !important;
+  user-select: none !important;
+}
+
 /* 表格边缘「＋」：鼠标停在横线/竖线上出现，点一下在该处插入一行/一列 */
 .rich-table-edge-btn {
   position: absolute;

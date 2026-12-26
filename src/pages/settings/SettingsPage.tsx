@@ -42,8 +42,7 @@ import { isBuiltinWatermarkId, normalizeDefaultWatermarkId } from "../../lib/wat
 import { refreshSettings, useClipboardStore } from "../../store/clipboard";
 import { useI18nStore } from "../../store/i18n";
 import { PALETTES, useThemeStore, type LogoColor, type Palette, type Theme } from "../../store/theme";
-import { useGlassStore, type GlassSkin } from "../../store/glass";
-import { useSurfaceStore, type Surface, FRESH_INSTALL_KEY } from "../../store/surface";
+import { useSurfaceStore } from "../../store/surface";
 import { useEditorPrefsStore } from "../../store/editorPrefs";
 import { BG_DEFAULT_PRESET, BG_DEFAULTS, BG_PRESETS, useBackgroundStore } from "../../store/background";
 import { CUSTOM_DEFAULTS, useCustomStore, type CustomPalette } from "../../store/custom";
@@ -386,9 +385,7 @@ export default function SettingsPage() {
   const setPalette = useThemeStore((s) => s.setPalette);
   const logoColor = useThemeStore((s) => s.logoColor);
   const setLogoColor = useThemeStore((s) => s.setLogoColor);
-  const glass = useGlassStore();
   const surface = useSurfaceStore((s) => s.surface);
-  const setSurface = useSurfaceStore((s) => s.setSurface);
   const showLineNumbers = useEditorPrefsStore((s) => s.showLineNumbers);
   const setShowLineNumbers = useEditorPrefsStore((s) => s.setShowLineNumbers);
   const custom = useCustomStore();
@@ -2158,33 +2155,6 @@ export default function SettingsPage() {
             <div className="st-appearance-mode">
               <Segmented options={themeOptions} value={theme} onChange={setTheme} />
             </div>
-            <div className="st-appearance-mode">
-              <Segmented
-                options={[
-                  { id: "glass" as Surface, label: "玻璃" },
-                  { id: "solid" as Surface, label: "实色" },
-                ]}
-                value={surface}
-                onChange={(v) => {
-                  const next = v as Surface;
-                  /* 全新安装第一次切到玻璃：壁纸与主题色一次性一起换成藕荷（preset-7 mauve + orchid），
-                     之后再切材质完全按用户自己的选择，不再干预。 */
-                  if (next === "glass" && !localStorage.getItem("ic_glass_first_done")) {
-                    const fresh = localStorage.getItem(FRESH_INSTALL_KEY) === "1";
-                    if (fresh) {
-                      try {
-                        localStorage.setItem("ic_glass_first_done", "1");
-                      } catch {
-                        /* ignore */
-                      }
-                      bg.patch({ kind: "preset", preset: "mauve", accentManual: false });
-                      setPalette("orchid");
-                    }
-                  }
-                  setSurface(next);
-                }}
-              />
-            </div>
           </div>
             </div>
           </div>
@@ -2220,78 +2190,6 @@ export default function SettingsPage() {
             </div>
             </div>
           </div>
-          {surface === "glass" ? (
-            <>
-          <div className="st-block">
-            <div className="st-block-head">
-              <h3>玻璃质感</h3>
-              <div className="st-folder-actions">
-                <button
-                  className="btn btn-secondary btn-sm"
-                  title="把玻璃质感相关参数恢复为默认值"
-                  onClick={() => glass.reset()}
-                >
-                  <RefreshCw size={13} />
-                  {"恢复默认玻璃参数"}
-                </button>
-              </div>
-            </div>
-            <div className="st-block-body">
-              <SettingRow
-                label="质感"
-              >
-                <Segmented
-                  options={[
-                    { id: "heavy", label: "厚重" },
-                    { id: "clear", label: "通透" },
-                  ]}
-                  value={glass.skin}
-                  onChange={(v) => glass.setSkin(v as GlassSkin)}
-                />
-              </SettingRow>
-              <SliderRow
-                label="内容表面不透明度"
-                value={Math.round(glass.contentOpacity * 100)}
-                min={12}
-                max={72}
-                format={(n) => `${n}%`}
-                onChange={(n) => glass.patch({ contentOpacity: n / 100 })}
-              />
-              <SliderRow
-                label="内容表面模糊"
-                value={glass.contentBlur}
-                min={0}
-                max={28}
-                format={(n) => `${n}px`}
-                onChange={(n) => glass.patch({ contentBlur: n })}
-              />
-              <SliderRow
-                label={<span title="作用于标题栏、工具栏、卡片列表与标签栏，与主界面共用一套">{"导航/列表透明度"}</span>}
-                value={Math.round(glass.structOpacity * 100)}
-                min={5}
-                max={60}
-                format={(n) => `${n}%`}
-                onChange={(n) => glass.patch({ structOpacity: n / 100 })}
-              />
-              <SliderRow
-                label="导航/列表模糊"
-                value={glass.structBlur}
-                min={0}
-                max={24}
-                format={(n) => `${n}px`}
-                onChange={(n) => glass.patch({ structBlur: n })}
-              />
-              {palette === "custom" && (
-                <ActionBar>
-                  <button className="btn btn-secondary" onClick={openCustom}>
-                    {"编辑自定义颜色"}
-                  </button>
-                </ActionBar>
-              )}
-            </div>
-          </div>
-            </>
-          ) : null}
         </SettingSection>
 
         {/* 壁纸 */}

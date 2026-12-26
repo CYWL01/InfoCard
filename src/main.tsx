@@ -15,7 +15,6 @@ import "./styles/pages.css";
 import "./styles/glass-surfaces.css";
 import "./styles/glass-system.css";
 import "./styles/controls.css";
-import "./styles/glass-clear.css";
 import "./styles/readability.css";
 import "./styles/cardpage-surface.css";
 import "./styles/filterbar-unify.css";
@@ -30,7 +29,6 @@ try {
   document.documentElement.setAttribute("data-theme", st.theme);
   document.documentElement.setAttribute("data-palette", st.palette === "custom" ? "liquid" : st.palette);
   document.documentElement.setAttribute("data-logo", st.logoColor);
-  document.documentElement.setAttribute("data-glass", useGlassStore.getState().skin);
   document.documentElement.setAttribute("data-surface", useSurfaceStore.getState().surface);
   document.documentElement.setAttribute("data-show-line-numbers", useEditorPrefsStore.getState().showLineNumbers ? "true" : "false");
 } catch {

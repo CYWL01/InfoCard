@@ -150,8 +150,6 @@ export default function App() {
     document.documentElement.setAttribute("data-palette", palette === "custom" ? "liquid" : palette);
     // Logo 方块底色：brand（固定品牌蓝）/ accent（跟随主题色）/ dark（中性深色）
     document.documentElement.setAttribute("data-logo", logoColor);
-    // 玻璃质感档位：heavy（厚重，默认）/ clear（通透），组件级差异见 glass-clear.css。
-    document.documentElement.setAttribute("data-glass", glass.skin === "clear" ? "clear" : "heavy");
     // 界面材质：实色皮肤只作用于常规窗；shot / pin / toast 必须透明看到底图，强制 glass。
     const isTransparentWindow = isToast || isShot || isPin || isPinMenu;
     document.documentElement.setAttribute("data-surface", isTransparentWindow ? "glass" : surface);
@@ -170,7 +168,7 @@ export default function App() {
               ? "settings"
               : "main";
     document.documentElement.setAttribute("data-window", windowKind);
-  }, [theme, palette, logoColor, glass.skin, surface, showLineNumbers, isToast, isShot, isPin, isPinMenu, isSettings]);
+  }, [theme, palette, logoColor, surface, showLineNumbers, isToast, isShot, isPin, isPinMenu, isSettings]);
 
   // 壁纸优先：预设壁纸 → 该壁纸的配套配色（图片壁纸的取色在设置页选择时完成，纯色沿用当前配色）。
   // accentManual 只表示「用户在当前这张壁纸上手动选过配色」，换壁纸时由选择壁纸的地方清掉。
@@ -244,11 +242,11 @@ export default function App() {
     // 实色皮肤面板不透明，文字对比度由实色配方保证，跳过玻璃薄衬守卫。
     if (surface === "solid") return;
     applyContrastGuard();
-  }, [theme, palette, glass.skin, surface, bg.kind, bg.preset, bg.imagePath, bg.scrim, custom.background]);
+  }, [theme, palette, surface, bg.kind, bg.preset, bg.imagePath, bg.scrim, custom.background]);
 
   useEffect(() => {
     const onStorage = (e: StorageEvent) => {
-      if (e.key === "ic_glass_settings_liquid_v3" || e.key === "ic_glass_skin") glass.hydrate();
+      if (e.key === "ic_glass_settings_liquid_v3") glass.hydrate();
       if (e.key === "ic_surface_mode") useSurfaceStore.getState().hydrate();
       if (e.key === "ic_show_line_numbers" || e.key === "ic_math_image_fallback") useEditorPrefsStore.getState().hydrate();
       if (e.key === "ic_custom_palette") custom.hydrate();

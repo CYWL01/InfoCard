@@ -16,31 +16,11 @@ export const GLASS_DEFAULTS: GlassSettings = {
   structBlur: 14,
 };
 
-/**
- * 玻璃质感档位（2026-11-26）：同一套参数体系下的两档预设。
- * - heavy：现有"厚重"配方，取 GLASS_DEFAULTS，玻璃参数零变化（老样式原样保留）。
- * - clear：更通透的配方，面板更薄、模糊更少，背景纹理更清楚；
- *   组件级差异（搜索框去模糊、chip 透明、统一圆角）由 glass-clear.css 承担。
- * 档位只决定"配方"，四个滑块仍可继续微调；切档会套用该档推荐值。
- */
-export type GlassSkin = "heavy" | "clear";
-
-export const GLASS_SKIN_PRESETS: Record<GlassSkin, GlassSettings> = {
-  heavy: { ...GLASS_DEFAULTS },
-  clear: { contentOpacity: 0.18, contentBlur: 12, structOpacity: 0.10, structBlur: 6 },
-};
+/* 玻璃质感档位（heavy / clear）与 glass-clear.css 已随「只保留实色」整体下线：
+   材质只有一个实色配方，不再有档位切换。下面这些参数只服务 applyGlassVars 的历史变量写入
+   （实色模式下这些变量会被清掉，交由 solid-skin.css 接管）。 */
 
 const KEY = "ic_glass_settings_liquid_v3";
-const SKIN_KEY = "ic_glass_skin";
-
-/** 初始档位：读不到或非法一律回落 heavy（保证老用户界面像素不变） */
-export function resolveInitialGlassSkin(): GlassSkin {
-  try {
-    return localStorage.getItem(SKIN_KEY) === "clear" ? "clear" : "heavy";
-  } catch {
-    return "heavy";
-  }
-}
 
 const clamp = (n: number, a: number, b: number) => Math.min(b, Math.max(a, Number(n) || 0));
 
@@ -62,15 +42,12 @@ function load(): GlassSettings {
 
 export const useGlassStore = create<
   GlassSettings & {
-    skin: GlassSkin;
     patch: (p: Partial<GlassSettings>) => void;
-    setSkin: (s: GlassSkin) => void;
     reset: () => void;
     hydrate: () => void;
   }
 >((set, get) => ({
   ...load(),
-  skin: resolveInitialGlassSkin(),
   patch: (p) => {
     const next = { ...get(), ...p };
     const data: GlassSettings = {
@@ -84,23 +61,13 @@ export const useGlassStore = create<
     } catch {}
     set(data);
   },
-  /** 切档：写入档位 + 立即套用该档推荐参数（之后仍可拖滑块微调） */
-  setSkin: (s) => {
-    const preset = GLASS_SKIN_PRESETS[s] ?? GLASS_SKIN_PRESETS.heavy;
-    try {
-      localStorage.setItem(SKIN_KEY, s);
-      localStorage.setItem(KEY, JSON.stringify(preset));
-    } catch {}
-    set({ ...preset, skin: s });
-  },
   reset: () => {
-    const preset = GLASS_SKIN_PRESETS[get().skin] ?? { ...GLASS_DEFAULTS };
     try {
-      localStorage.setItem(KEY, JSON.stringify(preset));
+      localStorage.setItem(KEY, JSON.stringify(GLASS_DEFAULTS));
     } catch {}
-    set({ ...preset });
+    set({ ...GLASS_DEFAULTS });
   },
-  hydrate: () => set({ ...load(), skin: resolveInitialGlassSkin() }),
+  hydrate: () => set({ ...load() }),
 }));
 
 /**

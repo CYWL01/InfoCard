@@ -317,8 +317,11 @@ export default function PinPage() {
       }
       await win.setSize(new PhysicalSize(w, h));
       await win.setPosition(new PhysicalPosition(x, y));
-    } catch {
-      /* 窗口 API 不可用时保持原样，面板仍会在窗口内收边 */
+      const after = await win.outerSize();
+      void api.logLine(`[pin-annot] expand ${size.width}x${size.height} -> want ${w}x${h} got ${after.width}x${after.height}`);
+    } catch (e) {
+      // 能力/权限不足时 setSize 会拒绝：必须留痕，否则看起来像"什么都没发生"
+      void api.logLine(`[pin-annot] expand fail: ${String(e)}`);
     }
   }, []);
 

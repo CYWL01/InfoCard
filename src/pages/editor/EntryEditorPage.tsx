@@ -1319,6 +1319,7 @@ export default function EntryEditorPage() {
       const y = pos.y + Math.round(size.height * 0.16);
       await api.openMathKeyboard(Math.round(x), Math.round(y));
     } catch (e) {
+      void api.logLine(`[mathkbd] open fail: ${String(e)}`);
       push(`打开屏幕键盘失败：${String(e)}`, "err");
     }
   }, [push]);

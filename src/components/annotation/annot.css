@@ -28,17 +28,19 @@
   --an-dur: var(--ds-dur-fast, 140ms);
   --an-ease: var(--ds-ease, cubic-bezier(.2, .8, .2, 1));
 
-  --an-fg: var(--text-1);
-  --an-fg-2: var(--text-2, var(--text-1));
-  --an-fg-3: var(--text-3, var(--text-2, var(--text-1)));
+  /* 字色/边线一律跟着上面那套主题值走，不再直接吃宿主的 --text-1：
+     宿主是浅色时 --text-1 是深色字，压在深色面板上就看不见（用户批注：看不清）。 */
+  --an-fg: var(--an-fg-fixed);
+  --an-fg-2: var(--an-fg-2-fixed);
+  --an-fg-3: var(--an-fg-3-fixed);
   --an-accent: var(--accent);
   --an-accent-fg: var(--accent-text, #182118);
   --an-danger: #d96a5e;
 
-  --an-field-bg: var(--ds-veil, rgba(255, 255, 255, .06));
-  --an-hover-bg: var(--surface-hover, rgba(255, 255, 255, .08));
-  --an-edge: var(--border, rgba(255, 255, 255, .12));
-  --an-edge-strong: var(--border-strong, rgba(255, 255, 255, .22));
+  --an-field-bg: var(--an-field-bg-fixed);
+  --an-hover-bg: var(--an-hover-fixed);
+  --an-edge: var(--an-edge-fixed);
+  --an-edge-strong: var(--an-edge-fixed);
   --an-shadow: var(--shadow-lift, 0 18px 44px -20px rgba(0, 0, 0, .55));
 
   font-family: var(--font-ui);
@@ -48,16 +50,35 @@
   -webkit-font-smoothing: antialiased;
 }
 
-/* 面板底衬：截图/贴图都把标注浮在任意画面上，所以这套颜色**不跟宿主主题走**。
-   以前按 html[data-theme] 取两份值，截图窗强制深色、贴图窗跟随应用浅色，
-   同一个面板在两边就是两套皮肤（用户批注）。现在只在 .an-scope 上定义一次。 */
+/* 面板配色 = 软件主题（深色一套、浅色一套），几何尺寸只有一份。
+   以前是两处错误：① 按窗口各取一份值（截图窗深、贴图窗浅）→ 看着像两套皮肤；
+   ② 干脆写死深色 → 应用是浅色时，深色面板配深色文字，直接看不清。
+   现在：只有 html[data-theme] 决定颜色，两个窗口同主题就同一套。 */
 .an-scope {
-  /* 属性面板是「工具面板」，不是装饰性玻璃：底色必须不透明，
-     否则在浅色贴图/浅色画面上文字直接糊掉（用户批注：面板是透明的、看不清）。 */
+  /* 深色（默认） */
   --an-panel-bg: rgba(20, 24, 26, 0.82);
   --an-panel-bg-solid: #14181a;
   --an-panel-edge: rgba(255, 255, 255, 0.12);
   --an-track: rgba(255, 255, 255, 0.20);
+  --an-fg-fixed: #f2f4f6;
+  --an-fg-2-fixed: #c9cfd6;
+  --an-fg-3-fixed: #98a1ab;
+  --an-field-bg-fixed: rgba(255, 255, 255, 0.06);
+  --an-edge-fixed: rgba(255, 255, 255, 0.12);
+  --an-hover-fixed: rgba(255, 255, 255, 0.08);
+}
+
+html[data-theme="light"] .an-scope {
+  --an-panel-bg: rgba(255, 255, 255, 0.92);
+  --an-panel-bg-solid: #ffffff;
+  --an-panel-edge: rgba(0, 0, 0, 0.10);
+  --an-track: rgba(0, 0, 0, 0.16);
+  --an-fg-fixed: #1b1f24;
+  --an-fg-2-fixed: #4a525b;
+  --an-fg-3-fixed: #6f7883;
+  --an-field-bg-fixed: rgba(0, 0, 0, 0.04);
+  --an-edge-fixed: rgba(0, 0, 0, 0.10);
+  --an-hover-fixed: rgba(0, 0, 0, 0.06);
 }
 
 /* ============================ 面板外壳 ============================ */

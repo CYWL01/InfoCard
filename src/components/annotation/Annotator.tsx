@@ -40,6 +40,7 @@ import {
   moveShape,
   resizeShape,
   sampleRelLuminance,
+  shapeBounds,
   textEditHandles,
   textPadOf,
   wmLayerOf,
@@ -219,6 +220,12 @@ const CURSOR_EDIT_HANDLE = ["nwse-resize", "nesw-resize", "ew-resize", "ew-resiz
 function cursorForHandle(s: Shape | undefined, handle: number): string {
   if (s?.kind === "arrow") return "move";
   return CURSOR_BY_HANDLE[handle] ?? "default";
+}
+
+/** 点是否落在形状外框内（含少量容差）。已选中的形状用它判定「按下即可拖动」。 */
+function insideBounds(s: Shape, x: number, y: number, pad = 6): boolean {
+  const b = shapeBounds(s);
+  return x >= b.x - pad && x <= b.x + b.w + pad && y >= b.y - pad && y <= b.y + b.h + pad;
 }
 
 const EDIT_RING_PAD = 8;
@@ -1423,7 +1430,9 @@ const Annotator = forwardRef<AnnotatorHandle, AnnotatorProps>(function Annotator
       const copyDrag = (e.ctrlKey || e.metaKey) && e.altKey;
       if (cur != null) {
         const s = shapesRef.current[cur];
-        if (s && hitTestShape(s, x, y)) {
+        // 选中之后，在它的外框内任意位置按下都能拖动（矩形/箭头这类是描边命中，
+        // 只认线的话就会出现「锚点出来了但拖不动」）。线本身仍然优先。
+        if (s && (hitTestShape(s, x, y) || insideBounds(s, x, y))) {
           e.preventDefault();
           e.stopPropagation();
           startMove(cur, s, copyDrag);

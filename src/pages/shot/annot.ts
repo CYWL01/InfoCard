@@ -752,20 +752,27 @@ export function resizeShape(s: Shape, handle: number, nx: number, ny: number): S
 
 export function drawSelection(ctx: CanvasRenderingContext2D, s: Shape, ink = "rgba(255, 255, 255, 0.95)") {
   ctx.save();
+  // 底衬反色：白线下面垫一层黑、黑线下面垫一层白，任何底图（白文档/深色图）都看得见
+  const whiteInk = /255,\s*255,\s*255/.test(ink);
+  const halo = whiteInk ? "rgba(0, 0, 0, 0.55)" : "rgba(255, 255, 255, 0.75)";
   if (s.kind !== "arrow") {
     const b = shapeBounds(s);
     const x = b.x - 3.5;
     const y = b.y - 3.5;
     const w = b.w + 7;
     const h = b.h + 7;
-    // 单色虚线：颜色由底图亮度决定（深色底给白、浅色底给近黑），始终只有一条线。
-    ctx.lineWidth = 1;
-    ctx.setLineDash([4, 3]);
-    ctx.strokeStyle = ink;
+    // 一条虚线（颜色由底图亮度决定），下面压一层反色实线当描边，保证边界清楚。
+    ctx.setLineDash([]);
+    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = halo;
     ctx.shadowColor = "transparent";
     ctx.shadowBlur = 0;
     ctx.shadowOffsetX = 0;
     ctx.shadowOffsetY = 0;
+    ctx.strokeRect(x, y, w, h);
+    ctx.setLineDash([5, 4]);
+    ctx.lineWidth = 1.25;
+    ctx.strokeStyle = ink;
     ctx.strokeRect(x, y, w, h);
     ctx.setLineDash([]);
   }
@@ -774,10 +781,11 @@ export function drawSelection(ctx: CanvasRenderingContext2D, s: Shape, ink = "rg
     // 文本框隐藏上中/下中锚点（高度自动）
     if (s.kind === "text" && (i === 1 || i === 6)) continue;
     const [hx, hy] = pts[i];
+    // 锚点：实心 + 反色描边，白底黑底都看得见
     ctx.fillStyle = ink;
-    ctx.strokeStyle = ink;
-    ctx.lineWidth = 1;
     ctx.fillRect(hx - 4, hy - 4, 8, 8);
+    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = halo;
     ctx.strokeRect(hx - 4, hy - 4, 8, 8);
   }
   ctx.restore();

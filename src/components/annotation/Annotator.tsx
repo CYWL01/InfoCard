@@ -20,6 +20,7 @@ import {
   useImperativeHandle,
 } from "react";
 import type { CSSProperties, PointerEvent as RPointerEvent, ReactNode } from "react";
+import { createPortal } from "react-dom";
 import {
   ANNOT_COLORS,
   DEFAULT_FILL_STYLE,
@@ -32,7 +33,6 @@ import {
   drawShapes,
   drawTextEditGuide,
   drawWatermark,
-  handlePoints,
   hitHandle,
   hitTestShape,
   layoutText,
@@ -40,7 +40,6 @@ import {
   moveShape,
   resizeShape,
   sampleRelLuminance,
-  shapeBounds,
   textEditHandles,
   textPadOf,
   wmLayerOf,
@@ -303,6 +302,16 @@ export type AnnotatorProps = {
   secondary: string;
   /** near=浮在结果区附近（截图）；inline=排在容器里（贴图） */
   dock?: "near" | "inline";
+  /** 工具坞挂到宿主指定容器（贴图页在图片外单独一条坞） */
+  dockPortal?: HTMLElement | null;
+  /** 坞最前面的宿主按钮（贴图的「拖动窗口」把手） */
+  leading?: ReactNode;
+  /** 进入时的初始工具 */
+  initialTool?: Tool;
+  /** 进入时是否直接铺一层默认水印（右键菜单「水印」入口） */
+  initialWatermark?: boolean;
+  /** 工具切换回调（宿主据此决定空白处拖动是移动窗口还是画标注） */
+  onToolChange?: (tool: Tool) => void;
   /** 宿主额外工具按钮，插在工具组之后 */
   tools?: ReactNode;
   /** 宿主额外动作按钮（OCR / 翻译 / 贴到桌面…），插在确认键之前 */
@@ -322,34 +331,6 @@ export type AnnotatorProps = {
 };
 
 /* ───────────────────────── 样式面板小件 ───────────────────────── */
-
-function StyleToggle({ label, checked, onChange }: { label: string; checked: boolean; onChange: (v: boolean) => void }) {
-  return (
-    <label className="shot-style-row shot-style-toggle">
-      <span>{label}</span>
-      <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} />
-    </label>
-  );
-}
-
-function StyleColor({
-  label,
-  value,
-  onChange,
-  disabled,
-}: {
-  label: string;
-  value: string;
-  onChange: (v: string) => void;
-  disabled?: boolean;
-}) {
-  return (
-    <label className={`shot-style-row${disabled ? " disabled" : ""}`}>
-      <span>{label}</span>
-      <input type="color" value={value} disabled={disabled} onChange={(e) => onChange(e.target.value)} />
-    </label>
-  );
-}
 
 function StyleNum({
   label,
@@ -458,6 +439,11 @@ const Annotator = forwardRef<AnnotatorHandle, AnnotatorProps>(function Annotator
     accentRgb,
     secondary,
     dock = "near",
+    dockPortal,
+    leading,
+    initialTool,
+    initialWatermark,
+    onToolChange,
     tools,
     actions,
     confirmLabel,
@@ -478,7 +464,7 @@ const Annotator = forwardRef<AnnotatorHandle, AnnotatorProps>(function Annotator
   stageRef.current = stage;
 
   // 工具与样式
-  const [tool, setTool] = useState<Tool>("select");
+  const [tool, setTool] = useState<Tool>(initialTool ?? "select");
   const [color, setColor] = useState(DEFAULTS.color);
   const [stroke, setStroke] = useState(DEFAULTS.stroke);
   const [textSize, setTextSize] = useState(DEFAULTS.textSize);
@@ -496,7 +482,6 @@ const Annotator = forwardRef<AnnotatorHandle, AnnotatorProps>(function Annotator
   const [textPreview, setTextPreview] = useState<Bounds | null>(null);
   const [dragging, setDragging] = useState(false);
   const [cursor, setCursor] = useState("default");
-  const [fontTick, setFontTick] = useState(0);
 
   // 历史
   const [historyPos, setHistoryPos] = useState(0);
@@ -521,7 +506,7 @@ const Annotator = forwardRef<AnnotatorHandle, AnnotatorProps>(function Annotator
   const [wmImage, setWmImage] = useState<string | undefined>(undefined);
   const [wmAssetId, setWmAssetId] = useState<string | undefined>(undefined);
   const [wmOffset, setWmOffset] = useState({ x: 0, y: 0 });
-  const [wmTone, setWmTone] = useState<"auto" | "light" | "dark">("auto");
+  const [wmTone] = useState<"auto" | "light" | "dark">("auto");
 
   // refs
   const rootRef = useRef<HTMLDivElement>(null);
@@ -785,6 +770,7 @@ const Annotator = forwardRef<AnnotatorHandle, AnnotatorProps>(function Annotator
       setStyleOpen(false);
       setCtxOpen(false);
       setTool(next);
+      onToolChange?.(next);
       if (next === "text") {
         setColor("#FFFFFF");
         setActiveTpl("white-outline");
@@ -935,6 +921,15 @@ const Annotator = forwardRef<AnnotatorHandle, AnnotatorProps>(function Annotator
   const effWmImage = selWm ? selWm.image : wmImage;
   const effWmAssetId = selWm ? selWm.assetId : wmAssetId;
   const effWmTone = selWm?.tone ?? wmTone;
+
+  // 进入即铺水印（右键菜单「水印」入口）
+  const mountedRef = useRef(false);
+  useEffect(() => {
+    if (mountedRef.current) return;
+    mountedRef.current = true;
+    if (initialWatermark) void enableWatermark();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const applyWm = useCallback(
     (patch: WmPanelPatch) => {
@@ -1169,7 +1164,7 @@ const Annotator = forwardRef<AnnotatorHandle, AnnotatorProps>(function Annotator
       drawTextEditGuide(ctx, box, EDIT_RING_PAD);
       ctx.restore();
     }
-  }, [shapes, draft, area, stage, sel, dragging, textEdit, textPreview, fontTick, wmLayers, bitmap, bmpW, bmpH, ink, accentRgb, onInk]);
+  }, [shapes, draft, area, stage, sel, dragging, textEdit, textPreview, wmLayers, bitmap, bmpW, bmpH, ink, accentRgb, onInk]);
 
   /* ───── 烘焙 ───── */
   const bake = useCallback((): HTMLCanvasElement | null => {
@@ -2119,21 +2114,92 @@ const Annotator = forwardRef<AnnotatorHandle, AnnotatorProps>(function Annotator
     </>
   );
 
+  const cssVars = {
+    "--an-accent": accent,
+    "--an-accent-rgb": accentRgb,
+    "--an-secondary": secondary,
+    "--sel-ink": ink,
+  } as CSSProperties;
+
+  const renderDock = () => (
+    <div
+      ref={dockRef}
+      className={`an-dock-wrap${dock === "near" ? " is-near" : ""}`}
+      style={
+        dock === "near"
+          ? { ...cssVars, left: dockPos?.left ?? 0, top: dockPos?.top ?? 0, visibility: dockPos ? "visible" : "hidden" }
+          : cssVars
+      }
+    >
+      <AnnotDock className="shot-toolbar an-dock" onPointerDown={(e) => e.stopPropagation()}>
+        {leading}
+        {TOOLS.map((item) => (
+          <AnnotToolButton
+            key={item.id}
+            icon={item.id}
+            label={t(item.labelKey)}
+            active={tool === item.id}
+            className="shot-icon-btn"
+            onClick={() => selectTool(item.id)}
+          />
+        ))}
+        {tools ? (
+          <>
+            <AnnotSep />
+            {tools}
+          </>
+        ) : null}
+        <AnnotSep />
+        <AnnotToolButton
+          icon="undo"
+          label={t("shotUndo")}
+          disabled={historyPos <= 0}
+          className="shot-icon-btn"
+          onClick={undo}
+        />
+        <AnnotToolButton
+          icon="redo"
+          label={t("shotRedo")}
+          disabled={historyPos >= historyLen - 1}
+          className="shot-icon-btn"
+          onClick={redo}
+        />
+        <AnnotSep />
+        {actions}
+        <AnnotToolButton
+          icon="check"
+          label={confirmLabel ?? t("confirm")}
+          className="shot-icon-btn shot-confirm"
+          onClick={onConfirm}
+        />
+        <AnnotToolButton
+          icon="x"
+          label={cancelLabel ?? t("cancel")}
+          className="shot-icon-btn shot-cancel"
+          onClick={onCancel}
+        />
+      </AnnotDock>
+    </div>
+  );
+
   return (
     <div
       ref={rootRef}
       className={`an-stage${dock === "inline" ? " is-inline" : ""}`}
       style={
         {
+          ...cssVars,
+          ...(tool === "select" ? { cursor } : {}),
           width: stage.w,
           height: stage.h,
-          "--an-accent": accent,
-          "--an-accent-rgb": accentRgb,
-          "--an-secondary": secondary,
-          "--sel-ink": ink,
         } as CSSProperties
       }
       data-cursor={cursor !== "default" ? cursor : undefined}
+      onPointerDown={(e) => {
+        // 工具自己的浮层（文字输入/属性面板）不冒泡到宿主，避免宿主的窗口拖拽被误触发
+        const t = e.target as HTMLElement;
+        if (t.closest(".an-textarea, .an-float, .an-panel, .an-dock-wrap")) e.stopPropagation();
+      }}
       onContextMenu={(e) => {
         e.preventDefault();
         if (!area) return;
@@ -2161,14 +2227,22 @@ const Annotator = forwardRef<AnnotatorHandle, AnnotatorProps>(function Annotator
       {tool !== "select" && (
         <div
           className={`an-draw${tool === "text" ? " text" : ""}`}
-          onPointerDown={onPointerDown}
-          onPointerMove={onPointerMove}
-          onPointerUp={() => {
+          onPointerDown={(e) => {
+            e.stopPropagation();
+            onPointerDown(e);
+          }}
+          onPointerMove={(e) => {
+            e.stopPropagation();
+            onPointerMove(e);
+          }}
+          onPointerUp={(e) => {
+            e.stopPropagation();
             wmDragRef.current = null;
             if (tool === "text") endText();
             else endDraw(false);
           }}
-          onPointerCancel={() => {
+          onPointerCancel={(e) => {
+            e.stopPropagation();
             wmDragRef.current = null;
             if (tool === "text") {
               startRef.current = null;
@@ -2303,63 +2377,7 @@ const Annotator = forwardRef<AnnotatorHandle, AnnotatorProps>(function Annotator
         </AnnotPanel>
       )}
 
-      <div
-        ref={dockRef}
-        className={`an-dock-wrap${dock === "near" ? " is-near" : ""}`}
-        style={
-          dock === "near"
-            ? { left: dockPos?.left ?? 0, top: dockPos?.top ?? 0, visibility: dockPos ? "visible" : "hidden" }
-            : undefined
-        }
-      >
-        <AnnotDock className="shot-toolbar an-dock">
-          {TOOLS.map((item) => (
-            <AnnotToolButton
-              key={item.id}
-              icon={item.id}
-              label={t(item.labelKey)}
-              active={tool === item.id}
-              className="shot-icon-btn"
-              onClick={() => selectTool(item.id)}
-            />
-          ))}
-          {tools ? (
-            <>
-              <AnnotSep />
-              {tools}
-            </>
-          ) : null}
-          <AnnotSep />
-          <AnnotToolButton
-            icon="undo"
-            label={t("shotUndo")}
-            disabled={historyPos <= 0}
-            className="shot-icon-btn"
-            onClick={undo}
-          />
-          <AnnotToolButton
-            icon="redo"
-            label={t("shotRedo")}
-            disabled={historyPos >= historyLen - 1}
-            className="shot-icon-btn"
-            onClick={redo}
-          />
-          <AnnotSep />
-          {actions}
-          <AnnotToolButton
-            icon="check"
-            label={confirmLabel ?? t("confirm")}
-            className="shot-icon-btn shot-confirm"
-            onClick={onConfirm}
-          />
-          <AnnotToolButton
-            icon="x"
-            label={cancelLabel ?? t("cancel")}
-            className="shot-icon-btn shot-cancel"
-            onClick={onCancel}
-          />
-        </AnnotDock>
-      </div>
+      {dockPortal ? createPortal(renderDock(), dockPortal) : renderDock()}
     </div>
   );
 });

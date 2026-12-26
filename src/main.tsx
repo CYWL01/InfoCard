@@ -12,8 +12,6 @@ import "./styles/tokens.css";
 import "./styles/base.css";
 import "./styles/animations.css";
 import "./styles/pages.css";
-import "./styles/glass-surfaces.css";
-import "./styles/glass-system.css";
 import "./styles/controls.css";
 import "./styles/readability.css";
 import "./styles/cardpage-surface.css";

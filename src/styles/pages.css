@@ -745,8 +745,6 @@
   border: 2px dashed var(--gold-soft);
   border-radius: var(--radius-card);
   background: var(--glass);
-  backdrop-filter: blur(var(--glass-blur, 14px)) saturate(var(--glass-saturate, 1.2));
-  -webkit-backdrop-filter: blur(var(--glass-blur, 14px)) saturate(var(--glass-saturate, 1.2));
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -1753,8 +1751,6 @@
   background: var(--glass);
   border: 1px solid var(--glass-border);
   border-radius: var(--ds-radius-nav);
-  backdrop-filter: blur(var(--glass-blur, 14px)) saturate(var(--glass-saturate, 1.2));
-  -webkit-backdrop-filter: blur(var(--glass-blur, 14px)) saturate(var(--glass-saturate, 1.2));
   box-shadow: var(--shadow-inset), var(--panel-shadow);
 }
 .titlebar-logo {
@@ -1770,8 +1766,6 @@
   background: var(--glass);
   border-color: var(--glass-border);
   border-radius: var(--ds-radius-control);
-  backdrop-filter: blur(var(--glass-blur, 14px)) saturate(var(--glass-saturate, 1.2));
-  -webkit-backdrop-filter: blur(var(--glass-blur, 14px)) saturate(var(--glass-saturate, 1.2));
 }
 .search-input:focus {
   border-color: var(--accent);
@@ -1783,8 +1777,6 @@
   background: var(--glass);
   border: 1px solid var(--glass-border);
   border-radius: var(--ds-radius-panel);
-  backdrop-filter: blur(var(--glass-blur, 14px)) saturate(var(--glass-saturate, 1.2));
-  -webkit-backdrop-filter: blur(var(--glass-blur, 14px)) saturate(var(--glass-saturate, 1.2));
   box-shadow: var(--panel-shadow);
 }
 .entry {
@@ -1795,20 +1787,14 @@
   background: var(--glass);
   border: 1px solid var(--glass-border);
   border-radius: 0 0 var(--ds-radius-nav) var(--ds-radius-nav);
-  backdrop-filter: blur(var(--glass-blur, 14px)) saturate(var(--glass-saturate, 1.2));
-  -webkit-backdrop-filter: blur(var(--glass-blur, 14px)) saturate(var(--glass-saturate, 1.2));
 }
 .cardpage-toolbar {
   background: var(--glass);
   border-bottom-color: var(--glass-border);
-  backdrop-filter: blur(var(--glass-blur, 14px)) saturate(var(--glass-saturate, 1.2));
-  -webkit-backdrop-filter: blur(var(--glass-blur, 14px)) saturate(var(--glass-saturate, 1.2));
 }
 .cardpage .card {
   background: var(--glass);
   border-color: var(--glass-border);
-  backdrop-filter: blur(var(--glass-blur, 14px)) saturate(var(--glass-saturate, 1.2));
-  -webkit-backdrop-filter: blur(var(--glass-blur, 14px)) saturate(var(--glass-saturate, 1.2));
 }
 
 /* 2026-10-31：标签统一到左上角一行；来源为应用名 */
@@ -1840,8 +1826,6 @@
   border: 1px solid var(--glass-border);
   border-radius: var(--ds-radius-nav);
   background: var(--glass);
-  backdrop-filter: blur(var(--glass-blur, 14px)) saturate(var(--glass-saturate, 1.2));
-  -webkit-backdrop-filter: blur(var(--glass-blur, 14px)) saturate(var(--glass-saturate, 1.2));
   box-shadow: var(--shadow-inset), 0 12px 28px -24px var(--scrim);
 }
 
@@ -1936,8 +1920,6 @@
   top: 12px;
   margin-top: 12px;
   background: var(--glass);
-  backdrop-filter: blur(var(--glass-blur, 14px)) saturate(var(--glass-saturate, 1.2));
-  -webkit-backdrop-filter: blur(var(--glass-blur, 14px)) saturate(var(--glass-saturate, 1.2));
   border: 1px solid var(--glass-border);
   border-radius: var(--ds-radius-panel);
 }
@@ -1950,8 +1932,6 @@
 }
 .detail-sticky {
   background: var(--glass-content, rgba(255, 252, 246, 0.88));
-  backdrop-filter: blur(var(--glass-blur, 14px)) saturate(var(--glass-saturate, 1.2));
-  -webkit-backdrop-filter: blur(var(--glass-blur, 14px)) saturate(var(--glass-saturate, 1.2));
 }
 /* 透明玻璃层使用可调的模糊参数 */
 .titlebar,
@@ -1959,8 +1939,6 @@
 .search-input,
 .list-slot .card,
 .cardpage-toolbar {
-  backdrop-filter: blur(var(--glass-blur, 14px)) saturate(var(--glass-saturate, 1.2));
-  -webkit-backdrop-filter: blur(var(--glass-blur, 14px)) saturate(var(--glass-saturate, 1.2));
 }
 
 /* kind 徽章颜色已统一到 §11.5 的 4 个 --ds-tone-*，配色/主题差异由 token 自带变体承担。 */
@@ -2009,8 +1987,6 @@ html[data-palette="liquid"] .cardpage-toolbar {
   background: var(--glass) !important;
   border: 1px solid var(--glass-border) !important;
   box-shadow: var(--shadow-inset) !important;
-  backdrop-filter: blur(var(--glass-blur, 14px)) saturate(var(--glass-saturate, 1.2));
-  -webkit-backdrop-filter: blur(var(--glass-blur, 14px)) saturate(var(--glass-saturate, 1.2));
 }
 /* 详情容器本身不再是 Card；内部拆成筛选 Card + 详情 Card */
 html[data-palette="liquid"] .cardpage .card-editor-pane {
@@ -2019,8 +1995,6 @@ html[data-palette="liquid"] .cardpage .card-editor-pane {
   border: 0 !important;
   border-radius: var(--ds-radius-panel) !important;
   box-shadow: none !important;
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
   overflow: hidden;
   display: flex;
   flex-direction: column;
@@ -2042,7 +2016,6 @@ html[data-palette="liquid"] .cardpage .card-editor-pane {
   background: transparent;
   border: 1px solid var(--glass-border);
   box-shadow: var(--shadow-inset), 0 12px 30px -24px rgba(20,43,83,.28);
-  backdrop-filter: none;
 }
 .detail-content-card {
   flex: 1;
@@ -2054,7 +2027,6 @@ html[data-palette="liquid"] .cardpage .card-editor-pane {
   background: transparent;
   border: 1px solid var(--glass-border);
   box-shadow: var(--shadow-inset), 0 12px 30px -24px rgba(20,43,83,.28);
-  backdrop-filter: none;
 }
 .detail-filter-card .editor-head {
   padding: 2px 0 6px;
@@ -2168,8 +2140,6 @@ html.editor-transparent .editor-tabs {
 }
 html.editor-transparent .editor-titlebar {
   background: var(--glass) !important;
-  backdrop-filter: blur(var(--glass-blur, 14px)) saturate(var(--glass-saturate, 1.2));
-  -webkit-backdrop-filter: blur(var(--glass-blur, 14px)) saturate(var(--glass-saturate, 1.2));
 }
 
 /* InfoCard 编辑器：整个编辑器四角保持窗口外框圆角；标题栏自身不使用圆角 */
@@ -2247,16 +2217,12 @@ html.editor-transparent #root {
 /* ---------- 命令面板：不透明玻璃、增强对比/模糊/边框/阴影 ---------- */
 .cmd-palette-backdrop {
   background: rgba(8, 12, 20, 0.46);
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
 }
 .cmd-palette {
   background-image: linear-gradient(var(--glass-content, rgba(var(--bg-rgb, 20, 28, 22), 0.62)), var(--glass-content, rgba(var(--bg-rgb, 20, 28, 22), 0.62)));
   border: 1px solid var(--glass-border);
   border-radius: var(--ds-radius-panel);
   box-shadow: var(--shadow-lift), inset 0 1px 0 rgba(255, 255, 255, 0.55);
-  backdrop-filter: blur(var(--glass-blur, 14px)) saturate(var(--glass-saturate, 1.2));
-  -webkit-backdrop-filter: blur(var(--glass-blur, 14px)) saturate(var(--glass-saturate, 1.2));
   color: var(--text-1);
   max-height: min(68vh, 640px);
 }
@@ -2298,8 +2264,6 @@ html.editor-transparent #root {
 .prefs-modal {
   padding: 16px;
   background: rgba(8, 12, 20, 0.46);
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
   overflow-y: auto;
 }
 .prefs-box {
@@ -2311,8 +2275,6 @@ html.editor-transparent #root {
   border: 1px solid var(--glass-border);
   border-radius: var(--ds-radius-panel);
   box-shadow: var(--shadow-lift), inset 0 1px 0 rgba(255, 255, 255, 0.55);
-  backdrop-filter: blur(var(--glass-blur, 14px)) saturate(var(--glass-saturate, 1.2));
-  -webkit-backdrop-filter: blur(var(--glass-blur, 14px)) saturate(var(--glass-saturate, 1.2));
   overflow: hidden;
   color: var(--text-1);
 }
@@ -2320,8 +2282,6 @@ html.editor-transparent #root {
   flex: none;
   padding: 14px 16px;
   background: var(--glass);
-  backdrop-filter: blur(var(--glass-blur, 14px)) saturate(var(--glass-saturate, 1.2));
-  -webkit-backdrop-filter: blur(var(--glass-blur, 14px)) saturate(var(--glass-saturate, 1.2));
   border-bottom: 1px solid var(--glass-border);
   color: var(--text-1);
   font-size: 13.5px;
@@ -2498,8 +2458,6 @@ html.editor-transparent #root {
   padding: 0 var(--ds-space-4);
   background: var(--glass);
   border-color: var(--glass-border);
-  backdrop-filter: blur(var(--glass-blur, 14px)) saturate(var(--glass-saturate, 1.2));
-  -webkit-backdrop-filter: blur(var(--glass-blur, 14px)) saturate(var(--glass-saturate, 1.2));
 }
 .date-filter > .date-chip .date-chip-value {
   max-width: 130px;
@@ -2529,8 +2487,6 @@ html.editor-transparent #root {
   background: var(--glass-content, var(--glass));
   border: 1px solid var(--glass-border);
   box-shadow: var(--shadow-lift), inset 0 1px 0 rgba(255, 255, 255, 0.32);
-  backdrop-filter: blur(var(--glass-blur, 14px)) saturate(var(--glass-saturate, 1.2));
-  -webkit-backdrop-filter: blur(var(--glass-blur, 14px)) saturate(var(--glass-saturate, 1.2));
   scrollbar-width: thin;
   scrollbar-color: var(--scrollbar) transparent;
   scrollbar-gutter: stable;

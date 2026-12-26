@@ -402,8 +402,6 @@ html[data-theme="light"] .an-scope {
   border: 1px solid var(--an-panel-edge);
   border-radius: var(--an-radius-ctrl);
   background: var(--an-panel-bg);
-  backdrop-filter: blur(var(--ds-blur-transient, 22px)) saturate(150%);
-  -webkit-backdrop-filter: blur(var(--ds-blur-transient, 22px)) saturate(150%);
   box-shadow: 0 10px 30px -14px rgba(0, 0, 0, .5), var(--shadow-inset, inset 0 1px 0 rgba(255, 255, 255, .05));
 }
 .an-dock-sep { flex: none; width: 1px; height: 18px; margin: 0 3px; background: var(--an-edge); }

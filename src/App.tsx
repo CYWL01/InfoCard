@@ -24,7 +24,6 @@ import {
   sizeToPatch,
   validateSize,
 } from "./lib/window-size-config";
-import { applyContrastGuard } from "./lib/contrast";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 
 // 截图覆盖窗（仅独立窗口使用，懒加载）
@@ -236,13 +235,6 @@ export default function App() {
     applyBackgroundVars(theme, bg, palette === "custom" ? custom.background : undefined);
   }, [theme, palette, custom.background, custom.glass, bg.kind, bg.preset, bg.imagePath, bg.blur, bg.scrim, bg.version, bg.showPlant]);
 
-  // 背景确定后按实际图片与蒙版重算玻璃薄衬，保证文字达到 WCAG AA。
-  // 切档会改变薄衬下限（clear 档 .16 / heavy 档 .08），所以档位也是依赖项。
-  useEffect(() => {
-    // 实色皮肤面板不透明，文字对比度由实色配方保证，跳过玻璃薄衬守卫。
-    if (surface === "solid") return;
-    applyContrastGuard();
-  }, [theme, palette, surface, bg.kind, bg.preset, bg.imagePath, bg.scrim, custom.background]);
 
   useEffect(() => {
     const onStorage = (e: StorageEvent) => {

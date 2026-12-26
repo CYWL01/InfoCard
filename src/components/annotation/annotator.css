@@ -174,8 +174,6 @@
     inset 0 1px 0 rgba(255, 255, 255, 0.62),
     0 0 0 1px var(--an-edge-strong),
     0 12px 28px -16px rgba(6, 16, 34, 0.6);
-  backdrop-filter: blur(var(--ds-blur-transient, 22px)) saturate(var(--an-saturate, 1.55));
-  -webkit-backdrop-filter: blur(var(--ds-blur-transient, 22px)) saturate(var(--an-saturate, 1.55));
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.32);
   color: var(--an-fg);
   font-size: 12px;
@@ -218,8 +216,6 @@
     inset 0 1px 0 var(--ds-highlight, rgba(255, 255, 255, 0.62)),
     0 0 0 1px var(--an-edge-strong),
     var(--ds-shadow, var(--an-shadow));
-  backdrop-filter: blur(var(--ds-blur-content, var(--ds-blur-transient))) saturate(var(--ds-saturate, var(--an-saturate)));
-  -webkit-backdrop-filter: blur(var(--ds-blur-content, var(--ds-blur-transient))) saturate(var(--ds-saturate, var(--an-saturate)));
 }
 .shot-toolbar
 {
@@ -477,8 +473,6 @@
   border-radius: 0;
   background: transparent;
   box-shadow: none;
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
   gap: 8px 12px;
 }
 .shot-ctx-panel .shot-style-panel
@@ -492,8 +486,6 @@
   border-radius: 0;
   background: transparent;
   box-shadow: none;
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
 }
 /* ---------------- 文字模板 / 水印 / 字体 ---------------- */
 
@@ -988,8 +980,6 @@ html[data-theme="light"] .shot-ctx-title
   border: 0;
   background: transparent;
   box-shadow: none;
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
 }
 /* 字段行：左标签固定 76px，右控件占满剩余宽度并右对齐 */
 .shot-ctx-field
@@ -1216,8 +1206,6 @@ html[data-theme="light"] .shot-ctx-title
 .shot-ctx-panel,
 .shot-style-panel
 {
-  backdrop-filter: none !important;
-  -webkit-backdrop-filter: none !important;
   box-shadow: none !important;
   background-image: none !important;
 }

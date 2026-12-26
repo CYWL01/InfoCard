@@ -365,8 +365,6 @@ label.field-label {
   padding: 10px 16px;
   border-radius: var(--ds-radius-control);
   background: var(--glass);
-  backdrop-filter: blur(var(--glass-blur, 14px)) saturate(var(--glass-saturate, 1.2));
-  -webkit-backdrop-filter: blur(var(--glass-blur, 14px)) saturate(var(--glass-saturate, 1.2));
   border: 1px solid var(--glass-border);
   box-shadow: var(--shadow-lift);
   font-size: 13px;
@@ -453,8 +451,6 @@ label.field-label {
   position: fixed;
   inset: 0;
   background: var(--scrim);
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -802,8 +798,6 @@ html[data-theme="dark"] .app-shell::after {
   color: var(--accent);
   opacity: 1;
   box-shadow: var(--shadow-inset), var(--panel-shadow);
-  backdrop-filter: blur(var(--glass-blur, 14px)) saturate(var(--glass-saturate, 1.2));
-  -webkit-backdrop-filter: blur(var(--glass-blur, 14px)) saturate(var(--glass-saturate, 1.2));
 }
 .empty-state .empty-title {
   font-family: var(--font-display);
@@ -821,13 +815,9 @@ html[data-theme="dark"] .app-shell::after {
 /* 弹窗是专注层：高不透明度毛玻璃，文字不能被下层穿透 */
 .modal {
   background: var(--glass-modal, var(--glass-content, rgba(255, 252, 246, 0.9)));
-  backdrop-filter: blur(var(--glass-blur, 14px)) saturate(var(--glass-saturate, 1.2));
-  -webkit-backdrop-filter: blur(var(--glass-blur, 14px)) saturate(var(--glass-saturate, 1.2));
   border-color: var(--glass-border);
 }
 .modal-backdrop {
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
 }
 
 /* Optical Liquid Glass：边缘高光、大圆角、冷光 */
@@ -984,8 +974,6 @@ body::before {
   background-position: left bottom, center, center;
   background-size: min(130vmin, 700px) auto, auto, auto;
   background-repeat: no-repeat, no-repeat, no-repeat;
-  backdrop-filter: blur(var(--bg-blur, 0px)) saturate(1.06);
-  -webkit-backdrop-filter: blur(var(--bg-blur, 0px)) saturate(1.06);
 }
 html[data-theme="dark"] body::before {
   background:

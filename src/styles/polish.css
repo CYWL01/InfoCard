@@ -43,9 +43,6 @@ html[data-theme][data-window="main"] .clipboard-footer {
 
 /* 卡片：只保留一层内高光（不再叠 edge + highlight 两层白） */
 html[data-theme][data-glass] .list-slot .card,
-html[data-theme][data-glass] .cardpage .card-list-item {
-  box-shadow: inset 0 1px 0 var(--ds-highlight), 0 1px 2px rgba(0, 0, 0, .05) !important;
-}
 
 /* ---------- 2. 卡片 hover：轻微浮起 + 一圈主题色 + 投影深一档 ---------- */
 @media (hover: hover) and (pointer: fine) {
@@ -62,24 +59,15 @@ html[data-theme][data-glass] .cardpage .card-list-item {
 }
 
 /* 玻璃：外圈主题色描边 + 内高光保持 + 投影加深 */
-html[data-theme][data-glass] :is(.list-slot .card, .cardpage .card-list-item):hover {
-  border-color: color-mix(in srgb, var(--accent) 42%, var(--ds-edge)) !important;
-  box-shadow:
-    inset 0 1px 0 var(--ds-highlight),
-    0 10px 24px -14px rgba(0, 0, 0, .28) !important;
-}
-html[data-theme="dark"][data-glass] :is(.list-slot .card, .cardpage .card-list-item):hover {
-  border-color: color-mix(in srgb, #3C9BFF 46%, var(--ds-edge)) !important;
-}
 
 /* 实色：边框走主题色混合，投影只加深一档（不堆多层） */
-html[data-theme][data-surface="solid"] :is(.list-slot .card, .cardpage .card-list-item):hover {
+html[data-theme] :is(.list-slot .card, .cardpage .card-list-item):hover {
   border-color: color-mix(in srgb, var(--accent) 45%, var(--solid-edge)) !important;
   box-shadow:
     0 1px 1px rgba(0, 0, 0, .04),
     0 8px 20px -10px rgba(0, 0, 0, .16) !important;
 }
-html[data-theme="dark"][data-surface="solid"] :is(.list-slot .card, .cardpage .card-list-item):hover {
+html[data-theme="dark"] :is(.list-slot .card, .cardpage .card-list-item):hover {
   border-color: color-mix(in srgb, #3C9BFF 45%, var(--solid-edge)) !important;
   box-shadow:
     0 1px 1px rgba(0, 0, 0, .20),
@@ -87,24 +75,16 @@ html[data-theme="dark"][data-surface="solid"] :is(.list-slot .card, .cardpage .c
 }
 
 /* 资料夹小卡：浮起幅度更小，投影更轻 */
-html[data-theme][data-glass] .stash-card:hover {
-  border-color: color-mix(in srgb, var(--accent) 38%, var(--ds-edge)) !important;
-  box-shadow: 0 6px 14px -8px rgba(0, 0, 0, .26) !important;
-}
-html[data-theme][data-surface="solid"] .stash-card:hover {
+html[data-theme] .stash-card:hover {
   border-color: color-mix(in srgb, var(--accent) 38%, var(--solid-edge)) !important;
   box-shadow: 0 5px 14px -8px rgba(0, 0, 0, .18) !important;
 }
-html[data-theme="dark"][data-surface="solid"] .stash-card:hover {
+html[data-theme="dark"] .stash-card:hover {
   border-color: color-mix(in srgb, #3C9BFF 38%, var(--solid-edge)) !important;
 }
 
 /* 设置页选择卡（背景图库 / 水印卡）：描边是强调色混合，卡片本身颜色不变 */
-html[data-theme][data-glass] :is(.st-wm-card, .st-bg-import-card, .st-bg-reset-card, .st-bg-import-grid .st-bg-gallery-item):hover {
-  border-color: color-mix(in srgb, var(--accent) 40%, var(--ds-edge)) !important;
-  box-shadow: 0 6px 16px -10px rgba(0, 0, 0, .22) !important;
-}
-html[data-theme][data-surface="solid"] :is(.st-wm-card, .st-bg-import-card, .st-bg-reset-card, .st-bg-import-grid .st-bg-gallery-item):hover {
+html[data-theme] :is(.st-wm-card, .st-bg-import-card, .st-bg-reset-card, .st-bg-import-grid .st-bg-gallery-item):hover {
   border-color: color-mix(in srgb, var(--accent) 42%, var(--solid-edge)) !important;
   box-shadow: 0 6px 16px -10px rgba(0, 0, 0, .14) !important;
 }
@@ -130,41 +110,28 @@ html[data-theme] .stash-card.selected .stash-kind {
 }
 
 /* ---------- 4. 实色下的激活 chip：淡染 + 描边 + 强调文字（不再整块实心） ---------- */
-html[data-theme][data-surface="solid"] :is(.chip, .st-filter-chip, .sec-nav-chip).active,
-html[data-theme][data-surface="solid"] .source-chip.active {
+html[data-theme] :is(.chip, .st-filter-chip, .sec-nav-chip).active,
+html[data-theme] .source-chip.active {
   background-color: color-mix(in srgb, var(--accent) 18%, var(--solid-panel)) !important;
   background-image: none !important;
   border-color: color-mix(in srgb, var(--accent) 52%, var(--solid-edge)) !important;
   color: color-mix(in srgb, var(--accent) 68%, var(--text-1)) !important;
   box-shadow: none !important;
 }
-html[data-theme="dark"][data-surface="solid"] :is(.chip, .st-filter-chip, .sec-nav-chip).active,
-html[data-theme="dark"][data-surface="solid"] .source-chip.active {
+html[data-theme="dark"] :is(.chip, .st-filter-chip, .sec-nav-chip).active,
+html[data-theme="dark"] .source-chip.active {
   background-color: color-mix(in srgb, var(--accent) 22%, var(--solid-panel)) !important;
   border-color: color-mix(in srgb, var(--accent) 46%, var(--solid-edge)) !important;
   color: color-mix(in srgb, var(--accent) 70%, #FFFFFF) !important;
 }
-html[data-theme][data-surface="solid"] :is(.chip, .st-filter-chip, .sec-nav-chip, .source-chip).active .chip-count {
+html[data-theme] :is(.chip, .st-filter-chip, .sec-nav-chip, .source-chip).active .chip-count {
   background: color-mix(in srgb, var(--accent) 16%, transparent) !important;
   color: inherit !important;
 }
 /* ---------- 5.（已移除）标题栏打码开关迁到筛选栏，跟随当前源 ---------- */
 /* ---------- 6. 玻璃与实色同一套激活 chip：淡染 + 描边 + 强调文字 ---------- */
 html[data-theme][data-glass][data-surface="glass"] :is(.chip, .st-filter-chip, .sec-nav-chip).active,
-html[data-theme][data-glass][data-surface="glass"] .source-chip.active {
-  background-color: color-mix(in srgb, var(--accent) 16%, var(--ds-fill-content)) !important;
-  background-image: none !important;
-  border-color: color-mix(in srgb, var(--accent) 48%, var(--ds-edge)) !important;
-  color: color-mix(in srgb, var(--accent) 66%, var(--text-1)) !important;
-  box-shadow: none !important;
-  text-shadow: none !important;
-}
 html[data-theme="dark"][data-glass][data-surface="glass"] :is(.chip, .st-filter-chip, .sec-nav-chip).active,
-html[data-theme="dark"][data-glass][data-surface="glass"] .source-chip.active {
-  background-color: color-mix(in srgb, var(--accent) 20%, var(--ds-fill-content)) !important;
-  border-color: color-mix(in srgb, var(--accent) 44%, var(--ds-edge)) !important;
-  color: color-mix(in srgb, var(--accent) 62%, #FFFFFF) !important;
-}
 /* ---------- 7. 资料夹卡片操作区：给文字让位、常驻可辨、不压在字上 ---------- */
 html[data-theme] .stash-card {
   min-width: 88px;

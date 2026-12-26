@@ -153,7 +153,7 @@ html[data-theme] .settings-window :is(
 ),
 html[data-palette="liquid"] .settings-window :is(.st-titlebar, .st-section),
 html[data-theme="dark"][data-palette="liquid"] .settings-window :is(.st-titlebar, .st-section),
-html[data-surface="solid"] .settings-window :is(
+html .settings-window :is(
   .st-titlebar, .st-input, .st-color-hex, .select-field-trigger, .st-seg,
   .st-palette-card, .st-bg-card, .st-bg-import-card, .st-bg-gallery-item, .st-wm-card
 ) {
@@ -161,8 +161,6 @@ html[data-surface="solid"] .settings-window :is(
   border: 0 !important;
   border-radius: 0 !important;
   box-shadow: none !important;
-  backdrop-filter: none !important;
-  -webkit-backdrop-filter: none !important;
   text-shadow: none !important;
   background: transparent !important;
 }
@@ -1457,7 +1455,7 @@ html[data-theme] .settings-window .st-about-link-card:first-child {
 /* ── 收口覆盖：压过 solid-skin / polish / glass-surfaces 对设置页的二次覆盖 ──
    口径与主界面 solid-skin.css §13 / §15 完全一致：
    整窗一块面、发丝线分层、8/10px 圆角、无浮起无套壳、强调色只给主按钮与当前选中。 */
-html[data-theme][data-surface="solid"] .settings-window .st-wm-filter-chip.active {
+html[data-theme] .settings-window .st-wm-filter-chip.active {
   background: var(--accent-soft) !important;
   border-color: var(--accent) !important;
   color: var(--fg) !important;
@@ -1469,22 +1467,22 @@ html[data-theme] .settings-window .st-seg-btn.active {
   color: var(--on-accent) !important;
   box-shadow: none !important;
 }
-html[data-theme][data-surface="solid"] .settings-window .st-wm-filter-chip:not(.active) {
+html[data-theme] .settings-window .st-wm-filter-chip:not(.active) {
   background: var(--card) !important;
   border-color: var(--border) !important;
   color: var(--muted) !important;
 }
-html[data-theme][data-surface="solid"] .settings-window .st-about-link-card .btn-primary {
+html[data-theme] .settings-window .st-about-link-card .btn-primary {
   background: var(--field) !important;
   border-color: var(--border) !important;
   color: var(--fg) !important;
   box-shadow: none !important;
 }
-html[data-theme][data-surface="solid"] .settings-window .st-about-link-card .btn-primary:hover {
+html[data-theme] .settings-window .st-about-link-card .btn-primary:hover {
   background: var(--surface-2) !important;
   border-color: var(--border-strong) !important;
 }
-html[data-theme][data-surface="solid"] .settings-window .st-wm-add.btn-primary:disabled {
+html[data-theme] .settings-window .st-wm-add.btn-primary:disabled {
   background: var(--surface-2) !important;
   border-color: var(--border) !important;
   color: var(--muted) !important;
@@ -1587,7 +1585,7 @@ html[data-theme] .settings-window .st-wm-tools .st-wm-add.btn-primary:hover {
   background: color-mix(in srgb, var(--accent) 88%, #000) !important;
   border-color: color-mix(in srgb, var(--accent) 88%, #000) !important;
 }
-html[data-theme][data-surface="solid"] .settings-window .st-wm-add.btn-primary:disabled {
+html[data-theme] .settings-window .st-wm-add.btn-primary:disabled {
   background: var(--surface-2) !important;
   border-color: var(--border) !important;
   color: var(--muted) !important;

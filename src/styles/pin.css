@@ -97,8 +97,6 @@ html.pin-window #root {
   border-radius: 999px;
   border: 1px solid var(--ds-edge, rgba(255, 255, 255, 0.2));
   background: var(--ds-fill-control, rgba(12, 18, 30, 0.34));
-  backdrop-filter: blur(var(--ds-blur-control, 16px)) saturate(var(--ds-saturate, 1.2));
-  -webkit-backdrop-filter: blur(var(--ds-blur-control, 16px)) saturate(var(--ds-saturate, 1.2));
   box-shadow:
     inset 0 1px 0 var(--ds-highlight, rgba(255, 255, 255, 0.24)),
     0 6px 18px rgba(0, 0, 0, 0.28);
@@ -279,8 +277,6 @@ html.pin-window #root {
   border-radius: var(--ds-radius-control, 12px);
   border: 1px solid var(--ds-edge, rgba(255, 255, 255, 0.2));
   background: var(--ds-fill-transient, rgba(10, 15, 26, 0.5));
-  backdrop-filter: blur(var(--ds-blur-transient, 20px)) saturate(var(--ds-saturate, 1.25));
-  -webkit-backdrop-filter: blur(var(--ds-blur-transient, 20px)) saturate(var(--ds-saturate, 1.25));
   box-shadow:
     inset 0 1px 0 var(--ds-highlight, rgba(255, 255, 255, 0.24)),
     var(--ds-shadow, 0 12px 32px rgba(0, 0, 0, 0.34));
@@ -341,8 +337,6 @@ html[data-theme="dark"][data-window="pin"] {
   --surface-hover: #333C49;
 }
 .pin-menu {
-  backdrop-filter: none !important;
-  -webkit-backdrop-filter: none !important;
 }
 /* 大模型 OCR 识别进度：贴在贴图底边的半透明细条，不遮挡图片内容 */
 .pin-vlm-progress {

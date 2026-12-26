@@ -287,7 +287,6 @@ html[data-theme] .ee-export-menu {
   align-items: center;
   justify-content: center;
   background: color-mix(in srgb, var(--ds-fallback-transient, var(--surface)) 76%, transparent);
-  backdrop-filter: blur(4px);
 }
 .ee-export-progress-bar {
   position: absolute;
@@ -600,8 +599,6 @@ html[data-show-line-numbers="false"] .ee-doc-blocks > div {
   color: var(--ds-text-on-glass, var(--text-1));
   box-shadow: inset 0 1px 0 var(--ds-highlight, rgba(255, 255, 255, 0.45)),
     0 18px 44px -22px rgba(8, 20, 38, 0.48);
-  backdrop-filter: blur(var(--ds-blur-transient, 22px)) saturate(var(--ds-saturate, 1.3));
-  -webkit-backdrop-filter: blur(var(--ds-blur-transient, 22px)) saturate(var(--ds-saturate, 1.3));
 }
 .ee-list-menu button {
   text-align: left; padding: 5px 8px; border: 0; border-radius: 6px;
@@ -629,8 +626,6 @@ html[data-show-line-numbers="false"] .ee-doc-blocks > div {
   color: var(--ds-text-on-glass, var(--text-1, #202820));
   box-shadow: inset 0 1px 0 var(--ds-highlight, rgba(255, 255, 255, 0.45)),
     0 18px 44px -22px rgba(8, 20, 38, 0.48);
-  backdrop-filter: blur(var(--ds-blur-transient, 22px)) saturate(var(--ds-saturate, 1.3));
-  -webkit-backdrop-filter: blur(var(--ds-blur-transient, 22px)) saturate(var(--ds-saturate, 1.3));
 }
 .ee-table-style-row {
   display: flex;
@@ -875,8 +870,7 @@ html[data-show-line-numbers="false"] .ee-doc-blocks > div {
 .ee-math-overlay {
   position: absolute; inset: 0; z-index: 2000;
   display: flex; align-items: center; justify-content: center;
-  background: rgba(6, 10, 18, .48); backdrop-filter: blur(2px);
-}
+  background: rgba(6, 10, 18, .48);}
 .ee-math-dialog {
   width: 760px; max-width: 96%; max-height: 94%; overflow-y: auto;
   padding: 20px 22px; box-sizing: border-box;

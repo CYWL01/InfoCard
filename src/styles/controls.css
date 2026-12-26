@@ -36,8 +36,6 @@
   background: var(--ds-fill-transient, var(--surface-content-raised, #fff));
   color: var(--ds-text-on-glass, var(--text-1, #202820));
   box-shadow: inset 0 1px 0 var(--ds-highlight, rgba(255,255,255,.45)), 0 18px 44px -22px rgba(8, 20, 38, .48);
-  backdrop-filter: blur(var(--ds-blur-transient, 22px)) saturate(var(--ds-saturate, 1.3));
-  -webkit-backdrop-filter: blur(var(--ds-blur-transient, 22px)) saturate(var(--ds-saturate, 1.3));
   scrollbar-width: thin;
 }
 .select-field-option {

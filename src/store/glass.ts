@@ -76,66 +76,26 @@ export const useGlassStore = create<
  * - 内容层（正文面板/卡片/设置区/弹窗）：--glass-content + --glass-content-blur
  * - 文字底衬：--glass-veil（承载文字用的中性薄纱，保证小字可读）
  */
+/**
+ * 玻璃材质已下线（只保留实色）。此函数现在只做一件事：
+ * 清掉老版本可能残留的内联玻璃变量，避免它们盖住 solid-skin.css 的实色配方。
+ * 参数保留是为了不改调用方签名；新增代码不要再往这里加变量写入。
+ */
 export function applyGlassVars(
-  theme: "light" | "dark",
-  g: GlassSettings,
-  tint?: string,
-  surface: "glass" | "solid" = "glass",
+  _theme: "light" | "dark",
+  _g: GlassSettings,
+  _tint?: string,
+  _surface?: string,
 ) {
   const root = document.documentElement;
-  // 非玻璃实色皮肤：清除运行时写入的玻璃变量，让 solid-skin.css 的实色配方接管。
-  // 必须显式 removeProperty —— 内联样式优先级高于样式表，残留会盖住实色层。
-  if (surface === "solid") {
-    for (const key of [
-      "--glass-content", "--settings-glass-bg", "--glass-content-blur",
-      "--glass", "--glass-blur", "--glass-veil",
-      "--ds-fill-content", "--ds-fill-nav", "--ds-fill-control", "--ds-fill-transient",
-      "--ds-blur-content", "--ds-blur-nav", "--ds-blur-control", "--ds-blur-transient",
-      "--ds-veil-alpha",
-    ]) {
-      root.style.removeProperty(key);
-    }
-    return;
-  }
-  const dark = theme === "dark";
-  const contentRgb = tint ? hexToRgb(tint).join(",") : dark ? "20,43,83" : "255,255,255";
-  const settingsRgb = tint
-    ? hexToRgb(dark ? mixHex(tint, "#142B53", 0.72) : mixHex(tint, "#FFFFFF", 0.30)).join(",")
-    : dark ? "19,39,67" : "245,250,255";
-  const structRgb = tint ? hexToRgb(tint).join(",") : "255,255,255";
-  // 暗色下白玻璃按比例压低（约三分之一），避免深色底上读作黑块
-  const structAlpha = dark ? Math.max(0.05, g.structOpacity * 0.24) : g.structOpacity;
-  const contentOpacity = g.contentOpacity;
-  const contentBlur = g.contentBlur;
-  const structBlur = g.structBlur;
-  // 真实玻璃：内容层半透 + 模糊；薄衬随透明度自适应，随后由 contrast.ts 精修。
-  const veilAlpha = Math.min(0.28, Math.max(0.08, 0.18 - contentOpacity * 0.12));
-  const controlAlpha = Math.min(0.62, contentOpacity + 0.06);
-  const transientAlpha = Math.min(0.72, contentOpacity + 0.12);
-  const navAlpha = Math.max(0.03, structAlpha);
-  root.style.setProperty("--glass-content", `rgba(${contentRgb},${contentOpacity})`);
-  root.style.setProperty("--settings-glass-bg", `rgba(${settingsRgb},${dark ? 0.66 : 0.58})`);
-  root.style.setProperty("--glass-content-blur", `${contentBlur}px`);
-  root.style.setProperty("--glass", `rgba(${structRgb},${navAlpha})`);
-  root.style.setProperty("--glass-blur", `${structBlur}px`);
-  root.style.setProperty("--glass-veil", `rgba(${dark ? "0,0,0" : "255,255,255"},${veilAlpha.toFixed(3)})`);
-
-  // 功能例外窗（shot/pin/toast）的材质配方由 [data-window] 作用域决定，
-  // 内联样式会压过样式表，因此这里不能覆盖它们的 --ds-* token。
-  const windowKind = root.dataset.window;
-  const isException = windowKind === "shot" || windowKind === "pin" || windowKind === "toast";
-  if (!isException) {
-    // 设计系统 token：由运行时玻璃参数驱动，页面只需挂载 .ds-glass-*。
-    root.style.setProperty("--ds-fill-content", `rgba(${contentRgb},${contentOpacity})`);
-    root.style.setProperty("--ds-fill-nav", `rgba(${structRgb},${navAlpha})`);
-    root.style.setProperty("--ds-fill-control", `rgba(${contentRgb},${controlAlpha})`);
-    root.style.setProperty("--ds-fill-transient", `rgba(${contentRgb},${transientAlpha})`);
-    root.style.setProperty("--ds-blur-content", `${contentBlur}px`);
-    root.style.setProperty("--ds-blur-nav", `${structBlur}px`);
-    root.style.setProperty("--ds-blur-control", `${Math.max(6, Math.min(12, contentBlur - 8))}px`);
-    // 临时浮层（弹窗/菜单）背景模糊更大，保证面板文字从壁纸里凸出来
-    root.style.setProperty("--ds-blur-transient", `${Math.min(32, contentBlur + 8)}px`);
-    root.style.setProperty("--ds-veil-alpha", veilAlpha.toFixed(3));
+  for (const key of [
+    "--glass-content", "--settings-glass-bg", "--glass-content-blur",
+    "--glass", "--glass-blur", "--glass-veil",
+    "--ds-fill-content", "--ds-fill-nav", "--ds-fill-control", "--ds-fill-transient",
+    "--ds-blur-content", "--ds-blur-nav", "--ds-blur-control", "--ds-blur-transient",
+    "--ds-veil-alpha",
+  ]) {
+    root.style.removeProperty(key);
   }
 }
 

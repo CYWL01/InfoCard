@@ -44,7 +44,7 @@ import { useI18nStore } from "../../store/i18n";
 import { PALETTES, useThemeStore, type LogoColor, type Palette, type Theme } from "../../store/theme";
 import { useSurfaceStore } from "../../store/surface";
 import { useEditorPrefsStore } from "../../store/editorPrefs";
-import { BG_DEFAULT_PRESET, BG_DEFAULTS, BG_PRESETS, useBackgroundStore } from "../../store/background";
+import { BG_DEFAULTS, useBackgroundStore } from "../../store/background";
 import { CUSTOM_DEFAULTS, useCustomStore, type CustomPalette } from "../../store/custom";
 import { useToastStore } from "../../store/toast";
 import type { BackgroundAsset, BackupStats, Settings, WatermarkAsset } from "../../types";
@@ -2196,44 +2196,16 @@ export default function SettingsPage() {
         <SettingSection
           id="blk-bg"
           active={activeSection === "sec-look"}
-          title="壁纸"
+          title="背景"
         >
           <div className="st-block">
             <div className="st-block-head">
-              <h3>预设背景</h3>
-              <div className="st-block-head-toggle">
-                <Toggle
-                  label="植物纹样"
-                  value={bg.showPlant}
-                  onChange={(v) => bg.patch({ showPlant: v })}
-                />
-              </div>
+              <h3>背景</h3>
+              <span className="st-wm-dir-tip">
+                {"只保留实色（跟随明暗）和你自己导入的图片；内置预设壁纸已全部删除"}
+              </span>
             </div>
             <div className="st-block-body">
-          <div className="st-bg-grid">
-            {BG_PRESETS.map((p) => (
-              <ChoiceCard
-                key={p.id}
-                variant="bg"
-                active={bg.kind === "preset" && bg.preset === p.id}
-                title={p.name}
-                accentColor={PALETTES.find((x) => x.id === p.palette)?.swatch[2]}
-                onClick={() => {
-                  // 壁纸永远优先：选预设 = 清掉手选标记，配色切到该壁纸的配套色板。
-                  bg.patch({ kind: "preset", preset: p.id, accentManual: false });
-                  setPalette(p.palette);
-                  push(`已切换壁纸与配色：${p.name}`);
-                }}
-                media={
-                  <span className="st-bg-thumb" style={{ backgroundImage: `url("${p.file}")` }}>
-                    {bg.showPlant && (
-                      <span className="st-bg-plant" style={{ backgroundImage: `url("/plants/plant-${p.id}.svg")` }} />
-                    )}
-                  </span>
-                }
-              />
-            ))}
-          </div>
           <SliderRow
             label="背景模糊"
             value={bg.blur}
@@ -2374,8 +2346,7 @@ export default function SettingsPage() {
                           void applyImagePalette(sel.path);
                         } else {
                           // 图库已空：回落到默认预设壁纸，配色同步回该壁纸的配套色板
-                          bg.patch({ kind: "preset", preset: BG_DEFAULT_PRESET.id, imagePath: null, version, accentManual: false });
-                          setPalette(BG_DEFAULT_PRESET.palette);
+                          bg.patch({ kind: "plain", imagePath: null, version, accentManual: false });
                         }
                       }
                       push("已删除背景图");

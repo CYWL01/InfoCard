@@ -8,7 +8,7 @@ import { PALETTES, useThemeStore } from "./store/theme";
 import { applyGlassVars, useGlassStore } from "./store/glass";
 import { useSurfaceStore } from "./store/surface";
 import { useEditorPrefsStore } from "./store/editorPrefs";
-import { applyBackgroundVars, BG_DEFAULT_PRESET, presetPaletteOf, useBackgroundStore, type BgSettings } from "./store/background";
+import { applyBackgroundVars, useBackgroundStore, type BgSettings } from "./store/background";
 import { applyCustomVars, clearCustomVars, useCustomStore } from "./store/custom";
 import { useWindowState } from "./store/window";
 import { useClipboardStore } from "./store/clipboard";
@@ -169,15 +169,7 @@ export default function App() {
     document.documentElement.setAttribute("data-window", windowKind);
   }, [theme, palette, logoColor, surface, showLineNumbers, isToast, isShot, isPin, isPinMenu, isSettings]);
 
-  // 壁纸优先：预设壁纸 → 该壁纸的配套配色（图片壁纸的取色在设置页选择时完成，纯色沿用当前配色）。
-  // accentManual 只表示「用户在当前这张壁纸上手动选过配色」，换壁纸时由选择壁纸的地方清掉。
-  useEffect(() => {
-    if (bg.accentManual) return;
-    const preset = presetPaletteOf(bg);
-    if (preset && preset !== useThemeStore.getState().palette) {
-      useThemeStore.getState().setPalette(preset);
-    }
-  }, [bg.kind, bg.preset, bg.accentManual]);
+  // 预设壁纸随 12 张内置背景一起删除：配色不再由壁纸驱动，只用用户在设置页选的配色。
 
   // 壁纸文件丢失自愈：图片壁纸被外部删掉（资源管理器里删、图库清空）时，
   // 回落到默认壁纸并同步它的配套配色，避免留下一片底色 + 旧取色。
@@ -194,12 +186,10 @@ export default function App() {
           const exists = list.items.some((x) => x.path === path);
           if (exists) return;
           useBackgroundStore.getState().patch({
-            kind: "preset",
-            preset: BG_DEFAULT_PRESET.id,
+            kind: "plain",
             imagePath: null,
             accentManual: false,
           });
-          useThemeStore.getState().setPalette(BG_DEFAULT_PRESET.palette);
         })
         .catch(() => {});
     };
@@ -233,7 +223,7 @@ export default function App() {
   // 背景（内置预设 / 自定义图片 / 纯色）：写入 --bg-image / --bg-blur / --bg-scrim
   useEffect(() => {
     applyBackgroundVars(theme, bg, palette === "custom" ? custom.background : undefined);
-  }, [theme, palette, custom.background, custom.glass, bg.kind, bg.preset, bg.imagePath, bg.blur, bg.scrim, bg.version, bg.showPlant]);
+  }, [theme, palette, custom.background, custom.glass, bg.kind, bg.imagePath, bg.blur, bg.scrim, bg.version]);
 
 
   useEffect(() => {

@@ -189,6 +189,11 @@ export default function PinPage() {
   /** 进入标注前用户看到的图（切视图时用于兜底恢复） */
   const annotatingRef = useRef(false);
   annotatingRef.current = annotating;
+  /** 标注态放大窗口前的原始几何（物理像素） */
+  const savedGeomRef = useRef<{ w: number; h: number; x: number; y: number } | null>(null);
+  /** 同步上锁：一进标注就停止把 bounds 回写后端（savedGeomRef 要异步读窗口才拿得到）。
+      锁不住的话：放大窗口 → 内容 bounds 把窗口拽回原尺寸 → 又需要放大，互相打架会卡死。 */
+  const annotExpandRef = useRef(false);
   const dpr = () => window.devicePixelRatio || 1;
 
   const showStatus = useCallback((msg: string) => {
@@ -208,6 +213,8 @@ export default function PinPage() {
     const b = pendingRef.current;
     pendingRef.current = null;
     if (!b) return;
+    // 标注放大的宿主窗：窗口尺寸由我们自己控制，不再让内容 bounds 拽窗口
+    if (annotExpandRef.current || savedGeomRef.current) return;
     void api.setPinBounds(label, b).catch(() => {});
   }, [label]);
 
@@ -282,9 +289,8 @@ export default function PinPage() {
      贴图窗只有一张图那么大，同一个属性面板塞进去就必然被窗口尺寸挤住——
      这不是标注工具内核的差别，是宿主窗口给的空间差别。
      所以进标注态时把贴图窗撑到能装下面板（不超过当前显示器），退出时还原原尺寸/位置。 */
-  const savedGeomRef = useRef<{ w: number; h: number; x: number; y: number } | null>(null);
-
   const expandForAnnotate = useCallback(async () => {
+    annotExpandRef.current = true;
     try {
       const win = getCurrentWindow();
       const scale = await win.scaleFactor();
@@ -317,6 +323,7 @@ export default function PinPage() {
   }, []);
 
   const restoreAfterAnnotate = useCallback(async () => {
+    annotExpandRef.current = false;
     const g = savedGeomRef.current;
     if (!g) return;
     savedGeomRef.current = null;
@@ -324,10 +331,15 @@ export default function PinPage() {
       const win = getCurrentWindow();
       await win.setSize(new PhysicalSize(g.w, g.h));
       await win.setPosition(new PhysicalPosition(g.x, g.y));
+      // 放大期间 bounds 没回写后端，这里一次性把后端几何复原成原来的贴图
+      boundsRef.current = { x: g.x, y: g.y, width: g.w, height: g.h };
+      await api
+        .setPinBounds(label, { x: g.x, y: g.y, width: Math.max(1, g.w), height: Math.max(1, g.h) })
+        .catch(() => {});
     } catch {
       /* ignore */
     }
-  }, []);
+  }, [label]);
 
   const enterAnnotation = useCallback(
     (initialTool: Tool = "select", withWatermark = false) => {

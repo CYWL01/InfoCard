@@ -7,6 +7,7 @@ import {
   List, ListOrdered, Link as LinkIcon, Table as TableIcon,
   Undo2, Redo2, Eraser, ImagePlus,
 } from "../../lib/phosphor-icons";
+import { api } from "../../lib/api";
 import { handleImageFiles, setBulletVariant, setOrderedVariant, type BulletVariant, type OrderedVariant } from "./RichTextEditor";
 
 /** 列表样式备选：点列表按钮右侧的小箭头选，编号/符号直接换 */
@@ -200,8 +201,29 @@ export function applyCellBg(editor: Editor, color: string | null): boolean {
       return true;
     });
   }
+  // 临时探针：底色到底打没打上（定位完删除）
+  const chain: string[] = [];
+  for (let d = state.selection.$from.depth; d > 0; d--) chain.push(state.selection.$from.node(d).type.name);
+  void api.logLine(
+    `[tbl-bg] color=${color ?? "null"} empty=${empty} from=${from} to=${to} hits=${hits} chain=${chain.join(">")}`,
+  );
   if (!hits) return false;
   view.dispatch(tr);
+  try {
+    const $from = editor.state.selection.$from;
+    for (let d = $from.depth; d > 0; d--) {
+      const n = $from.node(d);
+      if (n.type.name === "tableCell" || n.type.name === "tableHeader") {
+        const dom = editor.view.nodeDOM($from.before(d)) as HTMLElement | null;
+        void api.logLine(
+          `[tbl-bg] after cell=${n.type.name} bg=${String(n.attrs.bg)} dom=${dom ? dom.tagName + " style=" + (dom.getAttribute("style") ?? "") : "none"}`,
+        );
+        break;
+      }
+    }
+  } catch (e) {
+    void api.logLine(`[tbl-bg] after probe fail ${String(e)}`);
+  }
   return true;
 }
 

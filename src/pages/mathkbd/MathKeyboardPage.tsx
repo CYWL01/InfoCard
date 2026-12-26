@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { emit } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import katex from "katex";
+import { api } from "../../lib/api";
 import "katex/dist/katex.min.css";
 import "../../styles/math-keyboard.css";
 
@@ -94,7 +95,8 @@ function Preview({ latex, big }: { latex: string; big: boolean }) {
         macros: { "\\placeholder": "\\square" },
         strict: false,
       });
-    } catch {
+    } catch (e) {
+      void api.logLine(`[mathkbd] katex fail latex=${latex} err=${String(e)}`);
       return latex;
     }
   }, [latex, big]);
@@ -114,6 +116,27 @@ export default function MathKeyboardPage() {
 
   useEffect(() => () => {
     if (pressedTimer.current) window.clearTimeout(pressedTimer.current);
+  }, []);
+
+  // 临时探针：确认这个窗口到底渲染出了什么（空白问题定位用，定位完删除）
+  useEffect(() => {
+    const probe = (tag: string) => {
+      const root = document.querySelector(".mk-root") as HTMLElement | null;
+      const r = root?.getBoundingClientRect();
+      const keys = document.querySelectorAll(".mk-key").length;
+      void api.logLine(
+        `[mathkbd] ${tag} win=${window.innerWidth}x${window.innerHeight} dpr=${window.devicePixelRatio} ` +
+          `root=${r ? `${Math.round(r.width)}x${Math.round(r.height)}@${Math.round(r.left)},${Math.round(r.top)}` : "none"} ` +
+          `keys=${keys} bg=${root ? getComputedStyle(root).backgroundColor : "-"} vis=${document.visibilityState} theme=${document.documentElement.dataset.theme ?? "-"}`,
+      );
+    };
+    probe("mount");
+    const t1 = window.setTimeout(() => probe("t+400ms"), 400);
+    const t2 = window.setTimeout(() => probe("t+1600ms"), 1600);
+    return () => {
+      window.clearTimeout(t1);
+      window.clearTimeout(t2);
+    };
   }, []);
 
   const close = useCallback(() => {

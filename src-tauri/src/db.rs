@@ -152,6 +152,17 @@ impl Db {
         // 此时 favorite 列一定存在（新库建表即含，旧库已 RENAME），统一补建索引。
         // 注意不能放进最前面的建表 batch：旧库那时尚无 favorite 列会导致整个 batch 失败。
         let _ = conn.execute("CREATE INDEX IF NOT EXISTS idx_entries_favorite ON entries(favorite, ts DESC)", []);
+        // 条目级「置顶窗口」状态（编辑器窗口关掉重开还在）：旧库 ALTER 补列。
+        {
+            let has_on_top: bool = conn
+                .prepare("SELECT name FROM pragma_table_info('entries') WHERE name='on_top'")
+                .and_then(|mut stmt| stmt.query_row([], |r| r.get::<_, String>(0)))
+                .ok()
+                .is_some();
+            if !has_on_top {
+                let _ = conn.execute_batch("ALTER TABLE entries ADD COLUMN on_top INTEGER NOT NULL DEFAULT 0");
+            }
+        }
         // 索引补 id DESC，与 keyset 分页 ORDER BY favorite DESC, ts DESC, id DESC 完全对齐；
         // 用 kv 版本标记保证只迁移一次。
         let need_upgrade = conn
@@ -584,6 +595,20 @@ impl Db {
         self.conn
             .execute("UPDATE entries SET favorite=?1 WHERE id=?2", params![favorite as i32, id])?;
         Ok(())
+    }
+
+    /// 条目级「置顶窗口」：编辑器关掉重开时按它恢复 always-on-top。
+    pub fn set_on_top(&self, id: i64, on: bool) -> Result<(), rusqlite::Error> {
+        self.conn.execute("UPDATE entries SET on_top=?1 WHERE id=?2", params![on as i32, id])?;
+        Ok(())
+    }
+
+    pub fn on_top(&self, id: i64) -> Result<bool, rusqlite::Error> {
+        let v: Option<i64> = self
+            .conn
+            .query_row("SELECT on_top FROM entries WHERE id=?1", params![id], |r| r.get(0))
+            .optional()?;
+        Ok(v.unwrap_or(0) != 0)
     }
 
     pub fn set_ts(&self, id: i64, ts: i64) -> Result<(), rusqlite::Error> {

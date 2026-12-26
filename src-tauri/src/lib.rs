@@ -1329,6 +1329,7 @@ pub fn run() {
             commands::clear_selected_data,
             commands::get_entry_text,
             commands::get_entry_content,
+            commands::set_entry_on_top,
             commands::save_entry_text,
             commands::paste_entry,
             commands::set_paste_order,

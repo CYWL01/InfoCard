@@ -1295,6 +1295,9 @@ pub struct EntryContent {
     pub text: String,
     pub html: Option<String>,
     pub image_path: Option<String>,
+    /// 该条目上次是否置顶窗口（编辑器窗口关掉重开据此恢复）
+    #[serde(default)]
+    pub on_top: bool,
 }
 
 /// 读取条目类型、文本与 HTML 源码（内嵌编辑器加载用）
@@ -1310,11 +1313,20 @@ pub fn get_entry_content(
         .ok_or_else(|| "条目不存在".to_string())?;
     let (kind, _text, _img, _files) = row;
     let image_path = _img;
+    let on_top = db.on_top(id).unwrap_or(false);
     let (text, html) = db
         .get_content(id)
         .map_err(|e| e.to_string())?
         .ok_or_else(|| "条目不存在或已被删除".to_string())?;
-    Ok(EntryContent { kind, text, html, image_path })
+    Ok(EntryContent { kind, text, html, image_path, on_top })
+}
+
+/// 记录条目级置顶窗口状态（编辑器标题栏图钉按钮调用）
+#[tauri::command]
+pub fn set_entry_on_top(state: State<AppState>, id: i64, on: bool) -> Result<bool, String> {
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+    db.set_on_top(id, on).map_err(|e| e.to_string())?;
+    Ok(on)
 }
 
 #[tauri::command]
@@ -5354,6 +5366,7 @@ pub fn stash_get_content(state: State<AppState>, id: i64) -> Result<EntryContent
         text: text.unwrap_or_default(),
         html: None,
         image_path,
+        on_top: false,
     })
 }
 

@@ -171,17 +171,17 @@ html[data-window="main"] body {
 }
 
 /* ---------- OCR 来源：复制 / 导出菜单 / 识别进度 ---------- */
-/* 置顶等开关的激活态：与主界面标题栏 `.icon-btn.active` 完全同一套观感
-   （浅主题色底 + 主题色字，不是实心强调块，也不是另造一枚徽标） */
+/* 置顶态：主题色（蓝）实心底 + 实心图钉，一眼看出「现在钉住了」；
+   与主界面标题栏置顶按钮同一套语义，不额外造徽标 */
 .ee-win-btn.on {
-  background: var(--active-bg, color-mix(in srgb, var(--accent) 22%, transparent));
-  color: var(--active-fg, var(--accent));
+  background: var(--accent);
+  color: var(--accent-text, #fff);
   box-shadow: none;
 }
 .ee-win-btn.on:hover {
-  background: var(--active-bg, color-mix(in srgb, var(--accent) 22%, transparent));
-  color: var(--active-fg, var(--accent));
-  filter: brightness(1.04);
+  background: var(--accent);
+  color: var(--accent-text, #fff);
+  filter: brightness(1.06);
 }
 /* 置顶态只用按钮本体表达（同主界面：开=实心图钉，关=带斜线图钉），
    不再额外造「已置顶」徽标 —— 用户要求「参主界面的置顶按钮状态」 */

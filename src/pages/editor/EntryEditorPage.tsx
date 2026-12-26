@@ -386,6 +386,10 @@ export default function EntryEditorPage() {
         setSource(isStash ? "stash" : "entry");
         setId(realId);
         setContent(c);
+        // 置顶状态跟着条目走：这条上次置顶过，重开还是置顶
+        const onTop = !isStash && !!(c as { on_top?: boolean }).on_top;
+        setPinned(onTop);
+        void winRef.current.setAlwaysOnTop(onTop).catch(() => {});
         setSavedPath("");
         setImgZoom(1);
         // 换条目：视图回到排版，并清空上一份排版 HTML，避免拿旧内容渲染新条目
@@ -1397,7 +1401,7 @@ export default function EntryEditorPage() {
     void winRef.current.startDragging().catch(() => {});
   }, []);
 
-  // 置顶（always-on-top）：窗口级开关，随时切换，图标点亮表示已置顶
+  // 置顶（always-on-top）：窗口级开关，随时切换；图标点亮表示已置顶
   const [pinned, setPinned] = useState(false);
   const togglePin = useCallback(() => {
     void (async () => {
@@ -1405,12 +1409,16 @@ export default function EntryEditorPage() {
       try {
         await winRef.current.setAlwaysOnTop(next);
         setPinned(next);
+        // 写进条目数据：下次打开这条条目时按它恢复
+        if (id && source === "entry") {
+          await api.setEntryOnTop(id, next).catch(() => {});
+        }
         push(next ? "已置顶：窗口保持在最前面" : "已取消置顶", "ok");
       } catch {
         push("置顶失败，请重试", "err");
       }
     })();
-  }, [pinned, push]);
+  }, [pinned, push, id, source]);
 
   // 打开窗口时读一次真实置顶状态，图标与窗口行为保持一致
   useEffect(() => {

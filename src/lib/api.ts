@@ -117,7 +117,10 @@ export const api = {
   getEntryText: (id: number) => invoke<string | null>("get_entry_text", { id }),
 
   getEntryContent: (id: number) =>
-    invoke<{ kind: string; text: string; html?: string | null; image_path?: string | null }>("get_entry_content", { id }),
+    invoke<{ kind: string; text: string; html?: string | null; image_path?: string | null; on_top?: boolean }>("get_entry_content", { id }),
+
+  /** 条目级置顶状态：编辑器窗口关掉重开按它恢复 */
+  setEntryOnTop: (id: number, on: boolean) => invoke<boolean>("set_entry_on_top", { id, on }),
 
   saveEntryText: (id: number, text: string, html: string | null, lockKind = false) =>
     invoke<number>("save_entry_text", { id, text, html, lockKind }),

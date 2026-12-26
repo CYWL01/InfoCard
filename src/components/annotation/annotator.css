@@ -10,59 +10,24 @@
   --an-accent: #4c8dff;
   --an-accent-rgb: 76, 141, 255;
   --an-secondary: #a8d8e8;
+  --an-saturate: 150%;
+}
+
+/* 浮层面板层：挂在 body 上，永远比宿主界面（工具坞、截图工具条、贴图卡片）高。
+   自身不吃事件，只有里面的面板吃。 */
+.an-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483000;
+  pointer-events: none;
+}
+.an-layer > * {
+  pointer-events: auto;
 }
 
 .an-stage.is-inline {
   position: relative;
   inset: auto;
-}
-
-/* ---------------------------------------------------------
-   令牌桥：标注工具的视觉来自截图页那套 --shot-* 令牌。
-   这里把它们挂到工具自己的根上（数值与原 .shot-root 完全一致），
-   宿主页面不再需要提供这些变量，截图页/贴图页渲染结果相同。
-   工具坞被 portal 到宿主容器时脱离 .an-stage，所以一并挂在 .an-dock-wrap 上。
-   --------------------------------------------------------- */
-.an-stage,
-.an-dock-wrap {
-  --shot-accent: var(--an-accent);
-  --shot-accent-rgb: var(--an-accent-rgb);
-  --shot-secondary: var(--an-secondary);
-  --shot-secondary-rgb: 168, 216, 232;
-  --shot-glass: #242a35;
-  --shot-glass-blur: 0px;
-  --shot-saturate: 1;
-  --shot-edge: #3a4351;
-  --shot-line: #333b48;
-  --shot-text: var(--text-1, #eaf2ff);
-  --shot-text-soft: rgba(234, 242, 255, 0.78);
-  --shot-text-dim: rgba(234, 242, 255, 0.54);
-  --shot-scrim: rgba(8, 16, 32, 0.12);
-  --shot-hover-bg: #2e3643;
-  --shot-active-bg: #343d4b;
-  --shot-field-bg: #202630;
-  --shot-field-border: #3a4351;
-  --shot-edge-outer: #3a4351;
-  --shot-shadow: none;
-  --ds-radius-panel: 10px;
-  --ds-radius-nav: 10px;
-  --ds-radius-control: 8px;
-}
-
-html[data-theme="light"] .an-stage,
-html[data-theme="light"] .an-dock-wrap {
-  --shot-glass: #ffffff;
-  --shot-edge: #d8dee7;
-  --shot-line: #e2e7ee;
-  --shot-text: var(--text-1, #142b53);
-  --shot-text-soft: rgba(20, 43, 83, 0.78);
-  --shot-text-dim: rgba(20, 43, 83, 0.52);
-  --shot-scrim: rgba(255, 255, 255, 0.06);
-  --shot-hover-bg: #f0f3f8;
-  --shot-active-bg: #e8ecf3;
-  --shot-field-bg: #ffffff;
-  --shot-field-border: #d8dee7;
-  --shot-edge-outer: #d8dee7;
 }
 
 .an-canvas {
@@ -200,17 +165,17 @@ html[data-theme="light"] .an-dock-wrap {
   border-radius: 999px;
   background:
     linear-gradient(180deg, rgba(255, 255, 255, 0.05) 0%, rgba(255, 255, 255, 0.02) 100%),
-    linear-gradient(var(--shot-scrim), var(--shot-scrim)),
-    var(--shot-glass);
-  border: 1px solid var(--shot-edge);
+    linear-gradient(var(--an-field-bg), var(--an-field-bg)),
+    var(--an-panel-bg);
+  border: 1px solid var(--an-panel-edge);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.62),
-    0 0 0 1px var(--shot-edge-outer),
+    0 0 0 1px var(--an-edge-strong),
     0 12px 28px -16px rgba(6, 16, 34, 0.6);
-  backdrop-filter: blur(var(--shot-glass-blur, 22px)) saturate(var(--shot-saturate, 1.55));
-  -webkit-backdrop-filter: blur(var(--shot-glass-blur, 22px)) saturate(var(--shot-saturate, 1.55));
+  backdrop-filter: blur(var(--ds-blur-transient, 22px)) saturate(var(--an-saturate, 1.55));
+  -webkit-backdrop-filter: blur(var(--ds-blur-transient, 22px)) saturate(var(--an-saturate, 1.55));
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.32);
-  color: var(--shot-text);
+  color: var(--an-fg);
   font-size: 12px;
   letter-spacing: 0.2px;
   white-space: nowrap;
@@ -242,17 +207,17 @@ html[data-theme="light"] .an-dock-wrap {
 .shot-style-panel
 {
   position: relative;
-  color: var(--ds-text-on-glass, var(--shot-text));
-  background-color: var(--ds-fill-content, var(--shot-glass));
+  color: var(--ds-text-on-glass, var(--an-fg));
+  background-color: var(--ds-fill-content, var(--an-panel-bg));
   background-image: linear-gradient(var(--ds-veil, transparent), var(--ds-veil, transparent));
-  border: 1px solid var(--ds-edge, var(--shot-edge));
+  border: 1px solid var(--ds-edge, var(--an-panel-edge));
   border-radius: var(--ds-radius-panel);
   box-shadow:
     inset 0 1px 0 var(--ds-highlight, rgba(255, 255, 255, 0.62)),
-    0 0 0 1px var(--shot-edge-outer),
-    var(--ds-shadow, var(--shot-shadow));
-  backdrop-filter: blur(var(--ds-blur-content, var(--shot-glass-blur))) saturate(var(--ds-saturate, var(--shot-saturate)));
-  -webkit-backdrop-filter: blur(var(--ds-blur-content, var(--shot-glass-blur))) saturate(var(--ds-saturate, var(--shot-saturate)));
+    0 0 0 1px var(--an-edge-strong),
+    var(--ds-shadow, var(--an-shadow));
+  backdrop-filter: blur(var(--ds-blur-content, var(--ds-blur-transient))) saturate(var(--ds-saturate, var(--an-saturate)));
+  -webkit-backdrop-filter: blur(var(--ds-blur-content, var(--ds-blur-transient))) saturate(var(--ds-saturate, var(--an-saturate)));
 }
 .shot-toolbar
 {
@@ -283,14 +248,14 @@ html[data-theme="light"] .an-dock-wrap {
   border: 1px solid transparent;
   border-radius: var(--ds-radius-control, 12px);
   background: transparent;
-  color: var(--shot-text-soft);
+  color: var(--an-fg-2);
   cursor: pointer;
   transition: background 140ms ease, color 140ms ease, box-shadow 140ms ease, border-color 140ms ease;
 }
 .shot-icon-btn:hover
 {
-  background: var(--shot-hover-bg);
-  color: var(--shot-text);
+  background: var(--an-hover-bg);
+  color: var(--an-fg);
 }
 
 .shot-icon-btn:disabled
@@ -302,21 +267,21 @@ html[data-theme="light"] .an-dock-wrap {
 }
 .shot-icon-btn.shot-confirm
 {
-  background: linear-gradient(160deg, rgba(var(--shot-accent-rgb), 0.98), rgba(var(--shot-accent-rgb), 0.74));
+  background: linear-gradient(160deg, rgba(var(--an-accent-rgb), 0.98), rgba(var(--an-accent-rgb), 0.74));
   border-color: rgba(255, 255, 255, 0.45);
   color: #fff;
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.55),
-    0 8px 20px -10px rgba(var(--shot-accent-rgb), 0.85);
+    0 8px 20px -10px rgba(var(--an-accent-rgb), 0.85);
 }
 .shot-icon-btn.shot-confirm:hover
 {
-  background: linear-gradient(160deg, rgba(var(--shot-accent-rgb), 1), rgba(var(--shot-accent-rgb), 0.84));
+  background: linear-gradient(160deg, rgba(var(--an-accent-rgb), 1), rgba(var(--an-accent-rgb), 0.84));
   color: #fff;
 }
 .shot-icon-btn.shot-cancel:hover
 {
-  background: linear-gradient(160deg, rgba(var(--shot-secondary-rgb), 0.92), rgba(var(--shot-secondary-rgb), 0.68));
+  background: linear-gradient(160deg, rgba(var(--an-secondary-rgb), 0.92), rgba(var(--an-secondary-rgb), 0.68));
   color: #142b53;
 }
 
@@ -343,7 +308,7 @@ html[data-theme="light"] .an-dock-wrap {
   width: 24px;
   height: 24px;
   padding: 0;
-  border: 1px solid var(--shot-field-border);
+  border: 1px solid var(--an-edge);
   border-radius: var(--ds-radius-control);
   background: transparent;
   cursor: pointer;
@@ -351,13 +316,13 @@ html[data-theme="light"] .an-dock-wrap {
 .shot-style-label
 {
   min-width: 34px;
-  color: var(--shot-text-soft);
+  color: var(--an-fg-2);
   font-size: 12px;
   white-space: nowrap;
 }
 .shot-style-unit
 {
-  color: var(--shot-text-dim);
+  color: var(--an-fg-3);
   font-size: 11px;
   font-style: normal;
 }
@@ -367,7 +332,7 @@ html[data-theme="light"] .an-dock-wrap {
 {
   font-size: 11px;
   line-height: 1.45;
-  color: var(--shot-text-soft);
+  color: var(--an-fg-2);
   opacity: 0.85;
 }
 .shot-wm-text,
@@ -375,23 +340,23 @@ html[data-theme="light"] .an-dock-wrap {
 .shot-font-grid .shot-font-grid-select,
 .shot-tpl-btn
 {
-  border: 1px solid var(--shot-field-border);
-  background: var(--shot-field-bg);
-  color: var(--shot-text);
+  border: 1px solid var(--an-edge);
+  background: var(--an-field-bg);
+  color: var(--an-fg);
   outline: none;
   transition: border-color 140ms ease, box-shadow 140ms ease, background 140ms ease;
 }
 .shot-wm-text:hover,
 .shot-font-select:hover
 {
-  background: var(--shot-hover-bg);
+  background: var(--an-hover-bg);
 }
 .shot-wm-text:focus,
 .shot-font-select:focus,
 .shot-font-grid .shot-font-grid-select:focus
 {
-  border-color: rgba(var(--shot-accent-rgb), 0.85);
-  box-shadow: 0 0 0 3px rgba(var(--shot-accent-rgb), 0.18);
+  border-color: rgba(var(--an-accent-rgb), 0.85);
+  box-shadow: 0 0 0 3px rgba(var(--an-accent-rgb), 0.18);
 }
 .shot-slider-row
 {
@@ -400,7 +365,7 @@ html[data-theme="light"] .an-dock-wrap {
   align-items: center;
   gap: 8px;
   min-height: 26px;
-  color: var(--shot-text-soft);
+  color: var(--an-fg-2);
   font-size: 11px;
 }
 .shot-slider-label
@@ -416,7 +381,7 @@ html[data-theme="light"] .an-dock-wrap {
   text-align: right;
   font-family: var(--font-mono, ui-monospace, Consolas, monospace);
   font-variant-numeric: tabular-nums;
-  color: var(--shot-text);
+  color: var(--an-fg);
   white-space: nowrap;
 }
 /* ---------------- 右键属性面板（替代底部设置栏 + 右上样式面板） ---------------- */
@@ -477,8 +442,8 @@ html[data-theme="light"] .an-dock-wrap {
   justify-content: space-between;
   gap: 8px;
   padding: 0 2px 8px;
-  border-bottom: 1px solid var(--shot-line);
-  color: var(--shot-text);
+  border-bottom: 1px solid var(--an-edge);
+  color: var(--an-fg);
   font-size: 12px;
   letter-spacing: 0.2px;
 }
@@ -487,17 +452,17 @@ html[data-theme="light"] .an-dock-wrap {
 {
   height: 26px;
   padding: 0 12px;
-  border: 1px solid rgba(var(--shot-secondary-rgb), 0.8);
+  border: 1px solid rgba(var(--an-secondary-rgb), 0.8);
   border-radius: 999px;
-  background: rgba(var(--shot-secondary-rgb), 0.24);
-  color: var(--shot-text);
+  background: rgba(var(--an-secondary-rgb), 0.24);
+  color: var(--an-fg);
   font-size: 11px;
   cursor: pointer;
   transition: background 140ms ease, color 140ms ease;
 }
 .shot-ctx-delete:hover
 {
-  background: rgba(var(--shot-secondary-rgb), 0.55);
+  background: rgba(var(--an-secondary-rgb), 0.55);
   color: #142b53;
 }
 /* 面板内复用原有参数栏/样式栏，去掉它们自身的浮层外观 */
@@ -546,9 +511,9 @@ html[data-theme="light"] .an-dock-wrap {
 }
 .shot-tpl-btn:hover
 {
-  border-color: rgba(var(--shot-accent-rgb), 0.8);
-  background: var(--shot-hover-bg);
-  color: var(--shot-text);
+  border-color: rgba(var(--an-accent-rgb), 0.8);
+  background: var(--an-hover-bg);
+  color: var(--an-fg);
 }
 .shot-wm-panel
 {
@@ -568,7 +533,7 @@ html[data-theme="light"] .an-dock-wrap {
   order: -1;
   gap: 8px;
   padding-bottom: 8px;
-  border-bottom: 1px solid var(--shot-line);
+  border-bottom: 1px solid var(--an-edge);
 }
 
 .shot-wm-text-row
@@ -577,7 +542,7 @@ html[data-theme="light"] .an-dock-wrap {
   align-items: center;
   gap: 8px;
   font-size: 11px;
-  color: var(--shot-text-soft);
+  color: var(--an-fg-2);
 }
 .shot-wm-text
 {
@@ -602,7 +567,7 @@ html[data-theme="light"] .an-dock-wrap {
 }
 .shot-wm-hint
 {
-  color: var(--shot-text-dim);
+  color: var(--an-fg-3);
   font-size: 10px;
 }
 
@@ -637,7 +602,7 @@ html[data-theme="light"] .an-dock-wrap {
   flex-direction: column;
   gap: 4px;
   padding: 8px 0;
-  border-top: 1px solid var(--shot-line);
+  border-top: 1px solid var(--an-edge);
 }
 .shot-style-section:first-child
 {
@@ -650,7 +615,7 @@ html[data-theme="light"] .an-dock-wrap {
   justify-content: space-between;
   gap: 8px;
   min-height: 24px;
-  color: var(--shot-text-soft);
+  color: var(--an-fg-2);
   font-size: 11px;
 }
 
@@ -660,7 +625,7 @@ html[data-theme="light"] .an-dock-wrap {
   align-items: center;
   min-width: 56px;
   padding-left: 10px;
-  border-left: 1px solid var(--shot-line);
+  border-left: 1px solid var(--an-edge);
 }
 
 /* 标注面板文字完整可见：不省略、可换行、超屏内部滚动 */
@@ -782,7 +747,7 @@ html[data-theme="light"] .an-dock-wrap {
 {
   flex: 1 1 auto;
   min-width: 0;
-  color: var(--jade, var(--shot-accent));
+  color: var(--jade, var(--an-accent));
   font-weight: 600;
   font-size: 12.5px;
   white-space: nowrap;
@@ -857,9 +822,9 @@ html[data-theme="light"] .an-dock-wrap {
   width: 24px;
   height: 24px;
   border-radius: var(--ds-radius-control);
-  border: 1px solid var(--shot-edge);
-  background: color-mix(in srgb, var(--shot-glass) 60%, transparent);
-  color: var(--shot-text-soft);
+  border: 1px solid var(--an-panel-edge);
+  background: color-mix(in srgb, var(--an-panel-bg) 60%, transparent);
+  color: var(--an-fg-2);
   font-size: 11px;
   font-weight: 600;
   cursor: pointer;
@@ -871,9 +836,9 @@ html[data-theme="light"] .an-dock-wrap {
   width: 24px;
   height: 24px;
   border-radius: var(--ds-radius-control);
-  border: 1px dashed var(--shot-edge, rgba(127, 150, 190, 0.5));
+  border: 1px dashed var(--an-panel-edge, rgba(127, 150, 190, 0.5));
   background: transparent;
-  color: var(--shot-text-soft);
+  color: var(--an-fg-2);
   font-size: 13px;
   line-height: 1;
   cursor: pointer;
@@ -881,17 +846,17 @@ html[data-theme="light"] .an-dock-wrap {
 }
 .shot-wm-add:hover
 {
-  color: var(--shot-text);
-  border-color: var(--shot-accent);
+  color: var(--an-fg);
+  border-color: var(--an-accent);
 }
 .shot-wm-del
 {
   height: 24px;
   padding: 0 10px;
   border-radius: var(--ds-radius-control);
-  border: 1px solid var(--shot-edge);
+  border: 1px solid var(--an-panel-edge);
   background: transparent;
-  color: var(--shot-text-soft);
+  color: var(--an-fg-2);
   font-size: 11px;
   cursor: pointer;
 }
@@ -938,17 +903,17 @@ html[data-theme="light"] .shot-bar-wrap .shot-bar-settings
 
 .shot-ctx-panel .shot-wm-hint
 {
-  color: var(--shot-text-soft);
+  color: var(--an-fg-2);
   font-size: 11px;
 }
 .shot-ctx-panel .shot-style-unit,
 .shot-ctx-panel .shot-style-row em
 {
-  color: var(--shot-text-soft);
+  color: var(--an-fg-2);
 }
 .shot-ctx-title
 {
-  color: var(--shot-text);
+  color: var(--an-fg);
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
 }
 html[data-theme="light"] .shot-ctx-title
@@ -984,7 +949,7 @@ html[data-theme="light"] .shot-ctx-title
   gap: 6px;
   padding: 0 2px 10px;
   margin-bottom: 10px;
-  border-bottom: 1px solid var(--shot-line);
+  border-bottom: 1px solid var(--an-edge);
 }
 /* 属性区：唯一滚动容器 */
 .shot-ctx-body
@@ -1005,8 +970,8 @@ html[data-theme="light"] .shot-ctx-title
   flex: 0 0 auto;
   padding: 2px 2px 6px;
   margin-bottom: 2px;
-  border-bottom: 1px solid var(--shot-line);
-  color: var(--shot-text);
+  border-bottom: 1px solid var(--an-edge);
+  color: var(--an-fg);
   font-size: 12px;
   font-weight: 600;
   white-space: nowrap;
@@ -1037,7 +1002,7 @@ html[data-theme="light"] .shot-ctx-title
 .shot-ctx-label
 {
   flex: none;
-  color: var(--shot-text-soft);
+  color: var(--an-fg-2);
   font-size: 12px;
   line-height: 1.35;
   white-space: nowrap;
@@ -1080,10 +1045,10 @@ html[data-theme="light"] .shot-ctx-title
 {
   height: 26px;
   padding: 0 12px;
-  border: 1px solid var(--shot-edge);
+  border: 1px solid var(--an-panel-edge);
   border-radius: var(--ds-radius-control);
   background: transparent;
-  color: var(--shot-text-soft);
+  color: var(--an-fg-2);
   font-size: 12px;
   cursor: pointer;
   transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
@@ -1091,9 +1056,9 @@ html[data-theme="light"] .shot-ctx-title
 .shot-style-toggle:hover,
 .shot-style-toggle.active
 {
-  border-color: var(--shot-accent);
-  background: var(--shot-hover-bg);
-  color: var(--shot-text);
+  border-color: var(--an-accent);
+  background: var(--an-hover-bg);
+  color: var(--an-fg);
 }
 /* 样式区：作为属性区内的一个分区，不再独立浮层 */
 .shot-style-section-wrap
@@ -1165,10 +1130,10 @@ html[data-theme="light"] .shot-ctx-title
 /* ---- 详细样式：4 张紧凑卡片，标题行开关 + 两列参数网格 ---- */
 .shot-style-card
 {
-  border: 0.5px solid var(--shot-line);
+  border: 0.5px solid var(--an-edge);
   border-radius: var(--ds-radius-control);
   padding: 9px 11px;
-  background: var(--shot-field-bg);
+  background: var(--an-field-bg);
 }
 
 .shot-style-card-head
@@ -1178,7 +1143,7 @@ html[data-theme="light"] .shot-ctx-title
   justify-content: space-between;
   gap: 8px;
   min-height: 20px;
-  color: var(--shot-text);
+  color: var(--an-fg);
   font-size: 12px;
   font-weight: 600;
 }
@@ -1189,7 +1154,7 @@ html[data-theme="light"] .shot-ctx-title
   gap: 8px 10px;
   margin-top: 9px;
   padding-top: 9px;
-  border-top: 1px solid var(--shot-line);
+  border-top: 1px solid var(--an-edge);
 }
 .shot-mini-item
 {
@@ -1198,7 +1163,7 @@ html[data-theme="light"] .shot-ctx-title
   gap: 6px;
   min-width: 0;
   font-size: 11px;
-  color: var(--shot-text-soft);
+  color: var(--an-fg-2);
 }
 /* 带拉杆的数值项改为一格上下两行：标签一行，拉杆 + 输入框一行 */
 .shot-mini-item:has(.shot-mini-row)
@@ -1212,7 +1177,7 @@ html[data-theme="light"] .shot-ctx-title
   flex: 0 0 auto;
   white-space: nowrap;
   font-size: 11px;
-  color: var(--shot-text-soft);
+  color: var(--an-fg-2);
 }
 .shot-mini-item .shot-mini-row
 {
@@ -1227,7 +1192,7 @@ html[data-theme="light"] .shot-ctx-title
   flex: 0 0 auto;
   font-size: 11px;
   font-style: normal;
-  color: var(--shot-text-soft);
+  color: var(--an-fg-2);
 }
 /* 迷你开关 */
 .shot-mini-switch
@@ -1236,9 +1201,9 @@ html[data-theme="light"] .shot-ctx-title
   width: 32px;
   height: 18px;
   padding: 0;
-  border: 1px solid var(--shot-field-border);
+  border: 1px solid var(--an-edge);
   border-radius: 999px;
-  background: var(--shot-field-bg);
+  background: var(--an-field-bg);
   cursor: pointer;
   position: relative;
   transition: background 140ms ease, border-color 140ms ease;

@@ -578,8 +578,7 @@ export default function RichTextEditor({
     el.style.cursor = kind === "col" ? "col-resize" : "row-resize";
     cursorElRef.current = el;
   }, []);
-  /** 正在拖行高的目标（tr + 起始鼠标 y + 起始高度 + 当前高度） */
-  const rowDragRef = useRef<{ tr: HTMLElement; startY: number; startH: number; height: number } | null>(null);
+  /** 正在拖行高的目标（就地监听，不再用 ref 中转） */
   /**
    * 正在拖列宽的目标。
    * 口径（用户勾定）：只改这一列的宽度，其它列保持原宽，表格总宽跟着变；
@@ -615,7 +614,7 @@ export default function RichTextEditor({
   const trackEdge = useCallback((ev: React.MouseEvent<HTMLDivElement>) => {
     const host = hostRef.current;
     if (!host || !editor || !editable) return;
-    if (rowDragRef.current) return;   // 正在拖行高，不弹「＋」
+    if (document.body.classList.contains("rich-row-resizing")) return;   // 正在拖行高，不弹「＋」
     if (edgeRaf.current) return;
     edgeRaf.current = requestAnimationFrame(() => { edgeRaf.current = 0; });
     const target = ev.target as HTMLElement;
@@ -821,47 +820,29 @@ export default function RichTextEditor({
     };
   }, [editor, editable, commitColWidths]);
 
-  const rowDrag = rowDragRef;
-
-  useEffect(() => {
-    if (!editor || !editable) return;
-    const onMove = (ev: MouseEvent) => {
-      const drag = rowDrag.current;
-      if (!drag) return;
-      const next = Math.max(24, Math.round(drag.startH + (ev.clientY - drag.startY)));
-      drag.height = next;
-      drag.tr.style.height = `${next}px`;
-      ev.preventDefault();
-    };
-    const onUp = () => {
-      const drag = rowDrag.current;
-      rowDrag.current = null;
-      document.body.classList.remove("rich-row-resizing");
-      if (!drag) return;
+  /* ---------- 行高落库：把拖出来的高度写进 tableRow 的 height 属性 ---------- */
+  const commitRowHeight = useCallback(
+    (tr: HTMLElement, height: number) => {
+      if (!editor) return;
       try {
         const view = editor.view;
-        const pos = view.posAtDOM(drag.tr, 0);
+        const pos = view.posAtDOM(tr, 0);
         const $pos = view.state.doc.resolve(pos);
         for (let depth = $pos.depth; depth > 0; depth--) {
           const node = $pos.node(depth);
           if (node.type.name === "tableRow") {
             view.dispatch(
-              view.state.tr.setNodeMarkup($pos.before(depth), undefined, { ...node.attrs, height: drag.height })
+              view.state.tr.setNodeMarkup($pos.before(depth), undefined, { ...node.attrs, height })
             );
-            break;
+            return;
           }
         }
       } catch (e) {
-        void api.logLine(`[rich-editor] row height fail: ${e}`);
+        void api.logLine(`[rich-editor] row height fail: ${String(e)}`);
       }
-    };
-    window.addEventListener("mousemove", onMove);
-    window.addEventListener("mouseup", onUp);
-    return () => {
-      window.removeEventListener("mousemove", onMove);
-      window.removeEventListener("mouseup", onUp);
-    };
-  }, [editor, editable]);
+    },
+    [editor]
+  );
 
   const startRowDrag = (ev: React.MouseEvent<HTMLDivElement>) => {
     if (!editable || ev.button !== 0) return;
@@ -910,6 +891,8 @@ export default function RichTextEditor({
             cells.forEach((c, i) => cols[i]?.push(c));
           }
           const widths = rowCells.map((c) => Math.round(c.getBoundingClientRect().width));
+          // 先转成固定布局再冻结：拖动过程就是最终效果（所见即所得）
+          table.classList.add("is-col-sized");
           // 先冻结：所有列写成 px，拖一列不会把别的列挤动
           cols.forEach((cells, i) => {
             for (const c of cells) {
@@ -936,12 +919,34 @@ export default function RichTextEditor({
     if (!picked) return;
     ev.preventDefault();
     ev.stopPropagation();
-    rowDrag.current = {
-      tr: picked.tr,
-      startY: picked.y,
-      startH: picked.tr.getBoundingClientRect().height,
-      height: Math.round(picked.tr.getBoundingClientRect().height),
+    /* 行高拖拽就地起监听：不依赖 ref/effect，抓到线就一定能拖，
+       拖动过程所见即所得（tr 与单元格同步写 px），松手落库到 height 属性。 */
+    const tr = picked.tr;
+    const startY = picked.y;
+    const startH = tr.getBoundingClientRect().height;
+    const cells = Array.from(tr.querySelectorAll("th,td")) as HTMLElement[];
+    let last = Math.round(startH);
+    const move = (e2: MouseEvent) => {
+      const next = Math.max(24, Math.round(startH + (e2.clientY - startY)));
+      last = next;
+      tr.style.height = `${next}px`;
+      cells.forEach((c) => {
+        c.style.height = `${next}px`;
+      });
+      e2.preventDefault();
     };
+    const up = () => {
+      window.removeEventListener("mousemove", move);
+      window.removeEventListener("mouseup", up);
+      document.body.classList.remove("rich-row-resizing");
+      tr.style.height = "";
+      cells.forEach((c) => {
+        c.style.height = "";
+      });
+      commitRowHeight(tr, last);
+    };
+    window.addEventListener("mousemove", move);
+    window.addEventListener("mouseup", up);
     document.body.classList.add("rich-row-resizing");
   };
 

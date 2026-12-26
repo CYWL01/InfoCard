@@ -1,30 +1,48 @@
 /* 公式屏幕键盘（独立窗口 math-keyboard）
-   风格跟随软件整体：面板底色走 --ds-fill / 边框 --ds-edge、圆角 --ds-radius-panel，
-   键面用大号结构预览，hover 有明确反馈，按下时压一下。 */
+   自己是独立窗口，不继承任何宿主面板的令牌——颜色写死一套，
+   深色/浅色主题各一份，避免出现「窗口在但一片空白」。 */
 
-html:has(.mk-root),
-body:has(.mk-root) {
-  background: transparent;
+html,
+body {
+  margin: 0;
+  height: 100%;
   overflow: hidden;
+  background: #1b1f27;
+}
+
+html[data-theme="light"],
+html[data-theme="light"] body {
+  background: #f4f6fa;
 }
 
 .mk-root {
-  --mk-fill: var(--ds-fill-transient, rgba(28, 28, 32, 0.92));
-  --mk-edge: var(--ds-edge, rgba(255, 255, 255, 0.12));
+  --mk-bg: #1b1f27;
+  --mk-card: #242a35;
+  --mk-edge: #3a4351;
+  --mk-text: #eaf2ff;
+  --mk-dim: #9aa6b8;
+  --mk-hover: #2e3643;
   height: 100vh;
   display: flex;
   flex-direction: column;
   padding: 8px;
   gap: 8px;
   box-sizing: border-box;
-  font-family: var(--font-ui, "Roboto", system-ui, sans-serif);
-  color: var(--text, #e9e9ee);
-  background: var(--mk-fill);
+  font-family: var(--font-ui, "Roboto", "Microsoft YaHei", system-ui, sans-serif);
+  color: var(--mk-text);
+  background: var(--mk-bg);
   border: 1px solid var(--mk-edge);
-  border-radius: var(--ds-radius-panel, 14px);
-  backdrop-filter: var(--ds-blur-transient, blur(18px));
-  -webkit-backdrop-filter: var(--ds-blur-transient, blur(18px));
+  border-radius: 12px;
   overflow: hidden;
+}
+
+html[data-theme="light"] .mk-root {
+  --mk-bg: #ffffff;
+  --mk-card: #f6f8fb;
+  --mk-edge: #d8dee7;
+  --mk-text: #142b53;
+  --mk-dim: #5b6b84;
+  --mk-hover: #eef2f8;
 }
 
 /* 标题条：整条可拖动窗口（data-tauri-drag-region） */
@@ -43,12 +61,11 @@ body:has(.mk-root) {
   font-size: 12.5px;
   font-weight: 600;
   letter-spacing: 0.02em;
-  color: var(--text, #e9e9ee);
 }
 
 .mk-hint {
   font-size: 11px;
-  color: var(--text-dim, rgba(233, 233, 238, 0.5));
+  color: var(--mk-dim);
   flex: 1;
   min-width: 0;
   overflow: hidden;
@@ -65,13 +82,13 @@ body:has(.mk-root) {
   border: 1px solid transparent;
   border-radius: 7px;
   background: transparent;
-  color: var(--text-dim, rgba(233, 233, 238, 0.6));
+  color: var(--mk-dim);
   cursor: pointer;
   transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
 }
 .mk-close:hover {
-  background: var(--ds-highlight, rgba(255, 255, 255, 0.1));
-  color: var(--text, #fff);
+  background: var(--mk-hover);
+  color: var(--mk-text);
   border-color: var(--mk-edge);
 }
 
@@ -92,7 +109,7 @@ body:has(.mk-root) {
 .mk-group-title {
   font-size: 10.5px;
   letter-spacing: 0.04em;
-  color: var(--text-dim, rgba(233, 233, 238, 0.45));
+  color: var(--mk-dim);
   padding-left: 2px;
 }
 
@@ -110,23 +127,22 @@ body:has(.mk-root) {
 .mk-key {
   display: grid;
   place-items: center;
-  min-height: 46px;
+  min-height: 48px;
   padding: 6px 4px;
   border-radius: 10px;
   border: 1px solid var(--mk-edge);
-  background: var(--ds-fill-raised, rgba(255, 255, 255, 0.05));
-  color: var(--text, #e9e9ee);
+  background: var(--mk-card);
+  color: var(--mk-text);
   cursor: pointer;
   transition: background 0.14s ease, border-color 0.14s ease, transform 0.08s ease;
 }
 .mk-key:hover {
-  background: var(--ds-highlight, rgba(255, 255, 255, 0.12));
+  background: var(--mk-hover);
   border-color: var(--accent, #5b8cff);
 }
 .mk-key:active,
 .mk-key.is-pressed {
   transform: scale(0.97);
-  background: color-mix(in srgb, var(--accent, #5b8cff) 22%, transparent);
   border-color: var(--accent, #5b8cff);
 }
 
@@ -135,11 +151,11 @@ body:has(.mk-root) {
 .mk-preview {
   display: block;
   line-height: 1;
-  font-size: 15px;
+  font-size: 16px;
   pointer-events: none;
   user-select: none;
 }
 .mk-grid.is-symbols .mk-preview { font-size: 14px; }
 
-/* KaTeX 预览在深底上要够亮 */
+/* KaTeX 预览跟随窗口文字色 */
 .mk-preview .katex { font-size: 1em; color: inherit; }

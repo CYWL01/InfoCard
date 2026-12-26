@@ -2142,7 +2142,7 @@ const Annotator = forwardRef<AnnotatorHandle, AnnotatorProps>(function Annotator
   const renderDock = () => (
     <div
       ref={dockRef}
-      className={`an-dock-wrap${dock === "near" ? " is-near" : ""}`}
+      className={`an-scope an-dock-wrap${dock === "near" ? " is-near" : ""}`}
       style={
         dock === "near"
           ? { ...cssVars, left: dockPos?.left ?? 0, top: dockPos?.top ?? 0, visibility: dockPos ? "visible" : "hidden" }
@@ -2203,7 +2203,7 @@ const Annotator = forwardRef<AnnotatorHandle, AnnotatorProps>(function Annotator
   return (
     <div
       ref={rootRef}
-      className={`an-stage${dock === "inline" ? " is-inline" : ""}`}
+      className={`an-scope an-stage${dock === "inline" ? " is-inline" : ""}`}
       style={
         {
           ...cssVars,
@@ -2236,7 +2236,8 @@ const Annotator = forwardRef<AnnotatorHandle, AnnotatorProps>(function Annotator
           return;
         }
         setStyleOpen(true);
-        setCtxPos(placePanelNear(x, y, { w: PANEL_W, h: PANEL_H }, stage));
+        // 面板跟着鼠标走（视口坐标，panel 挂在 body 上）
+        setCtxPos(placePanelNear(e.clientX, e.clientY, { w: PANEL_W, h: PANEL_H }, { w: window.innerWidth, h: window.innerHeight }));
         setCtxOpen(true);
       }}
     >
@@ -2300,7 +2301,7 @@ const Annotator = forwardRef<AnnotatorHandle, AnnotatorProps>(function Annotator
                   textShadow: `${st.shadow.offsetX}px ${st.shadow.offsetY}px ${Math.max(0, st.shadow.blur)}px ${rgbaOf(st.shadow.color, st.shadow.alpha)}`,
                 }
               : {};
-          const top = textEdit.y - (lh - textEdit.size) / 2;
+          const top = textEdit.y;
           const pad = textPadOf(textEdit.style);
           const maxW = textMaxWidth(textEdit.x, pad);
           const natural = Math.max(40, ...textEdit.value.split("\n").map((l) => measureTextWidth(l, textEdit.size)));
@@ -2367,33 +2368,40 @@ const Annotator = forwardRef<AnnotatorHandle, AnnotatorProps>(function Annotator
           );
         })()}
 
-      {ctxOpen && shownTool && (
-        <AnnotPanel
-          panelRef={ctxPanelRef}
-          className="shot-ctx-panel an-panel"
-          title={t(TOOLS.find((x) => x.id === shownTool)?.labelKey ?? "shotToolSelect")}
-          pos={ctxPos ?? { x: 0, y: 0 }}
-          hidden={!ctxPos}
-          onMove={(next) => {
-            const el = ctxPanelRef.current;
-            const r = el?.getBoundingClientRect();
-            const w = r?.width ?? PANEL_W;
-            const h = r?.height ?? PANEL_H;
-            setCtxPos({
-              x: Math.round(Math.max(8, Math.min(next.x, stage.w - w - 8))),
-              y: Math.round(Math.max(8, Math.min(next.y, stage.h - h - 8))),
-            });
-          }}
-          onDelete={sel == null ? undefined : () => deleteShape(sel)}
-          deleteLabel={t("delete")}
-          onClose={() => {
-            setCtxOpen(false);
-            setCtxPos(null);
-          }}
-        >
-          {panelBody}
-        </AnnotPanel>
-      )}
+      {ctxOpen &&
+        shownTool &&
+        createPortal(
+          /* 面板挂到 body：层级永远在所有宿主界面（工具坞、截图工具条、贴图卡片）之上；
+             坐标用视口坐标，所以右键就落在鼠标处。 */
+          <div className="an-layer">
+            <AnnotPanel
+              panelRef={ctxPanelRef}
+              className="shot-ctx-panel an-panel"
+              title={t(TOOLS.find((x) => x.id === shownTool)?.labelKey ?? "shotToolSelect")}
+              pos={ctxPos ?? { x: 0, y: 0 }}
+              hidden={!ctxPos}
+              onMove={(next) => {
+                const el = ctxPanelRef.current;
+                const r = el?.getBoundingClientRect();
+                const w = r?.width ?? PANEL_W;
+                const h = r?.height ?? PANEL_H;
+                setCtxPos({
+                  x: Math.round(Math.max(8, Math.min(next.x, window.innerWidth - w - 8))),
+                  y: Math.round(Math.max(8, Math.min(next.y, window.innerHeight - h - 8))),
+                });
+              }}
+              onDelete={sel == null ? undefined : () => deleteShape(sel)}
+              deleteLabel={t("delete")}
+              onClose={() => {
+                setCtxOpen(false);
+                setCtxPos(null);
+              }}
+            >
+              {panelBody}
+            </AnnotPanel>
+          </div>,
+          document.body,
+        )}
 
       {dockPortal ? createPortal(renderDock(), dockPortal) : renderDock()}
     </div>

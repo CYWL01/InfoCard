@@ -1162,7 +1162,7 @@ export function drawShapes(
       const bw = lay.width + pad * 2;
       const bh = lay.height + pad * 2;
       ctx.font = fontOf(s.size);
-      ctx.textBaseline = "top";
+      ctx.textBaseline = "middle";
       if (st.bg) {
         if (st.shadow) applyShadow(ctx, st.shadow);
         ctx.fillStyle = rgbaOf(st.bg, st.bgAlpha);
@@ -1189,7 +1189,8 @@ export function drawShapes(
       ctx.textAlign = "center";
       for (let li = 0; li < lay.lines.length; li++) {
         const line = lay.lines[li];
-        const ly = s.y + li * lay.lineHeight;
+        // 行垂直居中：文字块（含底框）四边留白一致，字在框里上下居中
+        const ly = s.y + li * lay.lineHeight + lay.lineHeight / 2;
         if (st.outlineColor && st.outlineWidth > 0) {
           ctx.strokeStyle = rgbaOf(st.outlineColor, st.outlineAlpha);
           ctx.lineWidth = st.outlineWidth;

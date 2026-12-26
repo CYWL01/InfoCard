@@ -35,6 +35,12 @@
   font-weight: 600;
 }
 
+/* 新建表格：表头给一层很淡的主题色底（用户口径「新建的可以有」）。
+   用户一旦用工具栏「底色」设过（渲染成 data-bg + 内联 background-color），以用户为准。 */
+.rich-editor-host .ProseMirror th:not([data-bg]) {
+  background: color-mix(in srgb, var(--accent, #2f8f6b) 8%, transparent);
+}
+
 /* 自动换行：默认折行；整表关闭换行时单元格单行显示（超宽由表格自己撑开） */
 .rich-editor-host .ProseMirror table[data-nowrap] th,
 .rich-editor-host .ProseMirror table[data-nowrap] td {

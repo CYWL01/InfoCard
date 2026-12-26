@@ -592,6 +592,8 @@ export default function RichTextEditor({
     startX: number;
     startW: number;
     widths: number[];
+    /** 表格自带的 <colgroup><col>：固定布局下真正决定列宽的是它们 */
+    colEls: HTMLElement[];
   } | null>(null);
 
   const applyEdge = useCallback((side: "before" | "after") => {
@@ -791,9 +793,14 @@ export default function RichTextEditor({
       if (!drag) return;
       const next = Math.max(42, Math.round(drag.startW + (ev.clientX - drag.startX)));
       drag.widths[drag.col] = next;
-      for (const cell of drag.cols[drag.col] ?? []) {
-        cell.style.width = `${next}px`;
-        cell.style.minWidth = `${next}px`;
+      // 固定布局下以 <col> 为准，只改被抓的那一列；没有 colgroup 才退回单元格内联宽度
+      if (drag.colEls.length === drag.widths.length) {
+        drag.colEls[drag.col].style.width = `${next}px`;
+      } else {
+        for (const cell of drag.cols[drag.col] ?? []) {
+          cell.style.width = `${next}px`;
+          cell.style.minWidth = `${next}px`;
+        }
       }
       drag.table.style.width = `${drag.widths.reduce((a, b) => a + b, 0)}px`;
       ev.preventDefault();
@@ -803,9 +810,13 @@ export default function RichTextEditor({
       colDragRef.current = null;
       document.body.classList.remove("rich-col-resizing");
       if (!drag) return;
-      const { table, widths } = drag;
+      const { table, widths, colEls } = drag;
       // 拖拽期的临时内联宽度清掉，最终宽度交给 colwidth 属性（.is-col-sized 用它排版）
       table.style.width = "";
+      table.style.tableLayout = "";
+      colEls.forEach((c) => {
+        c.style.width = "";
+      });
       table.querySelectorAll<HTMLElement>("th,td").forEach((c) => {
         c.style.width = "";
         c.style.minWidth = "";
@@ -826,7 +837,21 @@ export default function RichTextEditor({
       if (!editor) return;
       try {
         const view = editor.view;
-        const pos = view.posAtDOM(tr, 0);
+        /* posAtDOM(tr, 0) 对 <tr> 经常返回 -1（ProseMirror 只登记单元格，不登记行），
+           所以先用行内第一格定位，再退回按坐标命中。 */
+        let pos = -1;
+        const firstCell = tr.querySelector("th,td");
+        try {
+          pos = view.posAtDOM((firstCell ?? tr) as Node, 0);
+        } catch {
+          pos = -1;
+        }
+        if (pos < 0) {
+          const r = tr.getBoundingClientRect();
+          const hit = view.posAtCoords({ left: r.left + 8, top: r.top + Math.min(10, r.height / 2) });
+          pos = hit ? hit.pos : -1;
+        }
+        if (pos < 0) return;
         const $pos = view.state.doc.resolve(pos);
         for (let depth = $pos.depth; depth > 0; depth--) {
           const node = $pos.node(depth);
@@ -893,14 +918,22 @@ export default function RichTextEditor({
           const widths = rowCells.map((c) => Math.round(c.getBoundingClientRect().width));
           // 先转成固定布局再冻结：拖动过程就是最终效果（所见即所得）
           table.classList.add("is-col-sized");
+          table.style.tableLayout = "fixed";
+          const colEls = Array.from(table.querySelectorAll("colgroup col")) as HTMLElement[];
           // 先冻结：所有列写成 px，拖一列不会把别的列挤动
+          const sum = widths.reduce((a, b) => a + b, 0);
+          table.style.width = `${sum}px`;
+          if (colEls.length === widths.length) {
+            colEls.forEach((c, i) => {
+              c.style.width = `${widths[i]}px`;
+            });
+          }
           cols.forEach((cells, i) => {
             for (const c of cells) {
               c.style.width = `${widths[i]}px`;
               c.style.minWidth = `${widths[i]}px`;
             }
           });
-          table.style.width = `${widths.reduce((a, b) => a + b, 0)}px`;
           ev.preventDefault();
           ev.stopPropagation();
           colDragRef.current = {
@@ -910,6 +943,7 @@ export default function RichTextEditor({
             startX: ev.clientX,
             startW: widths[col],
             widths,
+            colEls,
           };
           document.body.classList.add("rich-col-resizing");
           return;

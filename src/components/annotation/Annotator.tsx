@@ -1290,18 +1290,8 @@ const Annotator = forwardRef<AnnotatorHandle, AnnotatorProps>(function Annotator
   }, [onDockResize]);
 
   /* ───── 面板落位 ───── */
-  useLayoutEffect(() => {
-    if (!ctxOpen || !ctxPos) return;
-    const el = ctxPanelRef.current;
-    if (!el) return;
-    const r = el.getBoundingClientRect();
-    const pos = placePanelNearArea(area, r.width, r.height, stage);
-    setCtxPos((prev) =>
-      prev && Math.abs(prev.x - pos.x) < 1 && Math.abs(prev.y - pos.y) < 1 ? prev : pos,
-    );
-    // 仅在打开时按结果区落位一次
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ctxOpen]);
+  /* 右键面板就落在鼠标处（openCtxPanel 里给视口坐标），这里不能再按「选中形状」重算一次，
+     否则面板一打开就被挪到形状旁边（用户批注：右键面板没跟随鼠标）。 */
 
   /* ───── Esc 分层 ───── */
   useEscLayers([

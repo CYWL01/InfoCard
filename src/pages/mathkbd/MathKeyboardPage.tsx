@@ -90,6 +90,9 @@ function Preview({ latex, big }: { latex: string; big: boolean }) {
         throwOnError: false,
         displayMode: big,
         output: "html",
+        // \placeholder 是 KaTeX 没有的宏，不定义会在每个键上报错（整窗看起来就是一片空白）
+        macros: { "\\placeholder": "\\square" },
+        strict: false,
       });
     } catch {
       return latex;

@@ -279,6 +279,11 @@ function cloneShape(s: Shape): Shape {
 export type AnnotatorHandle = {
   /** 把「底图 + 标注 + 水印」按结果区合成到自然分辨率画布；无内容时返回底图裁剪 */
   bake(): HTMLCanvasElement | null;
+  /** 按指定 CSS 矩形合成（长截图：要看可视屏以外的整段）；可临时覆盖底图与偏移 */
+  bakeRect(
+    box: Bounds,
+    ov?: { bitmap?: CanvasImageSource | null; bmpW?: number; bmpH?: number; baseViewportY?: number },
+  ): HTMLCanvasElement | null;
   hasAnnotations(): boolean;
   commitText(): void;
   undo(): void;
@@ -1167,10 +1172,16 @@ const Annotator = forwardRef<AnnotatorHandle, AnnotatorProps>(function Annotator
   }, [shapes, draft, area, stage, sel, dragging, textEdit, textPreview, wmLayers, bitmap, bmpW, bmpH, ink, accentRgb, onInk]);
 
   /* ───── 烘焙 ───── */
-  const bake = useCallback((): HTMLCanvasElement | null => {
+  const bakeRect = useCallback((
+    box: Bounds,
+    ov?: { bitmap?: CanvasImageSource | null; bmpW?: number; bmpH?: number; baseViewportY?: number },
+  ): HTMLCanvasElement | null => {
     const { w: vw } = stageRef.current;
-    const box = areaRef.current ?? { x: 0, y: 0, w: vw, h: stageRef.current.h };
-    const k = bmpW && vw > 0 ? bmpW / vw : 1;
+    const srcBmp = ov && "bitmap" in ov ? ov.bitmap ?? null : bitmap;
+    const natW = ov?.bmpW ?? bmpW;
+    const natH = ov?.bmpH ?? bmpH;
+    const vy = ov?.baseViewportY ?? baseViewportY;
+    const k = natW && vw > 0 ? natW / vw : 1;
     const w = Math.max(1, Math.round(box.w * k));
     const h = Math.max(1, Math.round(box.h * k));
     const cv = document.createElement("canvas");
@@ -1179,11 +1190,11 @@ const Annotator = forwardRef<AnnotatorHandle, AnnotatorProps>(function Annotator
     const ctx = cv.getContext("2d");
     if (!ctx) return null;
     // 1) 底图：按结果区裁剪（长截图用 baseViewportY 定位当前可视那一屏）
-    if (bitmap) {
+    if (srcBmp) {
       ctx.drawImage(
-        bitmap,
+        srcBmp,
         Math.round(box.x * k),
-        Math.round(baseViewportY + box.y * k),
+        Math.round(vy + box.y * k),
         w,
         h,
         0,
@@ -1198,10 +1209,10 @@ const Annotator = forwardRef<AnnotatorHandle, AnnotatorProps>(function Annotator
       ctx.scale(k, k);
       ctx.translate(-box.x, -box.y);
       const list = shapesRef.current;
-      if (list.length) drawShapes(ctx, list, bitmap, bmpW || 1, bmpH || 1, k);
+      if (list.length) drawShapes(ctx, list, srcBmp, natW || 1, natH || 1, k);
       const areaCss = { x: box.x, y: box.y, w: box.w, h: box.h };
       for (const layer of wmLayersRef.current) {
-        const tint = wmTintOf(layer, wmAutoLuminance(bitmap, layer, areaCss, bmpW, vw));
+        const tint = wmTintOf(layer, wmAutoLuminance(srcBmp, layer, areaCss, natW, vw));
         const spec = wmSpecOf(layer);
         drawWatermark(ctx, tint ? { ...spec, tintColor: tint } : spec, areaCss);
       }
@@ -1211,10 +1222,17 @@ const Annotator = forwardRef<AnnotatorHandle, AnnotatorProps>(function Annotator
     return cv;
   }, [baseViewportY, bitmap, bmpH, bmpW]);
 
+  const bake = useCallback((): HTMLCanvasElement | null => {
+    const { w: vw, h: vh } = stageRef.current;
+    const box = areaRef.current ?? { x: 0, y: 0, w: vw, h: vh };
+    return bakeRect(box);
+  }, [bakeRect]);
+
   useImperativeHandle(
     ref,
     () => ({
       bake,
+      bakeRect,
       hasAnnotations: () => shapesRef.current.length > 0 || wmLayersRef.current.length > 0,
       commitText,
       undo,

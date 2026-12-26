@@ -1,6 +1,3 @@
-/* 标注工具样式已抽到 components/annotation/annotator.css；此处临时复用，接入后删除 */
-@import "../../components/annotation/annotator.css";
-
 /* =========================================================
    InfoCard · 截图覆盖层
    2026-11 液态光学玻璃（Optical Liquid Glass）
@@ -80,7 +77,7 @@ html[data-theme="light"][data-window="shot"]
 {
   opacity: 1;
 }
-/* 浅色主题：面板是冰白玻璃 + 深蓝文字 */
+
 html[data-theme="light"] .shot-root
 {
   color-scheme: light;
@@ -103,7 +100,6 @@ html[data-theme="dark"] .shot-root
 {
   color-scheme: dark;
 }
-/* ---------------- 冻结帧 / 画布 ---------------- */
 
 .shot-crop
 {
@@ -116,7 +112,7 @@ html[data-theme="dark"] .shot-root
   height: 100vh;
   overflow: hidden;
 }
-/* 合成舞台：全分辨率底图 */
+
 .shot-stage
 {
   position: relative;
@@ -136,7 +132,7 @@ html[data-theme="dark"] .shot-root
   object-fit: fill;
   pointer-events: none;
 }
-/* 长截图采集状态提示：贴在底部，不与顶部说明栏混淆 */
+
 .shot-long-tip
 {
   position: fixed;
@@ -154,7 +150,7 @@ html[data-theme="dark"] .shot-root
   white-space: nowrap;
   pointer-events: none;
 }
-/* 长截图实时预览：纯预览小窗，固定在右上角，不参与点击 */
+
 .shot-long-preview
 {
   position: fixed;
@@ -215,7 +211,7 @@ html[data-theme="dark"] .shot-long-preview
   text-align: center;
   opacity: 0.6;
 }
-/* 长截图采集期间：隐藏冻结帧 img，露出并抓到下层真实滚动画面 */
+
 .shot-img.long-hidden
 {
   visibility: hidden;
@@ -227,7 +223,7 @@ html[data-theme="dark"] .shot-long-preview
 {
   visibility: hidden;
 }
-/* 长截图滚动预览：只在选区内显示最新抓取的一屏，原冻结帧仍作选区外底图 */
+
 .shot-long-view
 {
   position: absolute;
@@ -282,7 +278,7 @@ html[data-theme="dark"] .shot-long-preview
 {
   opacity: 0;
 }
-/* Alt+Q 悬停窗口高亮：与手动框选统一（2px 主题边框 + 8 个控制点 + 外发光） */
+
 .shot-window-hl
 {
   position: fixed;
@@ -337,7 +333,7 @@ html[data-theme="dark"] .shot-long-preview
   overflow: hidden;
   text-overflow: ellipsis;
 }
-/* 内容区模式：同样的 2px 边框/控制点/外发光，仅用辅助色区分内层 */
+
 .shot-window-hl.content
 {
   border-color: rgba(var(--shot-secondary-rgb), 0.98);
@@ -363,17 +359,7 @@ html[data-theme="dark"] .shot-long-preview
 {
   background: rgba(var(--shot-secondary-rgb), 0.45);
 }
-.shot-draw-layer.text
-{
-  cursor: text;
-}
-.shot-text-input
-{
-  min-width: 40px;
-  max-width: 60vw;
-  white-space: pre;
-}
-/* 退化到选区内时：半透明底，让背后的画面可见（尺寸胶囊默认在选区外侧） */
+
 .shot-size.is-inside
 {
   background: rgba(12, 18, 30, 0.34);
@@ -383,133 +369,6 @@ html[data-theme="dark"] .shot-long-preview
   -webkit-backdrop-filter: blur(4px) saturate(1.15);
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.55);
 }
-.shot-set-group
-{
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-/* 选中态：实心主题色块 + 白色图标（2026-11-24 去玻璃后） */
-.shot-icon-btn.active
-{
-  background: var(--shot-accent, #ff3b30);
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
-  border-color: var(--shot-accent, #ff3b30);
-  color: #fff;
-  box-shadow: none;
-  text-shadow: none;
-}
-/* 长截图穿透期间 CSS :hover 无效：由全局鼠标钩子驱动 .long-hover 高亮 */
-.shot-icon-btn.long-hover
-{
-  border-color: #fff;
-  box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.45), 0 0 0 4px rgba(255, 255, 255, 0.9);
-  transform: translateY(-1px) scale(1.06);
-  filter: brightness(1.12);
-}
-.shot-icon-btn.shot-confirm.long-hover
-{
-  background: var(--shot-accent, #ff3b30);
-}
-.shot-icon-btn.shot-cancel.long-hover
-{
-  background: rgba(var(--shot-secondary-rgb), 0.95);
-  color: #142b53;
-}
-.shot-sep
-{
-  width: 1px;
-  height: 18px;
-  margin: 0 4px;
-  background: var(--shot-line);
-}
-.shot-swatch.active
-{
-  border-color: #fff;
-  box-shadow:
-    0 0 0 2px rgba(var(--shot-accent-rgb), 0.9),
-    0 0 12px rgba(var(--shot-secondary-rgb), 0.55);
-}
-.shot-mode-btn
-{
-  height: 24px;
-  padding: 0 10px;
-  border: 1px solid var(--shot-field-border);
-  border-radius: 999px;
-  background: var(--shot-field-bg);
-  color: var(--shot-text-soft);
-  font-size: 11px;
-  cursor: pointer;
-  transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
-}
-.shot-mode-btn:hover
-{
-  background: var(--shot-hover-bg);
-  color: var(--shot-text);
-}
-.shot-mode-btn.active
-{
-  border-color: rgba(255, 255, 255, 0.45);
-  background: linear-gradient(135deg, rgba(var(--shot-accent-rgb), 0.98), rgba(var(--shot-accent-rgb), 0.76));
-  color: #fff;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45);
-}
-.shot-ctx-head > span
-{
-  color: var(--jade, var(--shot-accent));
-  font-weight: 600;
-}
-.shot-wm-panel .shot-wm-modes .shot-mode-btn
-{
-  flex: 1;
-  height: 30px;
-  font-size: 12.5px;
-  font-weight: 600;
-}
-/* 水印资源下拉（沿用独立类，避免与已移除的字体面板耦合） */
-.shot-font-select
-{
-  height: 28px;
-  padding: 0 8px;
-  border-radius: 10px;
-  font-size: 12px;
-}
-.shot-style-row.disabled
-{
-  opacity: 0.45;
-}
-.shot-style-row input[type="color"]
-{
-  width: 34px;
-  height: 22px;
-  padding: 0;
-  border: 1px solid var(--shot-field-border);
-  border-radius: var(--ds-radius-control);
-  background: transparent;
-  cursor: pointer;
-}
-.shot-style-row input[type="checkbox"]
-{
-  width: 16px;
-  height: 16px;
-  margin: 0;
-  accent-color: var(--accent, var(--shot-accent));
-  cursor: pointer;
-}
-.shot-style-row em
-{
-  color: var(--shot-text-dim);
-  font-style: normal;
-  font-size: 10px;
-}
-.shot-style-preview span
-{
-  display: block;
-  width: 100%;
-  border-radius: 999px;
-}
-/* ---------------- 锚点光标（用 !important 穿透 ReactCrop） ---------------- */
 
 .shot-root[data-cursor="move"],
 .shot-root[data-cursor="move"] *
@@ -536,7 +395,6 @@ html[data-theme="dark"] .shot-long-preview
 {
   cursor: ns-resize !important;
 }
-/* ---------------- 加载 / 错误 ---------------- */
 
 .shot-loading
 {
@@ -592,148 +450,7 @@ html[data-theme="dark"] .shot-long-preview
   color: var(--shot-text);
   font-size: 12px;
 }
-.shot-ctx-panel .shot-style-row em
-{
-  white-space: nowrap;
-}
-/* 拖拽区 */
-.shot-drag-handle
-{
-  cursor: grab;
-  user-select: none;
-  -webkit-user-select: none;
-  touch-action: none;
-  padding: 2px 2px 8px;
-}
-.shot-drag-handle:active
-{
-  cursor: grabbing;
-}
-.shot-grip
-{
-  flex: none;
-  width: 14px;
-  height: 14px;
-  margin-right: 4px;
-  border-radius: var(--ds-radius-pill);
-  opacity: 0.45;
-  color: var(--shot-text);
-  background-image: radial-gradient(circle, currentColor 0 1.2px, transparent 1.3px);
-  background-size: 5px 5px;
-  background-position: 1px 1px;
-}
-.shot-ctx-panel .shot-style-row > span:first-child,
-.shot-style-panel .shot-style-row > span:first-child
-{
-  flex: 0 0 78px;
-  width: 78px;
-  min-width: 0;
-  line-height: 1.3;
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-.shot-ctx-panel .shot-style-row.is-long > span:first-child,
-.shot-style-panel .shot-style-row.is-long > span:first-child
-{
-  flex-basis: 92px;
-  width: 92px;
-}
-.shot-ctx-panel .shot-style-row em,
-.shot-style-panel .shot-style-row em
-{
-  margin-left: 2px;
-}
-.shot-mode-btn
-{
-  height: 28px;
-}
-.shot-wm-modes .shot-mode-btn
-{
-  flex: 1;
-  height: 30px;
-}
-.shot-wm-layer.active
-{
-  background: var(--shot-accent);
-  border-color: var(--shot-accent);
-  color: #fff;
-}
-.shot-ctx-panel .shot-style-row.disabled
-{
-  opacity: 0.72;
-}
-.shot-ctx-modes .shot-mode-btn
-{
-  flex: 1 1 0;
-  min-width: 0;
-}
-.shot-swatch.active
-{
-  border-color: transparent;
-  box-shadow: 0 0 0 2px var(--shot-glass, rgba(10, 20, 38, 0.26)), 0 0 0 4px var(--shot-accent);
-}
-.shot-swatch.active::after
-{
-  content: "";
-  position: absolute;
-  left: 5px;
-  top: 2px;
-  width: 6px;
-  height: 10px;
-  border-right: 2px solid #fff;
-  border-bottom: 2px solid #fff;
-  transform: rotate(45deg);
-  filter: drop-shadow(0 0 1px rgba(0, 0, 0, 0.75));
-}
-.shot-ctx-panel .shot-tpl-btn.active,
-.shot-tpl-btn.active
-{
-  border-color: var(--shot-accent);
-  background: var(--shot-active-bg);
-  color: var(--shot-text);
-}
-.shot-style-card.on
-{
-  background: rgba(var(--shot-accent-rgb, 91, 141, 239), 0.07);
-  border-color: rgba(var(--shot-accent-rgb, 91, 141, 239), 0.32);
-}
-.shot-mini-item > span
-{
-  flex: 0 0 auto;
-  white-space: nowrap;
-}
-.shot-mini-item input[type="color"]
-{
-  flex: 1 1 auto;
-  min-width: 0;
-  height: 24px;
-  padding: 2px;
-  border: 1px solid var(--shot-field-border);
-  border-radius: var(--ds-radius-control);
-  background: transparent;
-  cursor: pointer;
-}
-.shot-mini-switch i
-{
-  position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 12px;
-  height: 12px;
-  border-radius: 50%;
-  background: var(--shot-text-soft);
-  transition: transform 140ms ease, background 140ms ease;
-}
-.shot-mini-switch.on
-{
-  background: rgba(var(--shot-accent-rgb, 91, 141, 239), 0.9);
-  border-color: transparent;
-}
-.shot-mini-switch.on i
-{
-  transform: translateX(14px);
-  background: #fff;
-}
+
 /* =========================================================
    截图窗口实色材质收口（2026-11-24）：去玻璃，亮/暗两套。
    覆盖本文件顶部 html[data-window="shot"] 与 .shot-root 的玻璃配方。
@@ -786,39 +503,4 @@ html[data-theme="dark"] .shot-root
   --shot-field-border: #3A4351;
   --shot-edge-outer: #3A4351;
   --shot-shadow: none;
-}
-/* ---- 水印面板「资源」标签折字修复（2026-12-02） ----
-   截图面板宽 320px，下拉触发器占满整行会挤压标签：标签固定列宽、不换行、不压缩。
-   特异性高于前面的 `.shot-ctx-panel *
-{ white-space: normal }
-`。 */
-.shot-ctx-panel .shot-wm-text-row > span,
-.shot-wm-text-row > span
-{
-  flex: 0 0 auto;
-  min-width: 46px;
-  white-space: nowrap;
-  overflow-wrap: normal;
-  word-break: keep-all;
-}
-.shot-ctx-panel .shot-wm-text-row .shot-font-select
-{
-  flex: 1 1 auto;
-  min-width: 0;
-}
-
-/* 数值行统一走共享 AnnotRangeInput（components/annotation/annot-ui.tsx） */
-.shot-slider-row .an-range,
-.shot-mini-item .shot-mini-row .an-range,
-.shot-ctx-numrow .an-range {
-  flex: 1 1 auto;
-  min-width: 44px;
-}
-.shot-ctx-numrow .an-num {
-  flex: 0 0 60px;
-}
-.shot-ctx-panel .an-num,
-.shot-ctx-panel .an-unit {
-  font-size: 12px;
-  font-weight: 500;
 }

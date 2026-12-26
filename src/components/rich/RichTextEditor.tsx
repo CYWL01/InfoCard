@@ -873,11 +873,15 @@ export default function RichTextEditor({
     if (!editable || ev.button !== 0) return;
     const host = hostRef.current;
     const target = ev.target as HTMLElement;
-    if (!host || target.closest(".rich-table-edge-btn")) return;
+    if (!host) return;
+    /* 「＋」按钮正好压在横线/竖线上，之前这里直接 return，等于横线被按钮挡住抓不到，
+       行高永远拖不动（用户批注）。现在先按「离行线多近」判定：压在按钮上时把容差放大，
+       抓到行线就拖行高；没抓到行线才把事件让回按钮，保证插入行/列的点击照旧。 */
+    const onEdgeBtn = !!target.closest(".rich-table-edge-btn");
     const table = target.closest("table") as HTMLElement | null;
     if (!table || !host.contains(table)) return;
     const rows = Array.from(table.querySelectorAll("tr")) as HTMLElement[];
-    const TOL = 4;
+    const TOL = onEdgeBtn ? 12 : 4;
     let picked: { tr: HTMLElement; y: number; dist: number } | null = null;
     for (const tr of rows) {
       const r = tr.getBoundingClientRect();
@@ -885,6 +889,8 @@ export default function RichTextEditor({
       if (d <= TOL && (!picked || d < picked.dist)) picked = { tr, y: ev.clientY, dist: d };
     }
     if (!picked) {
+      /* 压在「＋」上又没抓到行线：把事件让回按钮（插入行/列的点击不受影响）。 */
+      if (onEdgeBtn) return;
       /* 没抓到横线 → 试竖线：抓的是某一列单元格的右边界，拖它就改这一列，
          其它列宽冻结不动，总宽跟着变（用户勾定的口径）。 */
       const rowUnder =

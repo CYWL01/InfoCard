@@ -16,7 +16,7 @@ import {
 import RichTextEditor from "../../components/rich/RichTextEditor";
 import MathField, { type MathFieldHandle } from "../../components/rich/MathField";
 import HandwriteMath from "../../components/rich/HandwriteMath";
-import { RICH_TOOLBAR, TABLE_TOOLBAR, ORDERED_VARIANTS, BULLET_VARIANTS, setOrderedVariant, setBulletVariant } from "../../components/rich/rich-toolbar";
+import { RICH_TOOLBAR, TABLE_TOOLBAR, ORDERED_VARIANTS, BULLET_VARIANTS, setOrderedVariant, setBulletVariant, TableStyleMenu } from "../../components/rich/rich-toolbar";
 import type { OrderedVariant, BulletVariant } from "../../components/rich/RichTextEditor";
 import {
   htmlToMarkdown, htmlToPlainText, markdownToHtml,
@@ -1932,6 +1932,9 @@ export default function EntryEditorPage() {
                     </button>
                   ),
                 )}
+                {/* 边框 / 底色：只在表格工具栏出现，右键菜单不再有 */}
+                <span className="ee-toolbar-sep" aria-hidden="true" />
+                <TableStyleMenu editor={richEditor} />
               </div>
             )}
             {/* 文本视图的常驻提示条：独立区域，在滚动区之外，正文永远压不到它下面 */}
@@ -2148,3 +2151,4 @@ function escapeHtmlToParagraphs(text: string): string {
     .map((para) => `<p>${para.split("\n").join("<br>")}</p>`)
     .join("");
 }
+

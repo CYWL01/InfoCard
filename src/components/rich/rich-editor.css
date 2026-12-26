@@ -29,8 +29,9 @@
   word-break: break-word;
 }
 
+/* 表头不再自带底色：新建表格必须是「没有颜色」的裸表，
+   底色一律由工具栏「底色」显式设置（data-bg） */
 .rich-editor-host .ProseMirror th {
-  background: color-mix(in srgb, var(--text-2, #587066) 9%, transparent);
   font-weight: 600;
 }
 
@@ -41,9 +42,7 @@
   word-break: normal;
 }
 
-.rich-editor-host .ProseMirror tr:nth-child(even) td {
-  background: color-mix(in srgb, var(--text-2, #587066) 4%, transparent);
-}
+/* 斑马纹去掉：新建表格一建出来就是无底色的裸表（用户要求「新建表格不带底色」） */
 
 .rich-editor-host .ProseMirror .selectedCell::after {
   content: "";

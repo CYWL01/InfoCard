@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Editor } from "@tiptap/react";
 import {
   Bold, Italic, Underline as UnderlineIcon, Strikethrough,
@@ -117,8 +118,7 @@ export const TABLE_TOOLBAR: RichToolBtn[] = [
   { key: "cellRight", title: "单元格内容右对齐", icon: "右", run: (e) => e.chain().focus().setTextAlign("right").run() },
 ];
 
-export const RICH_TOOLBAR: RichToolBtn[] = [
-  { key: "bold", title: "加粗 (Ctrl+B)", icon: <Bold size={15} />, run: (e) => e.chain().focus().toggleBold().run(), active: (e) => e.isActive("bold") },
+export const RICH_TOOLBAR: RichToolBtn[] = [  { key: "bold", title: "加粗 (Ctrl+B)", icon: <Bold size={15} />, run: (e) => e.chain().focus().toggleBold().run(), active: (e) => e.isActive("bold") },
   { key: "italic", title: "斜体 (Ctrl+I)", icon: <Italic size={15} />, run: (e) => e.chain().focus().toggleItalic().run(), active: (e) => e.isActive("italic") },
   { key: "underline", title: "下划线 (Ctrl+U)", icon: <UnderlineIcon size={15} />, run: (e) => e.chain().focus().toggleUnderline().run(), active: (e) => e.isActive("underline") },
   { key: "strike", title: "删除线", icon: <Strikethrough size={15} />, run: (e) => e.chain().focus().toggleStrike().run(), active: (e) => e.isActive("strike") },
@@ -144,3 +144,161 @@ export const RICH_TOOLBAR: RichToolBtn[] = [
   { key: "undo", title: "撤销 (Ctrl+Z)", icon: <Undo2 size={15} />, run: (e) => e.chain().focus().undo().run() },
   { key: "redo", title: "重做 (Ctrl+Y)", icon: <Redo2 size={15} />, run: (e) => e.chain().focus().redo().run() },
 ];
+
+/** 边框可选颜色（默认灰绿，最深是墨黑，最后一个是强调红） */
+export const TABLE_BORDER_COLORS = ["#d9e2dc", "#8c9a93", "#111827", "#d96a5e"] as const;
+/** 单元格底色可选（浅到接近白，扣完「无」用） */
+export const TABLE_CELL_BG_COLORS = ["#f6f8f7", "#fdf6e3", "#eaf3ee", "#eaf1fb", "#fdecec"] as const;
+
+/**
+ * 表格「边框 / 底色」：入口只在表格工具栏（右键菜单里不再出现）。
+ * 点开的浮层与工具栏下拉（.select-field-menu）同一套底板/边框/阴影/圆角。
+ */
+export function TableStyleMenu({ editor }: { editor: Editor | null }) {
+  const [open, setOpen] = useState<"border" | "bg" | null>(null);
+  const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
+  const wrapRef = useRef<HTMLDivElement | null>(null);
+  const popRef = useRef<HTMLDivElement | null>(null);
+
+  // 点外面关闭
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: PointerEvent) => {
+      const t = e.target;
+      if (t instanceof Element && t.closest(".ee-table-style-pop, .ee-table-style-btn")) return;
+      setOpen(null);
+    };
+    window.addEventListener("pointerdown", onDown, true);
+    return () => window.removeEventListener("pointerdown", onDown, true);
+  }, [open]);
+
+  // 落位：贴按钮下方，越界就收回到窗口内
+  useLayoutEffect(() => {
+    if (!open) return;
+    const trigger = wrapRef.current?.querySelector<HTMLElement>(`[data-open="${open}"]`);
+    const pop = popRef.current;
+    if (!trigger || !pop) return;
+    const r = trigger.getBoundingClientRect();
+    const w = pop.offsetWidth || 190;
+    const h = pop.offsetHeight || 80;
+    const m = 6;
+    setPos({
+      left: Math.max(m, Math.min(r.left, window.innerWidth - w - m)),
+      top: Math.max(m, Math.min(r.bottom + 4, window.innerHeight - h - m)),
+    });
+  }, [open]);
+
+  if (!editor) return null;
+  const borderCss = String(editor.getAttributes("table").borderCss ?? "");
+  const width = Number((borderCss.match(/^(\d+(?:\.\d+)?)px/) ?? [])[1] ?? 1) || 1;
+  const color = (borderCss.match(/(#[0-9a-fA-F]{3,8}|rgba?\([^)]*\))/) ?? [])[1] ?? "#d9e2dc";
+  const setBorder = (css: string) => {
+    editor.chain().focus().updateAttributes("table", { borderCss: css }).run();
+  };
+  const setBg = (c: string | null) => {
+    editor.chain().focus().setCellAttribute("bg", c).run();
+  };
+
+  const toggle = (kind: "border" | "bg") => {
+    setPos(null);
+    setOpen(open === kind ? null : kind);
+  };
+
+  return (
+    <div className="ee-table-style" ref={wrapRef}>
+      <button
+        type="button"
+        data-open="border"
+        className={`ee-table-tool-btn${open === "border" ? " active" : ""}`}
+        title="表格边框：粗细与颜色（整表生效）"
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={() => toggle("border")}
+      >
+        边框
+      </button>
+      <button
+        type="button"
+        data-open="bg"
+        className={`ee-table-tool-btn${open === "bg" ? " active" : ""}`}
+        title="单元格底色（先选中单元格）"
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={() => toggle("bg")}
+      >
+        底色
+      </button>
+      {open && (
+        <div
+          ref={popRef}
+          className="ee-table-style-pop"
+          style={{
+            position: "fixed",
+            left: pos?.left ?? -9999,
+            top: pos?.top ?? -9999,
+            visibility: pos ? "visible" : "hidden",
+          }}
+        >
+          {open === "border" ? (
+            <>
+              <div className="ee-table-style-row">
+                {[
+                  { label: "无", css: "0 solid transparent" },
+                  { label: "细", css: `1px solid ${color}` },
+                  { label: "中", css: `2px solid ${color}` },
+                ].map((o) => (
+                  <button
+                    key={o.label}
+                    type="button"
+                    className="ee-table-style-chip"
+                    onClick={() => { setBorder(o.css); }}
+                  >
+                    {o.label}
+                  </button>
+                ))}
+              </div>
+              <div className="ee-table-style-row">
+                {[1, 2, 3].map((w) => (
+                  <button
+                    key={w}
+                    type="button"
+                    className={`ee-table-style-chip${width === w ? " on" : ""}`}
+                    onClick={() => setBorder(`${w}px solid ${color}`)}
+                  >
+                    {w}px
+                  </button>
+                ))}
+              </div>
+              <div className="ee-table-style-row">
+                {TABLE_BORDER_COLORS.map((c) => (
+                  <button
+                    key={c}
+                    type="button"
+                    className="ee-table-swatch"
+                    style={{ background: c }}
+                    title={`边框颜色 ${c}`}
+                    onClick={() => setBorder(`${width}px solid ${c}`)}
+                  />
+                ))}
+              </div>
+            </>
+          ) : (
+            <div className="ee-table-style-row">
+              <button type="button" className="ee-table-style-chip" onClick={() => setBg(null)}>
+                无
+              </button>
+              {TABLE_CELL_BG_COLORS.map((c) => (
+                <button
+                  key={c}
+                  type="button"
+                  className="ee-table-swatch"
+                  style={{ background: c }}
+                  title={`单元格底色 ${c}`}
+                  onClick={() => setBg(c)}
+                />
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

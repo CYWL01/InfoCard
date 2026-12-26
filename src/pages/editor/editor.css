@@ -592,24 +592,76 @@ html[data-show-line-numbers="false"] .ee-doc-blocks > div {
   position: fixed; z-index: 2147483000;
   min-width: 138px; padding: 5px;
   display: flex; flex-direction: column; gap: 2px;
-  /* 底板必须**真正**不透明：--surface 本身是 rgba(…, .06~.6)，直接用它等于给菜单开了天窗，
-     下面正文照样透上来（用户批注「没改，还是半透明」）。这里先铺一层不透明的 --bg，
-     再叠一层极薄的 surface 提亮，任何主题下都不会透字。 */
-  background-color: var(--bg, #1b1b1b);
-  background-image: linear-gradient(
-    rgba(var(--surface-rgb, 255, 255, 255), 0.10),
-    rgba(var(--surface-rgb, 255, 255, 255), 0.10)
-  );
-  backdrop-filter: none;
-  border: 1px solid var(--border-strong, var(--border));
-  border-radius: var(--ds-radius-control); box-shadow: 0 14px 38px rgba(0, 0, 0, 0.26);
-  isolation: isolate;
+  /* 与工具栏下拉（.select-field-menu）同一套材质：底板/边框/阴影/圆角全部对齐，
+     字色走玻璃文字令牌，深浅主题与玻璃皮肤下都不会透字。 */
+  border: 1px solid var(--ds-edge, var(--border-strong, rgba(127, 140, 150, 0.36)));
+  border-radius: var(--ds-radius-panel, 12px);
+  background: var(--ds-fill-transient, var(--surface-content-raised, var(--bg, #1b1b1b)));
+  color: var(--ds-text-on-glass, var(--text-1));
+  box-shadow: inset 0 1px 0 var(--ds-highlight, rgba(255, 255, 255, 0.45)),
+    0 18px 44px -22px rgba(8, 20, 38, 0.48);
+  backdrop-filter: blur(var(--ds-blur-transient, 22px)) saturate(var(--ds-saturate, 1.3));
+  -webkit-backdrop-filter: blur(var(--ds-blur-transient, 22px)) saturate(var(--ds-saturate, 1.3));
 }
 .ee-list-menu button {
   text-align: left; padding: 5px 8px; border: 0; border-radius: 6px;
   background: transparent; color: var(--text-1); font-size: 12px; cursor: pointer;
 }
 .ee-list-menu button:hover { background: var(--surface-hover); }
+
+/* 表格「边框 / 底色」工具栏入口与浮层：入口在表格工具栏里，浮层与下拉菜单同一套材质 */
+.ee-table-style {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  position: relative;
+}
+.ee-table-style-pop {
+  z-index: var(--ds-z-select, 10000);
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 7px;
+  border: 1px solid var(--ds-edge, var(--border-strong, rgba(127, 140, 150, 0.36)));
+  border-radius: var(--ds-radius-panel, 12px);
+  background: var(--ds-fill-transient, var(--surface-content-raised, #fff));
+  color: var(--ds-text-on-glass, var(--text-1, #202820));
+  box-shadow: inset 0 1px 0 var(--ds-highlight, rgba(255, 255, 255, 0.45)),
+    0 18px 44px -22px rgba(8, 20, 38, 0.48);
+  backdrop-filter: blur(var(--ds-blur-transient, 22px)) saturate(var(--ds-saturate, 1.3));
+  -webkit-backdrop-filter: blur(var(--ds-blur-transient, 22px)) saturate(var(--ds-saturate, 1.3));
+}
+.ee-table-style-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.ee-table-style-chip {
+  min-width: 32px;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--ds-radius-control);
+  background: var(--surface-raised);
+  color: var(--text-1);
+  font: 400 12px/1 var(--font-body);
+  cursor: pointer;
+  transition: background-color var(--ds-dur-fast) var(--ease-out),
+    border-color var(--ds-dur-fast) var(--ease-out);
+}
+.ee-table-style-chip:hover { background: var(--surface-hover); border-color: var(--border-strong); }
+.ee-table-style-chip.on { border-color: var(--accent); color: var(--accent); }
+.ee-table-swatch {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid var(--border-strong, var(--border));
+  border-radius: 6px;
+  cursor: pointer;
+  transition: transform var(--ds-dur-fast) var(--ease-out);
+}
+.ee-table-swatch:hover { transform: scale(1.08); }
 
 .ee-save {
   display: flex;

@@ -128,10 +128,6 @@ const cellBgAttrs = {
 const FillTableCell = TableCell.extend({ addAttributes() { return { ...this.parent?.(), ...cellBgAttrs }; } });
 const FillTableHeader = TableHeader.extend({ addAttributes() { return { ...this.parent?.(), ...cellBgAttrs }; } });
 
-/** 表格边框色板（同一套给边框和底色用，色值中性、深浅主题都能看清） */
-const BORDER_COLORS = ["#d9e2dc", "#8c9a93", "#111827", "#d96a5e"] as const;
-const CELL_BG_COLORS = ["#f6f8f7", "#fdf6e3", "#eaf3ee", "#eaf1fb", "#fdecec"] as const;
-
 /** 当前光标所在 tableRow 设置行高（px；0/null 表示自动） */
 export function setCurrentRowHeight(editor: Editor | null, value: number | null): boolean {
   if (!editor) return false;
@@ -544,18 +540,6 @@ export default function RichTextEditor({
     [editor, menu]
   );
 
-  /* 表格当前边框值：从 table 节点的 borderCss 里解析出颜色/粗细，
-     换颜色或换粗细时保留另一半，不会一次改丢一个。 */
-  const currentBorderCss = (): string => String(editor?.getAttributes("table").borderCss ?? "");
-  const currentBorderColor = (): string | null => {
-    const m = currentBorderCss().match(/(#[0-9a-fA-F]{3,8}|rgba?\([^)]*\))/);
-    return m ? m[1] : null;
-  };
-  const currentBorderWidth = (): number | null => {
-    const m = currentBorderCss().match(/^(\d+(?:\.\d+)?)px/);
-    return m ? Number(m[1]) : null;
-  };
-
   const copyCells = useCallback(    (kind: "col" | "row") => {
       if (!editor || menu?.pos == null) return;
       try {
@@ -885,69 +869,7 @@ export default function RichTextEditor({
               <span className="rich-table-menu-sep" />
               {menuItem("合并单元格", () => runTable((e) => { e.chain().focus().mergeCells().run(); }))}
               {menuItem("拆分单元格", () => runTable((e) => { e.chain().focus().splitCell().run(); }))}
-              <span className="rich-table-menu-sep" />
-              {/* 边框与底色：整表/单元格外观，就地改、立刻生效、可撤销 */}
-              <div className="rich-table-style">
-                <span className="rich-table-style-label">边框</span>
-                <div className="rich-table-style-row">
-                  {[
-                    { label: "无", css: "0 solid transparent" },
-                    { label: "细", css: "1px solid" },
-                    { label: "中", css: "2px solid" },
-                  ].map((o) => (
-                    <button
-                      key={o.label}
-                      type="button"
-                      className="rich-table-style-btn"
-                      onClick={() => {
-                        const css = o.css.includes("solid")
-                          ? `${o.css} ${currentBorderColor() ?? "#d9e2dc"}`
-                          : o.css;
-                        runTable((e) => { e.chain().focus().updateAttributes("table", { borderCss: css }).run(); });
-                      }}
-                    >
-                      {o.label}
-                    </button>
-                  ))}
-                  {BORDER_COLORS.map((c) => (
-                    <button
-                      key={c}
-                      type="button"
-                      className="rich-table-swatch"
-                      style={{ background: c }}
-                      title={`边框颜色 ${c}`}
-                      onClick={() => {
-                        const w = currentBorderWidth() ?? 1;
-                        runTable((e) => {
-                          e.chain().focus().updateAttributes("table", { borderCss: `${w}px solid ${c}` }).run();
-                        });
-                      }}
-                    />
-                  ))}
-                </div>
-              </div>
-              <div className="rich-table-style">
-                <span className="rich-table-style-label">底色</span>
-                <div className="rich-table-style-row">
-                  <button
-                    type="button"
-                    className="rich-table-style-btn"
-                    onClick={() => editor?.chain().focus().setCellAttribute("bg", null).run()}
-                  >
-                    无
-                  </button>
-                  {CELL_BG_COLORS.map((c) => (
-                    <button
-                      key={c}
-                      type="button"
-                      className="rich-table-swatch"
-                      style={{ background: c }}
-                      title={`单元格底色 ${c}`}
-                      onClick={() => editor?.chain().focus().setCellAttribute("bg", c).run()}
-                    />
-                  ))}
-                </div>
-              </div>
+              {/* 边框与底色不在这里：入口只在表格工具栏（rich-toolbar 的 TableStyleMenu） */}
             </>
           ) : (
             menuItem("插入表格", () => {

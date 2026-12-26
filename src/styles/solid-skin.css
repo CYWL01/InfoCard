@@ -102,17 +102,23 @@ html[data-surface="solid"] {
   --settings-menu-bg: var(--n1);
   --settings-control-bg: var(--n2);
   --settings-control-hover: var(--n3);
-  --bg-image: none;
 }
 
-/* ---------- 1. 窗口底：去掉壁纸与毛玻璃蒙版，改纯色 ---------- */
+/* ---------- 1. 窗口底：**保留壁纸**（预设背景 / 用户上传图片）----------
+   实色材质只改"面板/控件"的底衬，不动窗口背景：
+   窗口底色仍由 --bg-image（壁纸）+ --solid-bg（无壁纸时的纯色底）组成，
+   body::before 的蒙版与植物纹样也保留。之前这里写 --bg-image:none 并隐藏
+   body::before，等于把用户选的壁纸和上传的图片一起干掉了（用户批注）。 */
 html[data-surface="solid"] body,
 html[data-surface="solid"].editor-transparent .editor-app-shell {
   background-color: var(--solid-bg) !important;
-  background-image: none !important;
+  background-image: var(--bg-image) !important;
 }
 html[data-surface="solid"] body::before {
-  display: none !important;
+  display: block !important;
+  /* 实色不要毛玻璃：壁纸清晰可见，只保留蒙版控制对比度 */
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
 }
 /* 实色皮肤把窗口底与面板底都改成不透明的 --solid-panel，植物纹样在这个皮肤下
    不可见（纹样画在 body::before 里，而实色皮肤隐藏该层，见 base.css）。

@@ -125,9 +125,70 @@ const cellBgAttrs = {
       attrs.bg ? { "data-bg": attrs.bg, style: `background-color:${attrs.bg}` } : {},
   },
 };
-const FillTableCell = TableCell.extend({ addAttributes() { return { ...this.parent?.(), ...cellBgAttrs }; } });
-const FillTableHeader = TableHeader.extend({ addAttributes() { return { ...this.parent?.(), ...cellBgAttrs }; } });
 
+/**
+ * 单元格四边边框（WPS/Excel 语义）：每条边单独存 `{width}px {color}`，
+ * 工具栏「边框」按当前选区刷上下左右/全部/无，而不是改整张表。
+ * 存成 attr 而不是父表属性，导出 HTML/Word 也能带走。
+ */
+type CellBorderAttrs = { top?: string | null; right?: string | null; bottom?: string | null; left?: string | null };
+const cellBorderAttrs = (() => {
+  const one = (key: "top" | "right" | "bottom" | "left") => ({
+    default: null as string | null,
+    parseHTML: (el: HTMLElement) => el.getAttribute(`data-bd-${key}`),
+    renderHTML: () => ({}),
+  });
+  return { bdTop: one("top"), bdRight: one("right"), bdBottom: one("bottom"), bdLeft: one("left") };
+})();
+/** 四边合起来写一条 style，避免 renderHTML 里多个 style 键互相覆盖 */
+function cellBorderStyle(attrs: CellBorderAttrs): Record<string, string> {
+  const parts: string[] = [];
+  const map: Array<[keyof CellBorderAttrs, string]> = [
+    ["top", "border-top"],
+    ["right", "border-right"],
+    ["bottom", "border-bottom"],
+    ["left", "border-left"],
+  ];
+  for (const [k, css] of map) {
+    const v = attrs[k];
+    if (v) parts.push(`${css}:${v}`);
+  }
+  const out: Record<string, string> = {};
+  if (parts.length) out.style = parts.join(";");
+  for (const [k, css] of map) {
+    const v = attrs[k];
+    if (v) out[`data-bd-${k}`] = v;
+    void css;
+  }
+  return out;
+}
+/** 用同一套属性扩展现有 cell/header 扩展，只在 HTML 标签上区分 td / th */
+function makeCellNode(Base: typeof TableCell, tag: "td" | "th") {
+  return Base.extend({
+    addAttributes() {
+      return { ...this.parent?.(), ...cellBgAttrs, ...cellBorderAttrs };
+    },
+    renderHTML({ node, HTMLAttributes }) {
+      const attrs = node.attrs as Record<string, string | null>;
+      const border = cellBorderStyle({
+        top: attrs.bdTop,
+        right: attrs.bdRight,
+        bottom: attrs.bdBottom,
+        left: attrs.bdLeft,
+      });
+      const styles: string[] = [];
+      if (attrs.bg) styles.push(`background-color:${attrs.bg}`);
+      if (border.style) styles.push(border.style);
+      const merged: Record<string, unknown> = { ...HTMLAttributes, ...border };
+      if (styles.length) merged.style = styles.join(";");
+      else delete merged.style;
+      return [tag, merged, 0];
+    },
+  });
+}
+
+const FillTableCell = makeCellNode(TableCell, "td");
+const FillTableHeader = makeCellNode(TableHeader, "th");
 /** 当前光标所在 tableRow 设置行高（px；0/null 表示自动） */
 export function setCurrentRowHeight(editor: Editor | null, value: number | null): boolean {
   if (!editor) return false;

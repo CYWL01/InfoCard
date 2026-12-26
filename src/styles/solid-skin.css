@@ -103,6 +103,20 @@ html[data-theme="dark"] {
   --settings-menu-bg: var(--n1);
   --settings-control-bg: var(--n2);
   --settings-control-hover: var(--n3);
+
+  /* 设计系统填充令牌：以前由 applyGlassVars 按玻璃参数写入，玻璃下线后必须由这里
+     给出实色值，否则 --ds-fill-* / --ds-blur-* 变成未定义，
+     菜单/浮层/单元格这类用 color-mix(var(--ds-fill-transient) …) 的地方会整块透明。 */
+  --ds-fill-content: var(--n1);
+  --ds-fill-nav: var(--n1);
+  --ds-fill-control: var(--n2);
+  --ds-fill-transient: var(--n1);
+  --ds-veil: var(--n2);
+  --ds-veil-alpha: 0;
+  --ds-blur-content: 0px;
+  --ds-blur-nav: 0px;
+  --ds-blur-control: 0px;
+  --ds-blur-transient: 0px;
 }
 
 /* ---------- 1. 窗口底：**保留壁纸**（预设背景 / 用户上传图片）----------

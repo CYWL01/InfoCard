@@ -206,6 +206,57 @@ export function applyCellBg(editor: Editor, color: string | null): boolean {
 }
 
 /**
+ * 单元格边框（WPS/Excel 语义）：只改**被选中的单元格**的指定边，
+ * 不是整张表统一改。side=all 刷四边、none 清四边。
+ */
+export type BorderSide = "top" | "right" | "bottom" | "left" | "all" | "none";
+
+export function applyCellBorder(editor: Editor, side: BorderSide, width: number, color: string): boolean {
+  const { state, view } = editor;
+  const isCell = (n: string) => n === "tableCell" || n === "tableHeader";
+  const targets: number[] = [];
+  const { from, to, empty, $from } = state.selection;
+  if (empty) {
+    for (let d = $from.depth; d > 0; d--) {
+      if (isCell($from.node(d).type.name)) {
+        targets.push($from.before(d));
+        break;
+      }
+    }
+  } else {
+    state.doc.nodesBetween(from, to, (node, pos) => {
+      if (isCell(node.type.name)) {
+        targets.push(pos);
+        return false;
+      }
+      return true;
+    });
+  }
+  if (!targets.length) return false;
+  const tr = state.tr;
+  const value = side === "none" ? null : `${width}px ${color}`;
+  for (const pos of targets) {
+    const node = tr.doc.nodeAt(pos);
+    if (!node) continue;
+    const attrs: Record<string, unknown> = { ...node.attrs };
+    const put = (key: string) => {
+      attrs[key] = value;
+    };
+    if (side === "all" || side === "none") {
+      put("bdTop");
+      put("bdRight");
+      put("bdBottom");
+      put("bdLeft");
+    } else {
+      put("bd" + side.charAt(0).toUpperCase() + side.slice(1));
+    }
+    tr.setNodeMarkup(pos, undefined, attrs);
+  }
+  view.dispatch(tr);
+  return true;
+}
+
+/**
  * 表格「边框 / 底色」：入口只在表格工具栏（右键菜单里不再出现）。
  * 点开的浮层与工具栏下拉（.select-field-menu）同一套底板/边框/阴影/圆角。
  */
@@ -294,21 +345,39 @@ export function TableStyleMenu({ editor }: { editor: Editor | null }) {
         >
           {open === "border" ? (
             <>
+              <div className="ee-table-style-hint">先选中单元格 / 一串单元格，再点要改的边</div>
               <div className="ee-table-style-row">
                 {[
-                  { label: "无", css: "0 solid transparent" },
-                  { label: "细", css: `1px solid ${color}` },
-                  { label: "中", css: `2px solid ${color}` },
+                  { label: "上", side: "top" as BorderSide },
+                  { label: "下", side: "bottom" as BorderSide },
+                  { label: "左", side: "left" as BorderSide },
+                  { label: "右", side: "right" as BorderSide },
                 ].map((o) => (
                   <button
-                    key={o.label}
+                    key={o.side}
                     type="button"
                     className="ee-table-style-chip"
-                    onClick={() => { setBorder(o.css); }}
+                    onClick={() => applyCellBorder(editor, o.side, width, color)}
                   >
                     {o.label}
                   </button>
                 ))}
+              </div>
+              <div className="ee-table-style-row">
+                <button
+                  type="button"
+                  className="ee-table-style-chip"
+                  onClick={() => applyCellBorder(editor, "all", width, color)}
+                >
+                  全部
+                </button>
+                <button
+                  type="button"
+                  className="ee-table-style-chip"
+                  onClick={() => applyCellBorder(editor, "none", width, color)}
+                >
+                  无
+                </button>
               </div>
               <div className="ee-table-style-row">
                 {[1, 2, 3].map((w) => (
@@ -316,7 +385,7 @@ export function TableStyleMenu({ editor }: { editor: Editor | null }) {
                     key={w}
                     type="button"
                     className={`ee-table-style-chip${width === w ? " on" : ""}`}
-                    onClick={() => setBorder(`${w}px solid ${color}`)}
+                    onClick={() => applyCellBorder(editor, "all", w, color)}
                   >
                     {w}px
                   </button>
@@ -330,7 +399,7 @@ export function TableStyleMenu({ editor }: { editor: Editor | null }) {
                     className="ee-table-swatch"
                     style={{ background: c }}
                     title={`边框颜色 ${c}`}
-                    onClick={() => setBorder(`${width}px solid ${c}`)}
+                    onClick={() => applyCellBorder(editor, "all", width, c)}
                   />
                 ))}
               </div>

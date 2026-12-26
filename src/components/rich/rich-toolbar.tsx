@@ -151,6 +151,61 @@ export const TABLE_BORDER_COLORS = ["#d9e2dc", "#8c9a93", "#111827", "#d96a5e"] 
 export const TABLE_CELL_BG_COLORS = ["#f6f8f7", "#fdf6e3", "#eaf3ee", "#eaf1fb", "#fdecec"] as const;
 
 /**
+ * 表格边框：直接在事务里改 table 节点的 borderCss 属性。
+ * 不用 editor.commands.updateAttributes("table", …)：它只认选区范围内命中的节点，
+ * 光标停在单元格里时永远拿不到 table 祖先，点了没反应（用户批注「边框选了不起作用」）。
+ */
+export function applyTableBorder(editor: Editor, css: string): boolean {
+  const { state, view } = editor;
+  const { $from } = state.selection;
+  for (let depth = $from.depth; depth > 0; depth--) {
+    const node = $from.node(depth);
+    if (node.type.name === "table") {
+      view.dispatch(state.tr.setNodeMarkup($from.before(depth), undefined, { ...node.attrs, borderCss: css }));
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * 单元格底色：光标所在格 / CellSelection 里所有格都刷上颜色。
+ * 不用 editor.commands.setCellAttribute("bg", …)：那条命令要求选区必须是 CellSelection，
+ * 普通光标（点进某个格子）直接返回 false，所以「底色选了不变」（用户批注）。
+ */
+export function applyCellBg(editor: Editor, color: string | null): boolean {
+  const { state, view } = editor;
+  const { from, to, empty } = state.selection;
+  const isCell = (name: string) => name === "tableCell" || name === "tableHeader";
+  const tr = state.tr;
+  let hits = 0;
+  if (empty) {
+    // 光标：只刷光标所在的那一格
+    const { $from } = state.selection;
+    for (let depth = $from.depth; depth > 0; depth--) {
+      const node = $from.node(depth);
+      if (isCell(node.type.name)) {
+        tr.setNodeMarkup($from.before(depth), undefined, { ...node.attrs, bg: color });
+        hits++;
+        break;
+      }
+    }
+  } else {
+    state.doc.nodesBetween(from, to, (node, pos) => {
+      if (isCell(node.type.name)) {
+        tr.setNodeMarkup(pos, undefined, { ...node.attrs, bg: color });
+        hits++;
+        return false;
+      }
+      return true;
+    });
+  }
+  if (!hits) return false;
+  view.dispatch(tr);
+  return true;
+}
+
+/**
  * 表格「边框 / 底色」：入口只在表格工具栏（右键菜单里不再出现）。
  * 点开的浮层与工具栏下拉（.select-field-menu）同一套底板/边框/阴影/圆角。
  */
@@ -193,10 +248,10 @@ export function TableStyleMenu({ editor }: { editor: Editor | null }) {
   const width = Number((borderCss.match(/^(\d+(?:\.\d+)?)px/) ?? [])[1] ?? 1) || 1;
   const color = (borderCss.match(/(#[0-9a-fA-F]{3,8}|rgba?\([^)]*\))/) ?? [])[1] ?? "#d9e2dc";
   const setBorder = (css: string) => {
-    editor.chain().focus().updateAttributes("table", { borderCss: css }).run();
+    applyTableBorder(editor, css);
   };
   const setBg = (c: string | null) => {
-    editor.chain().focus().setCellAttribute("bg", c).run();
+    applyCellBg(editor, c);
   };
 
   const toggle = (kind: "border" | "bg") => {

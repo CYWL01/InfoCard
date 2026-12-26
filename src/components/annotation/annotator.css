@@ -35,13 +35,15 @@
   left: 0;
   top: 0;
   pointer-events: none;
-  z-index: 2;
+  /* 要压在截图页自己的遮罩(3)/裁剪框(4)之上，否则选中虚线和锚点会被盖掉
+     （贴图页没有这些层，所以只有截图看不到框 —— 用户批注） */
+  z-index: 6;
 }
 
 .an-draw {
   position: absolute;
   inset: 0;
-  z-index: 5;
+  z-index: 7;
   cursor: crosshair;
   touch-action: none;
 }
@@ -928,15 +930,14 @@ html[data-theme="light"] .shot-ctx-title
    真玻璃材质（薄底 + backdrop-filter + 高光边 + 圆角）完全保留。
    ========================================================= */
 
-/* 面板外层：宽度/高度/间距只在这里最终定稿 */
+/* 面板外层尺寸交给 .an-panel（annot.css 的设计令牌）统一决定。
+   这里不再写 width / padding / overflow，否则截图窗和贴图窗会因为视口大小不同
+   各自套一份尺寸，看起来就是「两套皮肤」；overflow:hidden 还会把内容裁掉，
+   贴图小窗里就像被一个框框住（用户批注）。 */
 .shot-ctx-panel
 {
-  width: 340px;
   max-width: calc(100vw - 16px);
   max-height: calc(100dvh - 16px);
-  padding: 12px;
-  gap: 0;
-  overflow: hidden;
   display: flex;
   flex-direction: column;
 }

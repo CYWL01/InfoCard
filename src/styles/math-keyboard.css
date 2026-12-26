@@ -1,0 +1,145 @@
+/* 公式屏幕键盘（独立窗口 math-keyboard）
+   风格跟随软件整体：面板底色走 --ds-fill / 边框 --ds-edge、圆角 --ds-radius-panel，
+   键面用大号结构预览，hover 有明确反馈，按下时压一下。 */
+
+html:has(.mk-root),
+body:has(.mk-root) {
+  background: transparent;
+  overflow: hidden;
+}
+
+.mk-root {
+  --mk-fill: var(--ds-fill-transient, rgba(28, 28, 32, 0.92));
+  --mk-edge: var(--ds-edge, rgba(255, 255, 255, 0.12));
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  padding: 8px;
+  gap: 8px;
+  box-sizing: border-box;
+  font-family: var(--font-ui, "Roboto", system-ui, sans-serif);
+  color: var(--text, #e9e9ee);
+  background: var(--mk-fill);
+  border: 1px solid var(--mk-edge);
+  border-radius: var(--ds-radius-panel, 14px);
+  backdrop-filter: var(--ds-blur-transient, blur(18px));
+  -webkit-backdrop-filter: var(--ds-blur-transient, blur(18px));
+  overflow: hidden;
+}
+
+/* 标题条：整条可拖动窗口（data-tauri-drag-region） */
+.mk-titlebar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 4px 2px 6px;
+  flex: none;
+  cursor: grab;
+  user-select: none;
+}
+.mk-titlebar:active { cursor: grabbing; }
+
+.mk-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--text, #e9e9ee);
+}
+
+.mk-hint {
+  font-size: 11px;
+  color: var(--text-dim, rgba(233, 233, 238, 0.5));
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mk-close {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-dim, rgba(233, 233, 238, 0.6));
+  cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+.mk-close:hover {
+  background: var(--ds-highlight, rgba(255, 255, 255, 0.1));
+  color: var(--text, #fff);
+  border-color: var(--mk-edge);
+}
+
+/* 主体：可滚（窗口被拖到很小也不会挤成一团） */
+.mk-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-right: 2px;
+}
+
+.mk-group { display: flex; flex-direction: column; gap: 5px; }
+
+.mk-group-title {
+  font-size: 10.5px;
+  letter-spacing: 0.04em;
+  color: var(--text-dim, rgba(233, 233, 238, 0.45));
+  padding-left: 2px;
+}
+
+.mk-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.mk-grid.is-symbols {
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+}
+
+/* 键：大号结构预览为主，单击即插入 */
+.mk-key {
+  display: grid;
+  place-items: center;
+  min-height: 46px;
+  padding: 6px 4px;
+  border-radius: 10px;
+  border: 1px solid var(--mk-edge);
+  background: var(--ds-fill-raised, rgba(255, 255, 255, 0.05));
+  color: var(--text, #e9e9ee);
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease, transform 0.08s ease;
+}
+.mk-key:hover {
+  background: var(--ds-highlight, rgba(255, 255, 255, 0.12));
+  border-color: var(--accent, #5b8cff);
+}
+.mk-key:active,
+.mk-key.is-pressed {
+  transform: scale(0.97);
+  background: color-mix(in srgb, var(--accent, #5b8cff) 22%, transparent);
+  border-color: var(--accent, #5b8cff);
+}
+
+.mk-grid.is-symbols .mk-key { min-height: 34px; padding: 4px 2px; }
+
+.mk-preview {
+  display: block;
+  line-height: 1;
+  font-size: 15px;
+  pointer-events: none;
+  user-select: none;
+}
+.mk-grid.is-symbols .mk-preview { font-size: 14px; }
+
+/* KaTeX 预览在深底上要够亮 */
+.mk-preview .katex { font-size: 1em; color: inherit; }

@@ -1329,6 +1329,63 @@ pub fn set_entry_on_top(state: State<AppState>, id: i64, on: bool) -> Result<boo
     Ok(on)
 }
 
+/// 公式屏幕键盘：独立的 Tauri 窗口（可拖、可跨显示器、随主窗关）。
+/// 已存在就只把它显示到最前，反复点「屏幕键盘」不会开出一堆窗。
+#[tauri::command]
+pub fn open_math_keyboard(app: tauri::AppHandle, x: Option<f64>, y: Option<f64>) -> Result<(), String> {
+    use tauri::Manager;
+    if let Some(win) = app.get_webview_window("math-keyboard") {
+        if let (Some(x), Some(y)) = (x, y) {
+            let _ = win.set_position(tauri::PhysicalPosition::new(x as i32, y as i32));
+        }
+        let _ = win.show();
+        let _ = win.set_focus();
+        return Ok(());
+    }
+    let mut builder = tauri::WebviewWindowBuilder::new(
+        &app,
+        "math-keyboard",
+        tauri::WebviewUrl::App("index.html".into()),
+    );
+    if let Some(directory) = crate::webview_data_directory() {
+        builder = builder.data_directory(directory);
+    }
+    builder = builder
+        .title("InfoCard 公式键盘")
+        .decorations(false)
+        .transparent(false)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .resizable(true)
+        .inner_size(560.0, 300.0);
+    if let (Some(x), Some(y)) = (x, y) {
+        builder = builder.position(x, y);
+    }
+    let win = builder
+        .build()
+        .map_err(|e| format!("创建公式键盘窗口失败: {e}"))?;
+    crate::mark_tool_window(&win);
+    // 主窗一关，键盘跟着关，不留孤儿窗口漂在桌面上
+    if let Some(main) = app.get_webview_window("main") {
+        let kb = win.clone();
+        main.on_window_event(move |event| {
+            if let tauri::WindowEvent::CloseRequested { .. } = event {
+                let _ = kb.close();
+            }
+        });
+    }
+    Ok(())
+}
+
+/// 关闭公式键盘窗口（公式弹窗关闭 / 键盘自带关闭按钮）
+#[tauri::command]
+pub fn close_math_keyboard(app: tauri::AppHandle) {
+    use tauri::Manager;
+    if let Some(win) = app.get_webview_window("math-keyboard") {
+        let _ = win.close();
+    }
+}
+
 #[tauri::command]
 pub fn get_entry(state: State<AppState>, id: i64) -> Result<Option<crate::models::ClipboardEntry>, String> {
     let db = state.db.lock().map_err(|e| e.to_string())?;

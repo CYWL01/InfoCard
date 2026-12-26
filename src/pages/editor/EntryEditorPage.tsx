@@ -1303,7 +1303,45 @@ export default function EntryEditorPage() {
     setMathEditPos(null);
     mathSyncLock.current = false;
     setMathOpen(false);
+    // 公式弹窗关了，屏幕键盘不能留在桌面上
+    void api.closeMathKeyboard().catch(() => {});
   }, []);
+
+  /**
+   * 公式屏幕键盘：独立 Tauri 窗口（可拖、可跨显示器），贴着编辑器右侧落位。
+   * 键面是放大后的结构图（分式/根号/上下标/求和/多行对齐/占位符），点了就往公式里插。
+   */
+  const openMathKeyboard = useCallback(async () => {
+    try {
+      const win = getCurrentWindow();
+      const [pos, size] = await Promise.all([win.outerPosition(), win.outerSize()]);
+      const x = pos.x + size.width - 32;
+      const y = pos.y + Math.round(size.height * 0.16);
+      await api.openMathKeyboard(Math.round(x), Math.round(y));
+    } catch (e) {
+      push(`打开屏幕键盘失败：${String(e)}`, "err");
+    }
+  }, [push]);
+
+  // 屏幕键盘把「点了哪个结构」发过来 → 插进当前公式（光标落在第一个占位符里）
+  useEffect(() => {
+    if (!mathOpen) return;
+    let un: (() => void) | undefined;
+    void listen<string>("math-key-insert", (ev) => {
+      const latex = ev.payload;
+      if (typeof latex !== "string" || !latex) return;
+      const mf = mathFieldRef.current;
+      if (mf) {
+        mf.insert(latex);
+        mf.focus();
+      } else {
+        setMathLatex((v) => `${v}${latex}`);
+      }
+    }).then((f) => {
+      un = f;
+    });
+    return () => un?.();
+  }, [mathOpen]);
 
   /** 打开公式弹窗：插入模式 */
   const openMathInsert = useCallback(() => {
@@ -2052,7 +2090,7 @@ export default function EntryEditorPage() {
               <button type="button" className={!mathDisplay ? "on" : ""} disabled={mathEditPos !== null} onClick={() => setMathDisplay(false)}>行内</button>
               <button type="button" className={mathDisplay ? "on" : ""} disabled={mathEditPos !== null} onClick={() => setMathDisplay(true)}>独立</button>
               {mathEditPos !== null && <span className="ee-math-mode-note">编辑时保持原公式类型</span>}
-              <button type="button" className="ee-math-source-toggle" onClick={() => mathFieldRef.current?.toggleVirtualKeyboard()}>屏幕键盘</button>
+              <button type="button" className="ee-math-source-toggle" onClick={() => void openMathKeyboard()}>屏幕键盘</button>
               <button type="button" className="ee-math-source-toggle" onClick={() => setMathHandwritingOpen((v) => !v)}>
                 {mathHandwritingOpen ? "收起手写" : "手写公式"}
               </button>

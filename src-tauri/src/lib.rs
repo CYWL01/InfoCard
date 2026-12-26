@@ -1330,6 +1330,8 @@ pub fn run() {
             commands::get_entry_text,
             commands::get_entry_content,
             commands::set_entry_on_top,
+            commands::open_math_keyboard,
+            commands::close_math_keyboard,
             commands::save_entry_text,
             commands::paste_entry,
             commands::set_paste_order,

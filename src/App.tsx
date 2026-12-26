@@ -38,6 +38,8 @@ const SettingsPage = lazy(() => import("./pages/settings/SettingsPage"));
 const StashComposerPage = lazy(() => import("./pages/stash/StashComposerPage"));
 // 贴图浮窗（label = pin-<n>，每个贴图一个独立透明窗口）
 import PinPage from "./pages/pin/PinPage";
+// 公式屏幕键盘：独立窗口（label = math-keyboard），可拖可跨屏
+const MathKeyboardPage = lazy(() => import("./pages/mathkbd/MathKeyboardPage"));
 // 贴图右键菜单：独立置顶透明窗，永远盖在贴图之上
 import PinMenuPage from "./pages/pin/PinMenuPage";
 // OCR 结果已并入统一编辑器窗口（entry-editor），由 EntryEditorPage 按来源切换标题与按钮。
@@ -107,7 +109,9 @@ export default function App() {
   const isPinMenu = windowLabel === "pin-menu";
   /** 静态贴图窗口 pin（首个贴图复用）+ 运行时多实例 pin-<n> */
   const isPin = !isPinMenu && (windowLabel === "pin" || windowLabel.startsWith("pin-"));
-  const isMainWindow = !isShot && !isSettings && !isOcr && !isToast && !isPin && !isPinMenu && !isEditor && !isStashNew;
+  /** 公式屏幕键盘独立窗：只渲染键盘，不参与主窗任何逻辑 */
+  const isMathKeyboard = windowLabel === "math-keyboard";
+  const isMainWindow = !isShot && !isSettings && !isOcr && !isToast && !isPin && !isPinMenu && !isEditor && !isStashNew && !isMathKeyboard;
 
   // 层级规则：点哪个窗口，哪个窗口就到最上（不再由主窗常驻置顶决定）
   useEffect(() => {
@@ -666,6 +670,16 @@ export default function App() {
       <PageErrorBoundary label="stash-new">
         <Suspense fallback={null}>
           <StashComposerPage />
+        </Suspense>
+      </PageErrorBoundary>
+    );
+  }
+
+  if (isMathKeyboard) {
+    return (
+      <PageErrorBoundary label="math-keyboard">
+        <Suspense fallback={null}>
+          <MathKeyboardPage />
         </Suspense>
       </PageErrorBoundary>
     );

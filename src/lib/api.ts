@@ -122,6 +122,10 @@ export const api = {
   /** 条目级置顶状态：编辑器窗口关掉重开按它恢复 */
   setEntryOnTop: (id: number, on: boolean) => invoke<boolean>("set_entry_on_top", { id, on }),
 
+  /** 公式屏幕键盘：独立窗口，可拖可跨屏，随主窗关 */
+  openMathKeyboard: (x?: number, y?: number) => invoke<void>("open_math_keyboard", { x, y }),
+  closeMathKeyboard: () => invoke<void>("close_math_keyboard"),
+
   saveEntryText: (id: number, text: string, html: string | null, lockKind = false) =>
     invoke<number>("save_entry_text", { id, text, html, lockKind }),
 

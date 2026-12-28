@@ -225,9 +225,6 @@ pub fn spawn_alt_paste_thread(running: Arc<AtomicBool>, app: Option<tauri::AppHa
                 }
                 registered = want;
                 last_rev = rev;
-                crate::log::log(&format!(
-                    "[hotkey] alt-paste registered={want} fullscreen={fullscreen} rev={rev}"
-                ));
             }
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
@@ -461,7 +458,6 @@ pub fn spawn_hook(running: Arc<AtomicBool>) -> Result<(), String> {
                     return;
                 }
             };
-            crate::log::log("[hotkey] 键盘钩子已安装");
             let mouse_hook = match SetWindowsHookExW(
                 WH_MOUSE_LL,
                 Some(mouse_hook_proc),
@@ -475,7 +471,6 @@ pub fn spawn_hook(running: Arc<AtomicBool>) -> Result<(), String> {
                     return;
                 }
             };
-            crate::log::log("[hotkey] 鼠标钩子已安装");
             let mut msg = MSG::default();
             while running.load(Ordering::Relaxed) {
                 let r = GetMessageW(&mut msg, None, 0, 0);
@@ -529,7 +524,6 @@ unsafe extern "system" fn hook_proc(n_code: i32, w_param: WPARAM, l_param: LPARA
                 {
                     if !TRIGGERED.swap(true, Ordering::SeqCst) {
                         if show_mods & 8 != 0 { WIN_V_FIRED.store(true, Ordering::SeqCst); }
-                        crate::log::log("[hotkey] show shortcut triggered");
                     }
                     return LRESULT(1);
                 }
@@ -545,9 +539,7 @@ unsafe extern "system" fn hook_proc(n_code: i32, w_param: WPARAM, l_param: LPARA
                     && mods_match(PIN_MODS.load(Ordering::SeqCst))
                     && vk == PIN_VK.load(Ordering::SeqCst)
                 {
-                    if !PIN_TRIGGERED.swap(true, Ordering::SeqCst) {
-                        crate::log::log("[hotkey] pin toggle triggered");
-                    }
+                    PIN_TRIGGERED.swap(true, Ordering::SeqCst);
                     return LRESULT(1);
                 }
 
@@ -556,9 +548,7 @@ unsafe extern "system" fn hook_proc(n_code: i32, w_param: WPARAM, l_param: LPARA
                     let svk = STASH_VK.load(Ordering::SeqCst);
                     let smods = STASH_MODS.load(Ordering::SeqCst);
                     if STASH_ENABLED.load(Ordering::Relaxed) && mods_match(smods) && vk == svk {
-                        if !STASH_TRIGGERED.swap(true, Ordering::SeqCst) {
-                            crate::log::log("[hotkey] stash shortcut triggered");
-                        }
+                        STASH_TRIGGERED.swap(true, Ordering::SeqCst);
                         if smods & 8 != 0 {
                             STASH_WIN_FIRED.store(true, Ordering::SeqCst);
                         }
@@ -571,9 +561,7 @@ unsafe extern "system" fn hook_proc(n_code: i32, w_param: WPARAM, l_param: LPARA
                     let cvk = CARD_VK[kind].load(Ordering::SeqCst);
                     let cmods = CARD_MODS[kind].load(Ordering::SeqCst);
                     if CARD_ENABLED[kind].load(Ordering::Relaxed) && mods_match(cmods) && vk == cvk {
-                        if !CARD_TRIGGERED[kind].swap(true, Ordering::SeqCst) {
-                            crate::log::log(&format!("[hotkey] card shortcut triggered kind={kind}"));
-                        }
+                        CARD_TRIGGERED[kind].swap(true, Ordering::SeqCst);
                         CARD_FIRED[kind].store(true, Ordering::SeqCst);
                         if cmods & 8 != 0 {
                             CARD_WIN_FIRED[kind].store(true, Ordering::SeqCst);
@@ -594,7 +582,6 @@ unsafe extern "system" fn hook_proc(n_code: i32, w_param: WPARAM, l_param: LPARA
                     {
                         if !STASH_WIN_FIRED.swap(true, Ordering::SeqCst) {
                             STASH_TRIGGERED.store(true, Ordering::SeqCst);
-                            crate::log::log("[hotkey] stash shortcut triggered (key-first)");
                         }
                         return LRESULT(1);
                     }
@@ -609,7 +596,6 @@ unsafe extern "system" fn hook_proc(n_code: i32, w_param: WPARAM, l_param: LPARA
                             if !CARD_WIN_FIRED[kind].swap(true, Ordering::SeqCst) {
                                 CARD_TRIGGERED[kind].store(true, Ordering::SeqCst);
                                 CARD_FIRED[kind].store(true, Ordering::SeqCst);
-                                crate::log::log(&format!("[hotkey] card shortcut triggered kind={kind} (key-first)"));
                             }
                             return LRESULT(1);
                         }
@@ -617,7 +603,6 @@ unsafe extern "system" fn hook_proc(n_code: i32, w_param: WPARAM, l_param: LPARA
                     if WINV_TAKEOVER.load(Ordering::Relaxed) && show_mods == 8 && phys_down(VIRTUAL_KEY(show_vk as u16)) {
                         if !WIN_V_FIRED.swap(true, Ordering::SeqCst) {
                             TRIGGERED.store(true, Ordering::SeqCst);
-                            crate::log::log("[hotkey] Win+V triggered (V-first)");
                         }
                         return LRESULT(1);
                     }
@@ -640,7 +625,6 @@ unsafe extern "system" fn hook_proc(n_code: i32, w_param: WPARAM, l_param: LPARA
                         CARD_WIN_FIRED[1].store(false, Ordering::SeqCst);
                         // 吞掉物理 Win up 防开始菜单，再补发控制键+Win up 释放修饰状态
                         release_win_modifier_after_swallow();
-                        crate::log::log("[hotkey] win shortcut win-up swallowed + released");
                         return LRESULT(1);
                     }
                 }
@@ -670,7 +654,6 @@ unsafe extern "system" fn hook_proc(n_code: i32, w_param: WPARAM, l_param: LPARA
                         || CARD_FIRED[1].load(Ordering::SeqCst))
                 {
                     unsafe { keybd_event(VK_MENU.0 as u8, 0, KEYEVENTF_KEYUP, 0); }
-                    crate::log::log("[hotkey] alt-up swallowed + released");
                     return LRESULT(1);
                 }
             }
@@ -701,7 +684,6 @@ unsafe extern "system" fn mouse_hook_proc(n_code: i32, w_param: WPARAM, l_param:
                 // 只在变化时写，避免每次 mousemove 都制造原子写。
                 if LONG_HOVER.load(Ordering::SeqCst) != hover {
                     LONG_HOVER.store(hover, Ordering::SeqCst);
-                    crate::log::log(&format!("[long-scroll] toolbar hover={hover}"));
                 }
                 // 覆盖层不接收鼠标事件，Web 的 cursor:pointer 也失效；
                 // 在这里直接给系统光标换成手型，配合按钮高亮形成明确反馈。
@@ -736,23 +718,6 @@ pub fn start_polling(
     on_alt_paste: impl Fn(usize) + Send + Sync + 'static,
     on_pin_toggle: impl Fn() + Send + Sync + 'static,
 ) {
-    // 诊断：启动 8 秒后打印一次 hook 状态（按键计数），避免刷屏
-    {
-        let running = running.clone();
-        std::thread::spawn(move || {
-            std::thread::sleep(std::time::Duration::from_secs(8));
-            if !running.load(Ordering::Relaxed) {
-                return;
-            }
-            crate::log::log(&format!(
-                "[hotkey-diag] v_seen={} any={} vk_ring={:#016x} winv={}",
-                VKEY_SEEN.load(Ordering::Relaxed),
-                ANY_DOWN.load(Ordering::Relaxed),
-                VK_RING.load(Ordering::Relaxed),
-                WINV_TAKEOVER.load(Ordering::Relaxed),
-            ));
-        });
-    }
     std::thread::spawn(move || {
         while running.load(Ordering::Relaxed) {
             if TRIGGERED.swap(false, Ordering::SeqCst) {

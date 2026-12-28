@@ -946,9 +946,6 @@ impl Db {
             == Some(REPAIR_HASH_VERSION)
         {
             // 审计 B3：版本一致说明历史数据已清扫过，冷启动不再全表重算 hash。
-            crate::log::log(&format!(
-                "[repair_hashes] version={REPAIR_HASH_VERSION} 已清扫过，跳过全表扫描"
-            ));
             return (0, 0, 0);
         }
         let now = chrono::Utc::now().timestamp_millis();

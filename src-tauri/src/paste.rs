@@ -212,10 +212,6 @@ pub fn paste_into(target_hwnd: isize) -> bool {
         if let Some(focus) = focused_control(target_hwnd) {
             let res = SendMessageW(focus, WM_PASTE, Some(WPARAM(0)), Some(LPARAM(0)));
             if res.0 != 0 {
-                crate::log::log(&format!(
-                    "[paste] WM_PASTE 成功 target={target_hwnd} focus={:?}",
-                    focus.0
-                ));
                 return true;
             }
         }
@@ -228,9 +224,11 @@ pub fn paste_into(target_hwnd: isize) -> bool {
         press_alt();
     }
     let ok = unsafe { GetForegroundWindow() == HWND(target_hwnd as *mut c_void) };
-    crate::log::log(&format!(
-        "[paste] Ctrl+V 已注入 target={target_hwnd} fg_ok={ok} activated={activated} alt_restored={alt_held}"
-    ));
+    if !ok {
+        crate::log::log(&format!(
+            "[paste] 粘贴未送达 target={target_hwnd} activated={activated}"
+        ));
+    }
     ok
 }
 

@@ -2,15 +2,9 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "pin",
   "description": "贴图浮窗权限：静态 pin 窗口 + 运行时 pin-<n> 多实例；窗口移动/缩放走自定义命令",
-  "windows": ["pin", "pin-*"],
+  "windows": ["pin", "pin-*", "pin-menu"],
   "permissions": [
     "core:default",
-    "core:event:default",
-    "core:window:allow-outer-size",
-    "core:window:allow-inner-size",
-    "core:window:allow-outer-position",
-    "core:window:allow-scale-factor",
-    "core:window:allow-current-monitor",
     "core:window:allow-set-size",
     "core:window:allow-set-position"
   ]

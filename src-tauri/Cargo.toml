@@ -68,3 +68,7 @@ tempfile = "3"
 codegen-units = 16
 lto = "off"
 debug = 0
+
+# 模型下载校验（SHA-256）在开发构建下也要足够快：仅对 sha2 开启优化，release 不受影响
+[profile.dev.package.sha2]
+opt-level = 3

@@ -49,6 +49,12 @@ pub struct ShotInit {
     pub x: i32,
     pub y: i32,
     pub scale: f32,
+    /// Cursor position at activation (physical pixels, virtual screen coords).
+    /// Lets the overlay highlight the window under the cursor before any mouse move.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cursor_x: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cursor_y: Option<i32>,
 }
 
 /// `shot-prepare` 事件负载：本次会话唯一一帧的冻结帧几何（会话恒为单帧）。
@@ -330,9 +336,7 @@ fn shot_temp_dir(_app: &AppHandle) -> PathBuf {
     TMP_DIR
         .get_or_init(|| {
             let dir = crate::paths::cache_dir().join("shot");
-            if dir_writable(&dir) {
-                crate::log::log(&format!("[shot] temp dir = {}", dir.display()));
-            } else {
+            if !dir_writable(&dir) {
                 crate::log::log(&format!("[shot] temp dir 不可写: {}", dir.display()));
             }
             dir
@@ -543,10 +547,6 @@ fn show_overlay(app: &AppHandle, forced: bool) -> Result<(), String> {
             let _ = app.emit_to("shot", "shot-prepare", &ShotPrepareEvent { init });
         }
     }
-    crate::log::log(&format!(
-        "[shot] show {}x{}+{},{} scale={}",
-        init.width, init.height, init.x, init.y, init.scale
-    ));
     Ok(())
 }
 
@@ -615,7 +615,6 @@ pub fn long_scroll_begin(
     );
     *long_rect().lock().unwrap_or_else(|e| e.into_inner()) = Some((x, y, w, h));
     LONG_ACTIVE.store(true, Ordering::SeqCst);
-    crate::log::log(&format!("[long-scroll] begin rect={x},{y},{w},{h}"));
     let app2 = app.clone();
     std::thread::spawn(move || long_poll_loop(app2, init));
     Ok(())
@@ -651,7 +650,6 @@ fn long_poll_loop(app: AppHandle, init: ShotInit) {
             if !LONG_ACTIVE.load(Ordering::SeqCst) {
                 break;
             }
-            let t_enc = std::time::Instant::now();
             let jpeg = match encode_jpeg_long(&frame) {
                 Ok(j) => j,
                 Err(e) => {
@@ -666,10 +664,6 @@ fn long_poll_loop(app: AppHandle, init: ShotInit) {
             if enc_app.emit_to("shot", "long-frame", data).is_err() {
                 break;
             }
-            crate::log::log(&format!(
-                "[long-scroll] frame pushed (encode={}ms)",
-                t_enc.elapsed().as_millis()
-            ));
         }
     });
 
@@ -697,7 +691,6 @@ fn long_poll_loop(app: AppHandle, init: ShotInit) {
                 continue;
             }
         };
-        let capture_ms = t0.elapsed().as_millis();
         if let Some(ref p) = prev {
             if !frame_changed(p, &frame) {
                 continue;
@@ -710,7 +703,6 @@ fn long_poll_loop(app: AppHandle, init: ShotInit) {
             *guard = Some(frame); // 覆盖未编码的旧帧，只送最新画面
             cvar.notify_one();
         }
-        crate::log::log(&format!("[long-scroll] captured in {capture_ms}ms"));
     }
     {
         let (lock, cvar) = &*slot;
@@ -719,7 +711,6 @@ fn long_poll_loop(app: AppHandle, init: ShotInit) {
         cvar.notify_all();
     }
     let _ = encoder.join();
-    crate::log::log("[long-scroll] poll loop exit");
 }
 
 /// 结束长截图采集：停轮询 + 恢复覆盖层鼠标交互。
@@ -733,7 +724,6 @@ pub fn stop_long(app: &AppHandle) {
     set_long_windows_excluded(app, false);
     crate::hotkey::set_long_buttons(None, None);
     *long_rect().lock().unwrap_or_else(|e| e.into_inner()) = None;
-    crate::log::log("[long-scroll] end");
 }
 
 #[tauri::command]
@@ -900,9 +890,8 @@ pub(crate) fn capture_region_png(
 fn start_region(app: &AppHandle) -> Result<(), String> {
     if BUSY.swap(true, Ordering::SeqCst) {
         // 会话恒为单帧：覆盖层已经打开时再抓一帧只会让用户困惑（多图层已移除），
-        // 这里静默忽略（日志留痕），不做任何状态变更、也不报错。
+        // 这里静默忽略，不做任何状态变更、也不报错。
         if SHOWN.load(Ordering::SeqCst) {
-            crate::log::log("[shot] start_region ignored: overlay already shown (single-frame session)");
             return Ok(());
         }
         // 诊断：BUSY=true 但覆盖层未显示 = 会话状态不一致，前端此时也无从感知
@@ -970,7 +959,6 @@ fn start_region(app: &AppHandle) -> Result<(), String> {
                 (y - min_y) as i64,
             );
         }
-        let capture_ms = t0.elapsed().as_millis();
         let frame = std::sync::Arc::new(canvas);
         // 冻结帧不再落盘：编码成 JPEG data URL 随事件送前端，避免每次新文件触发
         // 系统扫描造成 2–4 秒停顿。path 仍保留唯一键，供会话身份/缓存命中使用。
@@ -983,12 +971,8 @@ fn start_region(app: &AppHandle) -> Result<(), String> {
         let path = temp_path(app, "mem");
         let key = path.to_string_lossy().to_string();
         cache_frame(&key, frame.clone());
-        let encode_ms = t0.elapsed().as_millis();
-        crate::log::log(&format!(
-            "[shot] freeze memory encode_ms={encode_ms} bytes={} (no disk write)",
-            jpeg.len()
-        ));
 
+        let (cursor_x, cursor_y) = cursor_point();
         let init = ShotInit {
             path: key,
             data_url,
@@ -997,11 +981,9 @@ fn start_region(app: &AppHandle) -> Result<(), String> {
             x: min_x,
             y: min_y,
             scale,
+            cursor_x: Some(cursor_x),
+            cursor_y: Some(cursor_y),
         };
-        crate::log::log(&format!(
-            "[shot] capture_ms={capture_ms} encode_ms={encode_ms} mon={}x{}+{},{} scale={}",
-            init.width, init.height, init.x, init.y, init.scale
-        ));
 
         *lock_pending() = Some(init.clone());
         // 冻结帧已在内存、data_url 随 prepare 同步送达：后端直接显示覆盖层，
@@ -1073,12 +1055,10 @@ pub async fn shot_ready(app: AppHandle) -> Result<(), String> {
         if !LATE_PREPARED.swap(true, Ordering::SeqCst) {
             if let Some(init) = lock_pending().clone() {
                 let _ = app.emit_to("shot", "shot-prepare", &ShotPrepareEvent { init });
-                crate::log::log("[shot] late frontend ready, re-emit prepare");
             }
         }
         return Ok(());
     }
-    crate::log::log("[shot] frontend ready");
     show_overlay(&app, false)
 }
 
@@ -1094,14 +1074,12 @@ pub fn take_shot_init() -> Option<ShotInit> {
 #[tauri::command]
 pub fn drop_shot_frame() {
     clear_frame_cache();
-    crate::log::log("[shot] frame cache dropped after export");
 }
 
 #[tauri::command]
 pub async fn cancel_shot(app: AppHandle) -> Result<(), String> {
     BUSY.store(false, Ordering::SeqCst);
     finalize_shot(&app);
-    crate::log::log("[shot] cancel");
     Ok(())
 }
 
@@ -1118,7 +1096,6 @@ pub fn is_long_active() -> bool {
 pub fn cancel_from_hotkey(app: &AppHandle) {
     if BUSY.swap(false, Ordering::SeqCst) {
         finalize_shot(app);
-        crate::log::log("[shot] cancel by global Esc");
     }
 }
 
@@ -1162,10 +1139,6 @@ pub async fn finish_shot(
         if !crate::clipboard::write_rgba_to_clipboard(&cropped, &png_bytes) {
             return Err("写入剪贴板失败".into());
         }
-        crate::log::log(&format!(
-            "[shot] finish stages crop_ms={crop_ms} clipboard_ms={}",
-            tp.elapsed().as_millis() - crop_ms
-        ));
         Ok((cx as i64, cy as i64, cw, ch))
     });
 
@@ -1173,15 +1146,7 @@ pub async fn finish_shot(
     finalize_shot(&app);
 
     match &result {
-        Ok((cx, cy, cw, ch)) => {
-            crate::log::log(&format!(
-                "[shot] finish crop={}x{}+{},{} total_ms={}",
-                cw,
-                ch,
-                cx,
-                cy,
-                t0.elapsed().as_millis()
-            ));
+        Ok(_) => {
             let _ = app.emit("shot-done", "region");
         }
         Err(e) => {
@@ -1237,11 +1202,7 @@ pub async fn finish_shot_image(app: AppHandle, data: String) -> Result<(), Strin
     finalize_shot(&app);
 
     match &result {
-        Ok(n) => {
-            crate::log::log(&format!(
-                "[shot] finish annotated bytes={n} total_ms={}",
-                t0.elapsed().as_millis()
-            ));
+        Ok(_) => {
             let _ = app.emit("shot-done", "region");
         }
         Err(e) => {
@@ -1272,12 +1233,6 @@ fn capture_full_inner(app: &AppHandle) -> Result<(), String> {
     if !ok {
         return Err("写入剪贴板失败".into());
     }
-    crate::log::log(&format!(
-        "[shot] fullscreen {}x{} ms={}",
-        w,
-        h,
-        t0.elapsed().as_millis()
-    ));
     let _ = app.emit("shot-done", "full");
     Ok(())
 }
@@ -1611,6 +1566,11 @@ fn enumerate_shot_windows_uncached(_monitor: Option<PhysRect>) -> Result<Vec<Sho
         if title.trim().is_empty() {
             continue;
         }
+        // Fallback guard: never offer the shot overlay itself as a target, even
+        // if its HWND was not captured at startup.
+        if pid == std::process::id() && title == "InfoCard 截图" {
+            continue;
+        }
         // 浏览器/WebView：整窗为外层边界，content 为网页内容区（物理像素）
         let content = window_content_rect(hwnd, &class).and_then(|c| {
             let clamped = intersect_rect(PhysRect::new(c.x, c.y, c.w, c.h), frame);
@@ -1642,8 +1602,6 @@ fn enumerate_shot_windows_uncached(_monitor: Option<PhysRect>) -> Result<Vec<Sho
             break;
         }
     }
-    let content_n = out.iter().filter(|w| w.content.is_some()).count();
-    crate::log::log(&format!("[shot] pick windows={} content={content_n}", out.len()));
     Ok(out)
 }
 
@@ -1762,12 +1720,6 @@ fn capture_shot_window_inner(app: &AppHandle, id: u32) -> Result<(), String> {
     if !ok {
         return Err("写入剪贴板失败".into());
     }
-    crate::log::log(&format!(
-        "[shot] window id={id} {}x{} ms={}",
-        w,
-        h,
-        t0.elapsed().as_millis()
-    ));
     let _ = app.emit("shot-done", "window");
     Ok(())
 }
@@ -1775,12 +1727,6 @@ fn capture_shot_window_inner(app: &AppHandle, id: u32) -> Result<(), String> {
 /// 全局热键 Alt+Q 入口（轮询线程内调用，避免阻塞键盘轮询）。
 /// 覆盖层已经打开时 `start_region` 会静默忽略（会话恒为单帧），不报错、不改状态。
 pub fn start_region_from_hotkey(app: AppHandle) {
-    // 诊断：Alt+Q 到达后端时的两个关键标志，用于区分「前端没发」与「后端早退」
-    crate::log::log(&format!(
-        "[shot] altq busy={} shown={}",
-        BUSY.load(Ordering::SeqCst),
-        SHOWN.load(Ordering::SeqCst),
-    ));
     std::thread::spawn(move || {
         if let Err(e) = start_region(&app) {
             crate::log::log(&format!("[shot] hotkey fail: {e}"));
@@ -1810,16 +1756,13 @@ pub fn init_window(app: &AppHandle) {
             std::mem::size_of::<i32>() as u32,
         );
     }
-    crate::log::log("[shot] dwm transitions disabled");
 }
 
 /// 启动时预热采集库 + 清理上次遗留的临时截图（审计 D5：仅清理超过 TTL 的残留）
 pub fn warmup(app: &AppHandle) {
     cleanup_temp(app);
     std::thread::spawn(|| {
-        let t0 = std::time::Instant::now();
         let _ = xcap::Monitor::all();
-        crate::log::log(&format!("[shot] warmup ms={}", t0.elapsed().as_millis()));
     });
 }
 
@@ -1838,7 +1781,6 @@ fn cleanup_temp(app: &AppHandle) {
     if !dirs.iter().any(|d| d == &legacy) {
         dirs.push(legacy);
     }
-    let mut removed = 0usize;
     for dir in dirs {
         let Ok(rd) = std::fs::read_dir(&dir) else {
             continue;
@@ -1853,13 +1795,8 @@ fn cleanup_temp(app: &AppHandle) {
             if !is_stale_shot_file(&name, age) {
                 continue;
             }
-            if std::fs::remove_file(entry.path()).is_ok() {
-                removed += 1;
-            }
+            let _ = std::fs::remove_file(entry.path());
         }
-    }
-    if removed > 0 {
-        crate::log::log(&format!("[shot] 清理过期临时截图 {removed} 个"));
     }
 }
 
@@ -2003,6 +1940,8 @@ mod tests {
             x: 0,
             y: 0,
             scale: 1.0,
+            cursor_x: None,
+            cursor_y: None,
         });
         assert_eq!(
             lock_pending().as_ref().map(|i| i.path.as_str()),

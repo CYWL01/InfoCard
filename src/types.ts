@@ -116,6 +116,9 @@ export interface ShotInit {
   x: number;
   y: number;
   scale: number;
+  /** Cursor position at activation (physical pixels, virtual screen coords) */
+  cursor_x?: number;
+  cursor_y?: number;
 }
 
 /**
@@ -353,6 +356,12 @@ export interface PinInfo {
   path: string;
   /** CSS 阴影留白（逻辑像素，与 pin.css 的 --pin-pad 一致） */
   pad: number;
+  /** "image" = 图片贴图；"note" = 可点击可编辑的文字贴图（无窗口迷你编辑器） */
+  kind?: "image" | "note";
+  /** 文字贴图当前文本 */
+  text?: string | null;
+  /** 文字贴图来源剪贴板条目 id（原条目被删后为空） */
+  entry_id?: number | null;
 }
 
 /** R5 软磁吸矩形（物理像素） */

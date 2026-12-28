@@ -1,0 +1,10 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "toast",
+  "description": "悬浮提示独立窗口权限：接收 toast-message 事件并读取最近一条提示",
+  "windows": ["toast"],
+  "permissions": [
+    "core:default",
+    "core:event:default"
+  ]
+}

@@ -30,7 +30,6 @@ pub async fn set_shortcuts(app: tauri::AppHandle, shot: String, show: String) ->
         }) {
             Ok(_) => {
                 let _ = app_saved.emit("shortcut-save-result", serde_json::json!({ "ok": true }));
-                crate::log::log(&format!("[hotkey] persisted shot={shot_saved:?} show={show_saved:?}"));
             }
             Err(e) => {
                 let _ = app_saved.emit(
@@ -41,7 +40,6 @@ pub async fn set_shortcuts(app: tauri::AppHandle, shot: String, show: String) ->
             }
         }
     });
-    crate::log::log(&format!("[hotkey] updated shot={:?} show={:?} ({sm},{sv}) ({hm},{hv})", shot, show));
     Ok(())
 }
 
@@ -184,9 +182,7 @@ const BUILTIN_BG_NAME: &str = "初音未来・冬日";
 pub(crate) fn bg_seed_builtin() {
     let dir = crate::paths::wallpapers_dir();
     let _ = std::fs::create_dir_all(&dir);
-    if bg_seed_builtin_into(&dir) {
-        crate::log::log("[bg] builtin wallpaper seeded");
-    }
+    let _ = bg_seed_builtin_into(&dir);
 }
 
 /// 播种的可测试实现：只依赖传入的 wallpapers 根目录，不碰全局路径。
@@ -295,143 +291,7 @@ pub fn save_background_image(
     let _ = app.emit("bg-changed", serde_json::json!({
         "kind": "image", "imagePath": image_path, "version": version,
     }));
-    crate::log::log(&format!("[bg] added {} -> {} (total {})", id, path.display(), idx.items.len()));
     Ok(image_path)
-}
-
-/// 从背景图提取一套 5 色配色：用户导入图片后自动生成主题色。
-/// 背景图经 `convertFileSrc` 走 asset 协议，与页面不同源，前端 canvas 取不到像素，
-/// 所以必须由 Rust 解码后做一次轻量主色统计。
-#[derive(serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ExtractedPalette {
-    primary: String,
-    secondary: String,
-    background: String,
-    glass: String,
-    text: String,
-}
-
-fn rgb_to_hsv(r: f32, g: f32, b: f32) -> (f32, f32, f32) {
-    let max = r.max(g).max(b);
-    let min = r.min(g).min(b);
-    let d = max - min;
-    let h = if d < f32::EPSILON {
-        0.0
-    } else if max == r {
-        60.0 * (((g - b) / d) % 6.0)
-    } else if max == g {
-        60.0 * ((b - r) / d + 2.0)
-    } else {
-        60.0 * ((r - g) / d + 4.0)
-    };
-    let h = if h < 0.0 { h + 360.0 } else { h };
-    let s = if max < f32::EPSILON { 0.0 } else { d / max };
-    (h, s, max)
-}
-
-fn hsv_to_rgb(h: f32, s: f32, v: f32) -> (f32, f32, f32) {
-    let c = v * s;
-    let hh = (h.rem_euclid(360.0)) / 60.0;
-    let x = c * (1.0 - ((hh % 2.0) - 1.0).abs());
-    let (r, g, b) = match hh as i32 {
-        0 => (c, x, 0.0),
-        1 => (x, c, 0.0),
-        2 => (0.0, c, x),
-        3 => (0.0, x, c),
-        4 => (x, 0.0, c),
-        _ => (c, 0.0, x),
-    };
-    let m = v - c;
-    ((r + m).clamp(0.0, 1.0), (g + m).clamp(0.0, 1.0), (b + m).clamp(0.0, 1.0))
-}
-
-fn hex_of(r: f32, g: f32, b: f32) -> String {
-    format!(
-        "#{:02X}{:02X}{:02X}",
-        (r * 255.0).round().clamp(0.0, 255.0) as u8,
-        (g * 255.0).round().clamp(0.0, 255.0) as u8,
-        (b * 255.0).round().clamp(0.0, 255.0) as u8
-    )
-}
-
-#[tauri::command]
-pub fn extract_palette(path: String) -> Result<ExtractedPalette, String> {
-    let bytes = std::fs::read(&path).map_err(|e| format!("read image: {e}"))?;
-    let img = image::load_from_memory(&bytes).map_err(|e| format!("decode image: {e}"))?;
-    // 缩到 48×48 再统计，足够稳定且几乎不耗时。
-    let small = image::imageops::resize(
-        &img.to_rgb8(),
-        48,
-        48,
-        image::imageops::FilterType::Triangle,
-    );
-
-    // 12 个 30° 色相桶，按 饱和度×明度 加权；灰阶像素单独走兜底。
-    let mut buckets = [(0f32, 0f32, 0f32, 0f32); 12];
-    let (mut sr, mut sg, mut sb, mut sw) = (0f32, 0f32, 0f32, 0f32);
-    for px in small.pixels() {
-        let (r, g, b) = (px[0] as f32 / 255.0, px[1] as f32 / 255.0, px[2] as f32 / 255.0);
-        sr += r;
-        sg += g;
-        sb += b;
-        sw += 1.0;
-        let (h, s, v) = rgb_to_hsv(r, g, b);
-        if s < 0.12 || v < 0.10 {
-            continue;
-        }
-        let idx = ((h / 30.0) as usize).min(11);
-        let w = s * v;
-        let b_ = &mut buckets[idx];
-        b_.0 += r * w;
-        b_.1 += g * w;
-        b_.2 += b * w;
-        b_.3 += w;
-    }
-
-    let count = sw.max(1.0);
-    let (ar, ag, ab) = (sr / count, sg / count, sb / count);
-    let (avg_h, avg_s, avg_v) = rgb_to_hsv(ar, ag, ab);
-
-    let dominant = buckets
-        .iter()
-        .copied()
-        .filter(|b| b.3 > 0.0)
-        .max_by(|a, b| a.3.partial_cmp(&b.3).unwrap_or(std::cmp::Ordering::Equal));
-
-    let (hue, sat) = match dominant {
-        Some(b) => {
-            let (h, s, _v) = rgb_to_hsv(b.0 / b.3, b.1 / b.3, b.2 / b.3);
-            (h, s)
-        }
-        // 纯灰阶图：用中性钢蓝做强调色，避免生成一个没有色相的"彩色"。
-        None => (avg_h, 0.0),
-    };
-
-    // 强调色压到中等明度，白字可读；无彩图不足 0.12 饱和度时补到 0.20 的冷灰蓝。
-    let primary_s = if sat < 0.12 { 0.10 } else { sat.clamp(0.42, 0.72) };
-    let primary_h = if sat < 0.12 { 214.0 } else { hue };
-    let (pr, pg, pb) = hsv_to_rgb(primary_h, primary_s, 0.46);
-    // 次色：同色相淡一档，作为 --blob-2 / 第二层光晕。
-    let (xr, xg, xb) = hsv_to_rgb(primary_h, (primary_s * 0.45).min(0.32), 0.84);
-    // 底色：整体平均色压暗一到两档，得到同色相的浅底。
-    let (br, bg_, bb) = hsv_to_rgb(avg_h, (avg_s * 0.35).min(0.30), 0.95);
-    // 玻璃：近白但带一丝壁纸色调。
-    let (gr, gg, gb) = hsv_to_rgb(avg_h, (avg_s * 0.12).min(0.10), 0.99);
-    // 文字：按底色明度选深/浅，保证落在可读一侧。
-    let (tr, tg, tb) = if avg_v > 0.55 {
-        hsv_to_rgb(avg_h, (avg_s * 0.35).min(0.30), 0.16)
-    } else {
-        hsv_to_rgb(avg_h, (avg_s * 0.12).min(0.10), 0.96)
-    };
-
-    Ok(ExtractedPalette {
-        primary: hex_of(pr, pg, pb),
-        secondary: hex_of(xr, xg, xb),
-        background: hex_of(br, bg_, bb),
-        glass: hex_of(gr, gg, gb),
-        text: hex_of(tr, tg, tb),
-    })
 }
 
 /// 写入 Alt+数字快速粘贴的 10 个键位（空字符串 = 该位停用），并同步总开关。
@@ -455,7 +315,6 @@ pub fn set_alt_paste_keys(keys: Vec<String>, enabled: bool) -> Result<(), String
         return Err("快捷键设置没有保存成功，请重试".into());
     }
     crate::hotkey::set_alt_paste_enabled(enabled);
-    crate::log::log(&format!("[hotkey] alt-paste keys updated enabled={enabled}"));
     Ok(())
 }
 
@@ -491,6 +350,18 @@ pub fn select_background(app: tauri::AppHandle, id: String, version: i64) -> Res
             "kind": "image", "imagePath": p.to_string_lossy().to_string(), "version": version,
         }));
     }
+    Ok(())
+}
+
+/// 取消选中任何图库图片：回到跟随主题的纯色背景。
+#[tauri::command]
+pub fn clear_background(app: tauri::AppHandle, version: i64) -> Result<(), String> {
+    let mut idx = bg_index_load();
+    idx.selected_id = String::new();
+    bg_index_save(&idx)?;
+    let _ = app.emit("bg-changed", serde_json::json!({
+        "kind": "plain", "imagePath": null, "version": version,
+    }));
     Ok(())
 }
 
@@ -596,7 +467,6 @@ pub fn save_editor_image(_app: tauri::AppHandle, data_b64: String, ext: String) 
     let ts = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis();
     let key = format!("ic_edit_{}.{}", ts, ext_norm);
     std::fs::write(images_dir.join(&key), &bytes).map_err(|e| format!("写入图片失败: {e}"))?;
-    crate::log::log(&format!("[editor] saved image -> {key}"));
     Ok(key)
 }
 
@@ -638,7 +508,6 @@ pub fn get_pin_shortcut() -> Result<String, String> {
 #[tauri::command]
 pub fn set_pin_snap_enabled(enable: bool) -> Result<(), String> {
     crate::settings::update(|s| s.pin_snap_enabled = enable)?;
-    crate::log::log(&format!("[pin] snap enabled={enable}"));
     Ok(())
 }
 
@@ -659,10 +528,6 @@ pub fn set_pin_shortcut(shortcut: String, enabled: bool) -> Result<(), String> {
     if s.pin_shortcut != shortcut || s.pin_shortcut_enabled != enabled {
         return Err("贴图快捷键未能写入设置文件".into());
     }
-    crate::log::log(&format!(
-        "[hotkey] pin toggle shortcut={} enabled={enabled}",
-        crate::hotkey::pin_shortcut()
-    ));
     Ok(())
 }
 
@@ -733,7 +598,6 @@ pub fn set_hotkey_enabled(kind: String, enabled: bool) -> Result<(), String> {
         }
         other => return Err(format!("未知快捷键: {other}")),
     }
-    crate::log::log(&format!("[hotkey] enabled kind={kind} value={enabled}"));
     Ok(())
 }
 
@@ -744,7 +608,6 @@ pub fn set_ui_lang(app: tauri::AppHandle, lang: String) -> Result<(), String> {
     };
     let menu = crate::build_tray_menu(&app, &lang).map_err(|e| e.to_string())?;
     tray.set_menu(Some(menu)).map_err(|e| e.to_string())?;
-    crate::log::log(&format!("[tray] menu lang={lang}"));
     Ok(())
 }
 
@@ -894,13 +757,45 @@ pub fn open_manual(app: tauri::AppHandle) -> Result<(), String> {
     if crate::clipboard::open_external(&url).is_ok() {
         return Ok(());
     }
-    crate::clipboard::open_external(Path::new(&file).to_string_lossy().as_ref())
+    open_path_reliable(Path::new(&file))
 }
 
 /// 日志目录绝对路径（设置页「数据与日志」用它显示路径）
 #[tauri::command]
 pub fn get_log_dir() -> Result<String, String> {
     Ok(crate::paths::log_dir().to_string_lossy().to_string())
+}
+
+/// 可靠地用系统默认方式打开文件/目录：
+/// 首选 ShellExecuteW；某些受限环境/线程里它对目录返回 5（拒绝访问），
+/// 则退回启动新的 PowerShell 进程执行 Start-Process（新进程有正常的 Shell 上下文），
+/// 再不行退回 explorer.exe（目录）/ cmd start。
+fn open_path_reliable(path: &std::path::Path) -> Result<(), String> {
+    let s = path.to_string_lossy().to_string();
+    if crate::clipboard::open_external(&s).is_ok() {
+        return Ok(());
+    }
+    crate::log::log(&format!("[open] ShellExecute 失败，尝试备用方式 path={s}"));
+    // 直接唤起 explorer.exe：目录会开资源管理器窗口；文件（如 .html 说明书）按默认关联程序打开。
+    match std::process::Command::new("explorer.exe").arg(&s).spawn() {
+        Ok(_) => {
+            crate::log::log(&format!("[open] explorer fallback ok path={s}"));
+            return Ok(());
+        }
+        Err(e) => crate::log::log(&format!("[open] explorer fallback fail: {e}")),
+    }
+    // 最后兜底：cmd start
+    match std::process::Command::new("cmd.exe")
+        .args(["/C", "start", ""])
+        .arg(&s)
+        .spawn()
+    {
+        Ok(_) => {
+            crate::log::log(&format!("[open] cmd start fallback ok path={s}"));
+            Ok(())
+        }
+        Err(e) => Err(format!("打开失败：{e}")),
+    }
 }
 
 /// 用资源管理器打开一个目录。只接受真实存在的目录，避免把任意字符串交给 ShellExecute。
@@ -910,7 +805,62 @@ pub fn open_dir(path: String) -> Result<(), String> {
     if !p.is_dir() {
         return Err("目录不存在或已被移动".into());
     }
-    crate::clipboard::open_external(p.to_string_lossy().as_ref())
+    open_path_reliable(&p)
+}
+
+/// 解析「导出图片」的真实落点目录并确保可写：
+/// 首选安装目录（exe 所在目录）下的 `exports\`；若安装目录不可写（如装在 Program Files 且无权限），
+/// 回退到应用数据目录下的 `exports\`。设置页、标题栏打开文件夹、导出写入全部走这一个解析函数，
+/// 保证「显示的路径 / 打开的路径 / 实际保存的路径」始终一致。
+fn dir_writable_probe(dir: &std::path::Path) -> bool {
+    if std::fs::create_dir_all(dir).is_err() {
+        return false;
+    }
+    let probe = dir.join(format!(".ic_write_test_{}", std::process::id()));
+    match std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .open(&probe)
+    {
+        Ok(_) => {
+            let _ = std::fs::remove_file(&probe);
+            true
+        }
+        Err(_) => false,
+    }
+}
+
+pub fn export_dir_resolved() -> std::path::PathBuf {
+    if let Some(exe_dir) = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.to_path_buf()))
+    {
+        let preferred = exe_dir.join("exports");
+        if dir_writable_probe(&preferred) {
+            return preferred;
+        }
+    }
+    let fallback = crate::paths::data_root().join("exports");
+    let _ = std::fs::create_dir_all(&fallback);
+    fallback
+}
+
+/// 设置页「数据与日志」显示的真实导出目录（安装目录\exports 或回退的数据目录\exports）。
+#[tauri::command]
+pub fn get_export_dir() -> Result<String, String> {
+    Ok(export_dir_resolved().to_string_lossy().into_owned())
+}
+
+/// 在资源管理器中打开真实导出目录（不存在则先创建）。
+#[tauri::command]
+pub fn open_export_dir() -> Result<String, String> {
+    let dir = export_dir_resolved();
+    if !dir.is_dir() {
+        std::fs::create_dir_all(&dir).map_err(|e| format!("创建导出目录失败: {e}"))?;
+    }
+    open_path_reliable(&dir)?;
+    Ok(dir.to_string_lossy().into_owned())
 }
 
 /// 打开当前数据根（默认安装目录下 `data\`，改过自定义目录时打开自定义目录）。
@@ -920,7 +870,7 @@ pub fn open_data_dir() -> Result<(), String> {
     if !p.is_dir() {
         std::fs::create_dir_all(&p).map_err(|e| format!("创建数据目录失败: {e}"))?;
     }
-    crate::clipboard::open_external(p.to_string_lossy().as_ref())
+    open_path_reliable(&p)
 }
 
 /// 打开数据目录里的「说明.html」：讲清每个子目录是什么、能不能删。
@@ -941,7 +891,7 @@ pub fn open_data_readme() -> Result<(), String> {
     } else {
         return Err("数据目录说明文件不存在".into());
     };
-    crate::clipboard::open_external(file.to_string_lossy().as_ref())
+    open_path_reliable(&file)
 }
 
 #[derive(serde::Serialize)]
@@ -1043,7 +993,6 @@ pub fn check_update() -> Result<UpdateCheck, String> {
     let url = json_str_field(&body, "html_url")
         .unwrap_or_else(|| "https://github.com/CYWL01/InfoCard/releases".to_string());
     let newer = version_newer(&tag, &current);
-    crate::log::log(&format!("[update] 当前 {current}，最新 {tag}，有新版本={newer}"));
     Ok(UpdateCheck {
         ok: true,
         newer,
@@ -1059,13 +1008,11 @@ pub fn delete_entry(state: State<AppState>, id: i64) -> Result<(), String> {
     // 先取出图片路径，再物理删除条目（审计 B9/B2：删除不能只在 DB 里“假删”）
     let image_path = {
         let db = state.db.lock().map_err(|e| e.to_string())?;
-        let (kind, text, img, _files) = db
+        let (_, _text, img, _files) = db
             .entry(id)
             .map_err(|e| e.to_string())?
             .unwrap_or_else(|| (String::new(), None, None, None));
-        let summary = text.unwrap_or_default().chars().take(24).collect::<String>();
         db.delete_entry(id).map_err(|e| e.to_string())?;
-        crate::log::log(&format!("[entry] 删除条目 id={} kind={} 摘要={}", id, kind, summary));
         img
     };
     state.search.delete(id).ok();
@@ -1080,11 +1027,6 @@ pub fn delete_entry(state: State<AppState>, id: i64) -> Result<(), String> {
 pub fn favorite_entry(state: State<AppState>, id: i64, favorite: bool) -> Result<(), String> {
     let db = state.db.lock().map_err(|e| e.to_string())?;
     db.set_favorite(id, favorite).map_err(|e| e.to_string())?;
-    crate::log::log(&format!(
-        "[entry] {}条目 id={}",
-        if favorite { "收藏" } else { "取消收藏" },
-        id
-    ));
     notify_clipboard(&state);
     Ok(())
 }
@@ -1099,10 +1041,8 @@ pub fn favorite_entry(state: State<AppState>, id: i64, favorite: bool) -> Result
 /// 保留 OCR 模型、配置（settings.json/kv）与备份文件，不动模型目录、`logs/` 等目录。
 #[tauri::command]
 pub fn clear_all(state: State<AppState>) -> Result<(), String> {
-    crate::log::log("[clear_all] 开始：清空条目 / 索引 / 图片 / OCR 缓存");
     let image_paths = {
         let db = state.db.lock().map_err(|e| e.to_string())?;
-        crate::log::log("[clear_all] DB 锁已获取，执行物理删除");
         let image_paths = db.clear_all().map_err(|e| {
             crate::log::log(&format!("[clear_all] 物理删除失败: {e}"));
             crate::log::flush();
@@ -1330,59 +1270,59 @@ pub fn set_entry_on_top(state: State<AppState>, id: i64, on: bool) -> Result<boo
 }
 
 /// 公式屏幕键盘：独立的 Tauri 窗口（可拖、可跨显示器、随主窗关）。
-/// 已存在就只把它显示到最前，反复点「屏幕键盘」不会开出一堆窗。
+/// 窗口在启动阶段已于主线程预创建为隐藏态，这里只负责定位、显示与聚焦，
+/// 避免在同步 IPC 命令里现场建 WebView2 导致 Windows 主线程死锁、窗口空白。
 #[tauri::command]
 pub fn open_math_keyboard(app: tauri::AppHandle, x: Option<f64>, y: Option<f64>) -> Result<(), String> {
     use tauri::Manager;
     if let Some(win) = app.get_webview_window("math-keyboard") {
         if let (Some(x), Some(y)) = (x, y) {
-            let _ = win.set_position(tauri::PhysicalPosition::new(x as i32, y as i32));
+            let _ = win.set_position(tauri::LogicalPosition::new(x, y));
         }
         let _ = win.show();
         let _ = win.set_focus();
         return Ok(());
     }
-    let mut builder = tauri::WebviewWindowBuilder::new(
-        &app,
-        "math-keyboard",
-        tauri::WebviewUrl::App("index.html".into()),
-    );
-    if let Some(directory) = crate::webview_data_directory() {
-        builder = builder.data_directory(directory);
-    }
-    builder = builder
-        .title("InfoCard 公式键盘")
-        .decorations(false)
-        .transparent(false)
-        .always_on_top(true)
-        .skip_taskbar(true)
-        .resizable(true)
-        .inner_size(560.0, 300.0);
-    if let (Some(x), Some(y)) = (x, y) {
-        builder = builder.position(x, y);
-    }
-    let win = builder
-        .build()
-        .map_err(|e| format!("创建公式键盘窗口失败: {e}"))?;
-    crate::mark_tool_window(&win);
-    // 主窗一关，键盘跟着关，不留孤儿窗口漂在桌面上
-    if let Some(main) = app.get_webview_window("main") {
-        let kb = win.clone();
-        main.on_window_event(move |event| {
-            if let tauri::WindowEvent::CloseRequested { .. } = event {
-                let _ = kb.close();
+    // Fallback for unexpected config omissions: still defer creation to the main thread.
+    let app2 = app.clone();
+    app.run_on_main_thread(move || {
+        let mut builder = tauri::WebviewWindowBuilder::new(
+            &app2,
+            "math-keyboard",
+            tauri::WebviewUrl::App("index.html".into()),
+        );
+        if let Some(directory) = crate::webview_data_directory() {
+            builder = builder.data_directory(directory);
+        }
+        builder = builder
+            .title("InfoCard 公式键盘")
+            .decorations(false)
+            .transparent(false)
+            .always_on_top(true)
+            .skip_taskbar(true)
+            .resizable(true)
+            .inner_size(560.0, 300.0);
+        if let (Some(x), Some(y)) = (x, y) {
+            builder = builder.position(x, y);
+        }
+        match builder.build() {
+            Ok(win) => {
+                crate::mark_tool_window(&win);
+                let _ = win.show();
+                let _ = win.set_focus();
             }
-        });
-    }
-    Ok(())
+            Err(e) => crate::log::log(&format!("[mathkbd] fallback create failed: {e}")),
+        }
+    })
+    .map_err(|e| format!("调度公式键盘窗口创建失败: {e}"))
 }
 
-/// 关闭公式键盘窗口（公式弹窗关闭 / 键盘自带关闭按钮）
+/// 关闭公式键盘窗口（公式弹窗关闭 / 键盘自带关闭按钮）：只隐藏，保留 WebView 供复用。
 #[tauri::command]
 pub fn close_math_keyboard(app: tauri::AppHandle) {
     use tauri::Manager;
     if let Some(win) = app.get_webview_window("math-keyboard") {
-        let _ = win.close();
+        let _ = win.hide();
     }
 }
 
@@ -1588,13 +1528,7 @@ pub fn alt_paste_by_index(state: &AppState, idx: usize) -> Result<(), String> {
         .target_hwnd
         .store(target, std::sync::atomic::Ordering::SeqCst);
     match paste_entry_impl(state, id, "paste") {
-        Ok(true) => {
-            crate::log::log(&format!(
-                "[alt-paste] Alt+{} -> entry {id} 已送达 target={target}",
-                if idx == 9 { 0 } else { idx + 1 }
-            ));
-            Ok(())
-        }
+        Ok(true) => Ok(()),
         Ok(false) => {
             crate::log::log(&format!(
                 "[alt-paste] Alt+{} -> entry {id} 未送达 target={target}",
@@ -1804,7 +1738,6 @@ pub fn set_settings(
 /// 开机自启：直接写/删 HKCU Run 键（真实状态以注册表为准，不进 settings.json）
 #[tauri::command]
 pub fn set_autostart(_state: State<AppState>, enable: bool) -> Result<bool, String> {
-    crate::log::log(&format!("[autostart] set {enable}"));
     crate::autostart::set(enable)?;
     Ok(crate::autostart::is_enabled())
 }
@@ -1812,13 +1745,17 @@ pub fn set_autostart(_state: State<AppState>, enable: bool) -> Result<bool, Stri
 /// 前端诊断日志（release 下 webview console 不可见，经此落盘）
 #[tauri::command]
 pub fn log_line(msg: String) {
-    crate::log::log(&format!("[js] {msg}"));
+    // 挂载/可见信号仍用于主窗自愈，但不再写入日志文件（每个窗口每次挂载都会上报）。
     if msg.contains("App mounted label=main") {
         crate::MAIN_PAGE_LOADED.store(true, std::sync::atomic::Ordering::SeqCst);
     }
     if msg.contains("App visible label=main") {
         crate::MAIN_VISIBLE.store(true, std::sync::atomic::Ordering::SeqCst);
     }
+    if msg.starts_with("App mounted label=") || msg.starts_with("App visible label=") {
+        return;
+    }
+    crate::log::log(&format!("[js] {msg}"));
 }
 
 /// 前端业务操作日志：写入 app.log，供设置页「日志显示区」读取
@@ -1855,12 +1792,126 @@ fn parse_log_line(raw: &str) -> LogLine {
             detail = detail[end + 1..].trim_start().to_string();
         }
     }
-    let level = if action.contains("失败") || detail.contains("失败") || detail.contains("error") {
-        "error".to_string()
-    } else {
-        "info".to_string()
-    };
+    let level = classify_log_level(&action, &detail).to_string();
     LogLine { ts, level, action, detail }
+}
+
+/// 运行日志分级（2026-12-28）：
+/// - error：失败/异常/崩溃，必须能被定位；
+/// - warn：自动降级、回退、跳过、重试等「还能用但发生异常」的情况；
+/// - info：少量关键状态变化（启动、清空数据、备份导入、模型下载、索引重建、迁移等）。
+fn classify_log_level(action: &str, detail: &str) -> &'static str {
+    let hay = format!("{action} {detail}").to_lowercase();
+    let has = |keys: &[&str]| keys.iter().any(|k| hay.contains(k));
+    if has(&[
+        "失败", "错误", "异常", "不可写", "未送达", "error", "fail", "panic", "crash", "refused",
+        "not found",
+    ]) {
+        "error"
+    } else if has(&[
+        "回退", "fallback", "降级", "警告", "超时", "重试", "忽略", "无效", "跳过", "未找到",
+        "未挂载", "空白页", "没有可粘贴", "warn", "slow", "guard", "skipped", "no content",
+    ]) {
+        "warn"
+    } else {
+        "info"
+    }
+}
+
+/// 旧版本已经写进 app.log 的高频噪声（2026-12-28 之前）：读取展示时直接跳过。
+/// 只认旧版特有的文案，正常错误/警告（含 fail / 失败 / 回退等）一律保留。
+fn is_legacy_log_noise(line: &LogLine) -> bool {
+    let action = line.action.as_str();
+    let detail = line.detail.as_str();
+    // 旧版设置页「任意点击都记日志」的埋点：动作标签是中文菜单/板块名；业务标签均为 ASCII。
+    if !action.is_empty() && action.chars().any(|c| !c.is_ascii()) {
+        return true;
+    }
+    match action {
+        "app" => detail == "autostart 启动，隐藏主窗",
+        "main" => detail.starts_with("bring visible=") || detail.starts_with("bring 调用完成"),
+        "tray" => detail.starts_with("左键切换："),
+        "pin" => {
+            detail.starts_with("pool warm label=")
+                || detail.starts_with("close_all n=")
+                || detail.starts_with("清理遗留贴图 ")
+        }
+        "shot" => {
+            detail.starts_with("temp dir = ")
+                || detail == "dwm transitions disabled"
+                || detail.starts_with("warmup ms=")
+                || detail.starts_with("capture_ms=")
+                || detail.starts_with("show ")
+                || detail == "late frontend ready, re-emit prepare"
+                || detail.starts_with("pick windows=")
+                || detail.starts_with("freeze memory ")
+                || detail == "cancel"
+                || detail.starts_with("altq ")
+                || detail.starts_with("清理过期临时截图 ")
+                || (detail.starts_with("finish ")
+                    && !detail.contains("fail")
+                    && !detail.contains("error")
+                    && !detail.contains("slow"))
+        }
+        "js" => {
+            detail.starts_with("App mounted label=")
+                || detail.starts_with("App visible label=")
+                || detail == "[shot-ui] long first frame baseline set"
+                || detail.starts_with("[shot-ui] long offset=")
+                || detail.starts_with("[export] layout json blocks=")
+                || (detail.starts_with("[shot-ui] finish ")
+                    && !detail.contains("error")
+                    && !detail.contains("fail")
+                    && !detail.contains("slow")
+                    && !detail.contains("watchdog"))
+        }
+        "hotkey" => {
+            detail.starts_with("updated ")
+                || detail.starts_with("alt-paste keys updated ")
+                || detail.starts_with("alt-paste registered=")
+                || detail.starts_with("pin toggle shortcut=")
+                || detail.starts_with("enabled kind=")
+                || detail == "win shortcut win-up swallowed + released"
+                || detail == "show shortcut triggered"
+                || detail == "键盘钩子已安装"
+                || detail == "鼠标钩子已安装"
+        }
+        "hotkey-diag" => true,
+        "autostart" => detail.starts_with("set "),
+        "brand" => detail.starts_with("app icon fixed=") || detail.starts_with("shortcuts icon="),
+        "page" => true,
+        "scope" => {
+            (detail.starts_with("allow_directory")
+                && (detail.ends_with(" ok") || detail.contains(" ok (")))
+                || (detail.starts_with("is_allowed(") && detail.ends_with("= true"))
+        }
+        "repair_hashes" => detail.contains("已清扫过"),
+        "search" => detail.contains("index up-to-date"),
+        "migrate" => detail.starts_with("图片重定位 prefix="),
+        "bg" => {
+            detail.starts_with("added ")
+                || detail == "builtin wallpaper seeded"
+                || detail.starts_with("rescan added=")
+        }
+        "wm" => {
+            detail.starts_with("save text ")
+                || detail.starts_with("save image ")
+                || detail.starts_with("delete id=")
+                || detail.starts_with("rescan added=")
+        }
+        "entry" => detail.starts_with("删除条目 "),
+        "card" => detail.starts_with("删除信息卡片 "),
+        "stash" => {
+            detail.starts_with("删除资料夹条目 ") || detail.starts_with("批量删除资料夹条目 ")
+        }
+        "stash-new" => detail == "窗口已销毁，按配置重建",
+        "index" => detail == "搜索索引已重建",
+        "maint" => detail.starts_with("清理孤儿图片 "),
+        "seed" => detail.starts_with("已注入 ") || detail.starts_with("磁盘标记触发"),
+        "editor" => detail == "entry-editor 窗口不存在" || detail.starts_with("open id="),
+        "paste" => detail.starts_with("Ctrl+V 已注入"),
+        _ => false,
+    }
 }
 
 /// 读取最近 N 条操作日志（按时间倒序，含轮转文件）。
@@ -1881,23 +1932,29 @@ pub fn get_logs(limit: Option<usize>) -> Result<Vec<LogLine>, String> {
     let limit = limit.unwrap_or(300).min(1000);
     // 只保留最近 limit 条：从最新文件末尾倒着读，凑够即停，
     // 避免每次轮询把全部轮转文件（最多 8MB）整体读进内存再反转。
-    let mut lines: Vec<String> = Vec::with_capacity(limit);
+    let mut lines: Vec<LogLine> = Vec::with_capacity(limit);
     for f in files {
         if lines.len() >= limit {
             break;
         }
         if let Ok(content) = std::fs::read_to_string(&f) {
             for l in content.lines().rev() {
-                if !l.trim().is_empty() {
-                    lines.push(l.to_string());
-                    if lines.len() >= limit {
-                        break;
-                    }
+                if l.trim().is_empty() {
+                    continue;
+                }
+                let parsed = parse_log_line(l);
+                // 旧版噪声不计入展示条数：过滤后再凑满 limit，老日志多时也能看到新的有效记录。
+                if is_legacy_log_noise(&parsed) {
+                    continue;
+                }
+                lines.push(parsed);
+                if lines.len() >= limit {
+                    break;
                 }
             }
         }
     }
-    Ok(lines.into_iter().map(|l| parse_log_line(&l)).collect())
+    Ok(lines)
 }
 
 /// 清空全部日志文件（保留文件本身，截断内容）。
@@ -1933,7 +1990,6 @@ static BACKUP_CANCEL: AtomicBool = AtomicBool::new(false);
 #[tauri::command]
 pub fn cancel_backup() {
     BACKUP_CANCEL.store(true, Ordering::SeqCst);
-    crate::log::log("[backup] cancel requested");
 }
 
 fn backup_cancelled() -> bool {
@@ -2872,7 +2928,6 @@ pub fn save_card(state: State<AppState>, card: CompanyCard) -> Result<i64, Strin
 pub fn delete_card(state: State<AppState>, id: i64) -> Result<(), String> {
     let db = state.db.lock().map_err(|e| e.to_string())?;
     db.delete_card(id).map_err(|e| e.to_string())?;
-    crate::log::log(&format!("[card] 删除信息卡片 id={}", id));
     Ok(())
 }
 
@@ -3016,10 +3071,9 @@ pub fn open_entry_editor(state: State<AppState>, id: i64) -> Result<(), String> 
             // 由后端发事件保证编辑器页面（长期监听）一定收到拉取信号。
             let _ = h.emit_to("entry-editor", "editor-open", ());
         } else {
-            crate::log::log("[editor] entry-editor 窗口不存在");
+            crate::log::log("[editor] 打开失败：entry-editor 窗口不存在");
         }
     }
-    crate::log::log(&format!("[editor] open id={id}"));
     Ok(())
 }
 
@@ -3089,7 +3143,6 @@ pub fn open_stash_new(state: State<AppState>) -> Result<(), String> {
             let _ = h.emit_to("stash-new", "stash-new-open", ());
         } else {
             // 窗口被用户用 X 关掉后会被销毁，这里按配置重建，避免「新建」从此失效
-            crate::log::log("[stash-new] 窗口已销毁，按配置重建");
             if let Some(cfg) = h
                 .config()
                 .app
@@ -3146,10 +3199,9 @@ pub fn open_stash_editor(state: State<AppState>, id: i64) -> Result<(), String> 
             let _ = win.set_focus();
             let _ = h.emit_to("entry-editor", "editor-open", ());
         } else {
-            crate::log::log("[editor] entry-editor 窗口不存在");
+            crate::log::log("[editor] 打开失败：entry-editor 窗口不存在");
         }
     }
-    crate::log::log(&format!("[editor] open stash id={id}"));
     Ok(())
 }
 
@@ -3184,9 +3236,6 @@ pub fn reset_test_history(state: &AppState) -> Result<i64, String> {
         let seeded = db.kv_get("demo_seeded_v1").ok().flatten().is_some();
         let total = db.total_count().unwrap_or(0);
         if !forced && (seeded || total > 0) {
-            crate::log::log(&format!(
-                "[seed] 跳过：seeded={seeded}, total={total}"
-            ));
             return Ok(0);
         }
     }
@@ -3276,9 +3325,7 @@ pub fn reset_test_history(state: &AppState) -> Result<i64, String> {
     notify_clipboard(&state);
     if forced {
         let _ = std::fs::remove_file(&marker);
-        crate::log::log("[seed] 磁盘标记触发：已注入示例（未清空历史）");
     }
-    crate::log::log(&format!("[seed] 已注入 {count} 条各类型测试历史"));
     Ok(count)
 }
 
@@ -3441,7 +3488,6 @@ pub fn rebuild_search_index(state: State<AppState>) -> Result<(), String> {
         .force_rebuild_from_db(&db)
         .map_err(|e| e.to_string())?;
     state.search.commit().map_err(|e| e.to_string())?;
-    crate::log::log("[index] 搜索索引已重建");
     Ok(())
 }
 
@@ -3648,7 +3694,6 @@ pub fn save_text_watermark(app: tauri::AppHandle, name: String, text: String) ->
     list.push(asset.clone());
     wm_save(&list)?;
     let _ = app.emit("wm-changed", ());
-    crate::log::log(&format!("[wm] save text id={} name={}", asset.id, name));
     Ok(asset)
 }
 
@@ -3707,7 +3752,6 @@ pub fn save_image_watermark(app: tauri::AppHandle, name: String, data_url: Strin
     list.push(asset.clone());
     wm_save(&list)?;
     let _ = app.emit("wm-changed", ());
-    crate::log::log(&format!("[wm] save image id={} name={}", asset.id, name));
     Ok(asset)
 }
 
@@ -3751,7 +3795,6 @@ pub fn delete_watermark(app: tauri::AppHandle, id: String) -> Result<(), String>
     list.retain(|a| a.id != id);
     wm_save(&list)?;
     let _ = app.emit("wm-changed", ());
-    crate::log::log(&format!("[wm] delete id={id}"));
     Ok(())
 }
 
@@ -3821,7 +3864,7 @@ fn dir_mtime_ms(p: &std::path::Path) -> i64 {
 pub fn open_watermark_dir() -> Result<(), String> {
     let dir = wm_dir();
     let _ = std::fs::create_dir_all(&dir);
-    crate::clipboard::open_external(dir.to_string_lossy().as_ref())
+    open_path_reliable(&dir)
 }
 
 /// 打开背景图目录（用户可直接往里放图片）
@@ -3830,7 +3873,7 @@ pub fn open_background_dir() -> Result<(), String> {
     bg_migrate_legacy();
     let dir = bg_gallery_dir();
     let _ = std::fs::create_dir_all(&dir);
-    crate::clipboard::open_external(dir.to_string_lossy().as_ref())
+    open_path_reliable(&dir)
 }
 
 /// 扫描水印目录：新文件入索引、失联的图片条目移除。文字水印不受影响。
@@ -3932,10 +3975,6 @@ pub fn rescan_watermarks(app: tauri::AppHandle) -> Result<RescanReport, String> 
             let _ = crate::settings::update(|s| s.default_watermark_id = String::new());
         }
         let _ = app.emit("wm-changed", ());
-        crate::log::log(&format!(
-            "[wm] rescan added={} removed={} skipped={}",
-            report.added, report.removed, report.skipped.len()
-        ));
     }
     Ok(report)
 }
@@ -4022,10 +4061,6 @@ pub fn rescan_backgrounds(app: tauri::AppHandle) -> Result<RescanReport, String>
                 }));
             }
         }
-        crate::log::log(&format!(
-            "[bg] rescan added={} removed={} skipped={}",
-            report.added, report.removed, report.skipped.len()
-        ));
     }
     Ok(report)
 }
@@ -4114,6 +4149,8 @@ fn update_shortcut_icons(_app: tauri::AppHandle, key: &str, shortcut_bytes: &'st
         }
     }
     let _ = std::fs::write(&marker, &tag);
+    // 只有图标内容变化（或用户手动修复）才会走到这里；缓存命中已在上方提前返回，不再刷日志。
+    crate::log::log(&format!("[brand] icon updated tag={tag} force={force}"));
 
     let script_path = brand_dir.join("update-shortcuts.ps1");
     if let Err(e) = std::fs::write(&script_path, SHORTCUT_PS) {
@@ -4145,10 +4182,16 @@ fn update_shortcut_icons(_app: tauri::AppHandle, key: &str, shortcut_bytes: &'st
         {
             Ok(out) => {
                 let changed = String::from_utf8_lossy(&out.stdout).trim().to_string();
-                crate::log::log(&format!(
-                    "[brand] shortcuts icon={tag} changed={changed} status={}",
-                    out.status
-                ));
+                if !out.status.success() {
+                    crate::log::log(&format!(
+                        "[brand] 快捷方式图标更新失败 status={} changed={changed}",
+                        out.status
+                    ));
+                } else if changed != "0" && !changed.is_empty() {
+                    crate::log::log(&format!(
+                        "[brand] 快捷方式图标已更新 changed={changed}"
+                    ));
+                }
             }
             Err(e) => crate::log::log(&format!("[brand] shortcuts update failed: {e}")),
         }
@@ -4178,16 +4221,11 @@ pub fn set_app_icon(
     let shortcut_bytes: &'static [u8] = include_bytes!("../icons/icon.ico");
 
     let image = tauri::image::Image::from_bytes(icon_bytes).map_err(|e| e.to_string())?;
-    let mut count = 0usize;
     for (_label, win) in app.webview_windows() {
-        if win.set_icon(image.clone()).is_ok() {
-            count += 1;
-        }
+        let _ = win.set_icon(image.clone());
     }
     if let Some(tray) = app.tray_by_id("main-tray") {
-        if tray.set_icon(Some(image.clone())).is_ok() {
-            count += 1;
-        }
+        let _ = tray.set_icon(Some(image.clone()));
     }
 
     let already = !force
@@ -4196,7 +4234,6 @@ pub fn set_app_icon(
             .map(|g| g.as_deref() == Some(KEY))
             .unwrap_or(false);
     if already {
-        crate::log::log(&format!("[brand] app icon fixed=ic-v2 targets={count} (cached)"));
         return Ok(());
     }
     if let Ok(mut guard) = BRAND_APPLIED.lock() {
@@ -4208,8 +4245,6 @@ pub fn set_app_icon(
     std::thread::spawn(move || {
         update_shortcut_icons(app2, KEY, shortcut_bytes, force);
     });
-
-    crate::log::log(&format!("[brand] app icon fixed=ic-v2 targets={count}"));
     Ok(())
 }
 
@@ -4294,9 +4329,15 @@ pub fn show_toast(app: tauri::AppHandle, message: String, kind: Option<String>) 
     let k = kind.unwrap_or_else(|| "info".into());
     let _ = app.emit_to("toast", "toast-message", (message, k, bg));
 
+    static TOAST_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let seq = TOAST_SEQ.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
     let app_hide = app.clone();
     std::thread::spawn(move || {
         std::thread::sleep(std::time::Duration::from_millis(2200));
+        // 若期间又弹出了新提示，放弃本次隐藏，避免旧定时器提前关掉新提示
+        if TOAST_SEQ.load(std::sync::atomic::Ordering::SeqCst) != seq {
+            return;
+        }
         if let Some(t) = app_hide.get_webview_window("toast") {
             let _ = t.hide();
         }
@@ -4342,11 +4383,37 @@ const PIN_READABLE_MAX_UPSCALE: f64 = 5.0;
 /// 避免长条图按高度放大后宽度冲出屏幕（用户后续可自行拖动调节大小）。
 const PIN_DEFAULT_MAX_RATIO: f64 = 0.25;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PinKind {
+    Image,
+    Note,
+}
+
 struct PinData {
+    kind: PinKind,
     /// 当前显示图（标注保存后直接替换为本图标注版，单图模型，不再保留原图切换）
     path: std::path::PathBuf,
     /// 是否为本次运行生成、可由本进程删除的临时文件
     owned: bool,
+    /// 文字贴图（Note）的来源剪贴板条目 id；原条目被删后为 None（独立副本）
+    entry_id: Option<i64>,
+    /// 文字贴图（Note）的当前文本
+    text: Option<String>,
+}
+
+impl PinData {
+    fn image(path: std::path::PathBuf, owned: bool) -> Self {
+        Self { kind: PinKind::Image, path, owned, entry_id: None, text: None }
+    }
+    fn note(entry_id: Option<i64>, text: String) -> Self {
+        Self {
+            kind: PinKind::Note,
+            path: std::path::PathBuf::new(),
+            owned: false,
+            entry_id,
+            text: Some(text),
+        }
+    }
 }
 
 fn pin_dir() -> std::path::PathBuf {
@@ -4442,7 +4509,6 @@ pub fn refill_pin_pool(app: &tauri::AppHandle, target: usize) {
         match build_pin_webview(app, &label) {
             Ok(win) => {
                 crate::mark_tool_window(&win);
-                crate::log::log(&format!("[pin] pool warm label={label}"));
             }
             Err(e) => {
                 crate::log::log(&format!("[pin] pool warm failed label={label} err={e}"));
@@ -4513,10 +4579,11 @@ fn pin_window(app: &tauri::AppHandle, label: &str) -> Result<tauri::WebviewWindo
 
 fn pin_path_of(label: &str) -> Result<std::path::PathBuf, String> {
     let store = pin_store().lock().map_err(|e| e.to_string())?;
-    store
-        .get(label)
-        .map(|d| d.path.clone())
-        .ok_or_else(|| format!("贴图不存在: {label}"))
+    let d = store.get(label).ok_or_else(|| format!("贴图不存在: {label}"))?;
+    if d.kind != PinKind::Image {
+        return Err("文字贴图没有图片文件".into());
+    }
+    Ok(d.path.clone())
 }
 
 /// 把 data URL / 绝对路径落成磁盘 PNG 文件。
@@ -4583,6 +4650,12 @@ pub struct PinInfo {
     pub path: String,
     /// CSS 阴影留白（逻辑像素），前端据此定位图像区域
     pub pad: f64,
+    /// "image" = 图片贴图；"note" = 可点击可编辑的文字贴图（迷你编辑器）
+    pub kind: String,
+    /// 文字贴图当前文本（图片贴图为 None）
+    pub text: Option<String>,
+    /// 文字贴图来源的剪贴板条目 id（原条目被删后为 None）
+    pub entry_id: Option<i64>,
 }
 
 #[derive(serde::Serialize)]
@@ -4726,7 +4799,7 @@ pub async fn show_pin(
     };
     let is_pool = label.starts_with(PIN_POOL_PREFIX);
     if let Ok(mut store) = pin_store().lock() {
-        store.insert(label.clone(), PinData { path: path.clone(), owned });
+        store.insert(label.clone(), PinData::image(path.clone(), owned));
     }
     let (win, reused_static) = if let Some(win) = reuse_static {
         (win, true)
@@ -4768,12 +4841,168 @@ pub async fn show_pin(
         let _ = app.emit_to(&label, "pin-attached", ());
     }
     // 不再后台补池：预热会抢主线程并拖慢下一次截图；贴图窗口本身保持复用。
-    crate::log::log(&format!(
-        "[pin] show label={label} reuse_static={reused_static} pool={is_pool} img={img_w}x{img_h} disp={disp_w:.0}x{disp_h:.0} pos=({px:.0},{py:.0}) scale={scale}"
-    ));
     // 池窗口被用掉一个：后台延迟补回，保证下一张贴图仍命中预热窗口
     schedule_delayed_refill(&app, 1200);
     Ok(label)
+}
+
+/// 把短文本贴到桌面：创建独立的透明置顶小窗，页面里渲染「无窗口迷你编辑器」（kind=note）。
+/// 不生成图片、不走图片标注；窗口 label 用 `pin-note-<n>`，与图片贴图共用同一套 pin 存储 /
+/// 隐藏显示 / 关闭所有 / 右键菜单机制。
+#[tauri::command]
+pub async fn show_note_pin(
+    app: tauri::AppHandle,
+    entry_id: Option<i64>,
+    text: String,
+) -> Result<String, String> {
+    if text.trim().is_empty() {
+        return Err("没有可贴出的内容".into());
+    }
+    if pins_hidden() {
+        show_all_pins(app.clone());
+    }
+    let monitor = app.primary_monitor().ok().flatten();
+    let scale = monitor
+        .as_ref()
+        .map(|m| m.scale_factor())
+        .filter(|s| *s > 0.0)
+        .unwrap_or(1.0);
+    let (wx, wy, ww, wh) = monitor
+        .as_ref()
+        .map(|m| {
+            let wa = m.work_area();
+            (
+                wa.position.x as f64,
+                wa.position.y as f64,
+                wa.size.width as f64,
+                wa.size.height as f64,
+            )
+        })
+        .unwrap_or((0.0, 0.0, 1920.0, 1080.0));
+    let w_css = 320.0_f64;
+    let h_css = 132.0_f64;
+    let win_w = (w_css * scale).round().max(16.0);
+    let win_h = (h_css * scale).round().max(16.0);
+    // 多张文字贴图稍微错开，避免完全重叠
+    let note_count = pin_store()
+        .lock()
+        .map(|s| s.values().filter(|d| d.kind == PinKind::Note).count())
+        .unwrap_or(0) as f64;
+    let step = (note_count % 6.0) * 24.0 * scale;
+    let px = wx + ((ww - win_w) / 2.0).max(0.0) + step;
+    let py = wy + ((wh - win_h) / 2.0).max(0.0) + step;
+    let label = format!(
+        "pin-note-{}",
+        PIN_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    );
+    if let Ok(mut store) = pin_store().lock() {
+        store.insert(label.clone(), PinData::note(entry_id, text));
+    }
+    let win = match build_pin_webview(&app, &label) {
+        Ok(w) => w,
+        Err(e) => {
+            if let Ok(mut store) = pin_store().lock() {
+                store.remove(&label);
+            }
+            return Err(e);
+        }
+    };
+    crate::mark_tool_window(&win);
+    let _ = win.set_size(tauri::PhysicalSize::new(win_w as u32, win_h as u32));
+    let _ = win.set_position(tauri::PhysicalPosition::new(px.round() as i32, py.round() as i32));
+    let _ = app.emit_to(&label, "pin-attached", ());
+    Ok(label)
+}
+
+/// 文字贴图编辑保存：更新 pin_store 的文本；若来源剪贴板条目仍存在，则同步回写该条目
+/// （复用编辑器保存链路：重新分类、hash、搜索索引、通知列表刷新）。返回更新后的条目 id；
+/// 原条目已被删除时返回 None（贴图降级为独立副本，仍可编辑但不再回写）。
+#[tauri::command]
+pub fn save_pin_note(
+    state: State<AppState>,
+    label: String,
+    text: String,
+) -> Result<Option<i64>, String> {
+    let (kind, entry_id) = {
+        let store = pin_store().lock().map_err(|e| e.to_string())?;
+        let d = store.get(&label).ok_or_else(|| format!("贴图不存在: {label}"))?;
+        (d.kind, d.entry_id)
+    };
+    if kind != PinKind::Note {
+        return Err("不是文字贴图".into());
+    }
+    let mut new_id = entry_id;
+    if let Some(id) = entry_id {
+        let exists = {
+            let db = state.db.lock().map_err(|e| e.to_string())?;
+            db.entry(id).map_err(|e| e.to_string())?.is_some()
+        };
+        if exists {
+            let saved = save_entry_text(state, id, text.clone(), None, None)?;
+            new_id = Some(saved);
+        } else {
+            new_id = None;
+        }
+    }
+    {
+        let mut store = pin_store().lock().map_err(|e| e.to_string())?;
+        if let Some(d) = store.get_mut(&label) {
+            if d.kind == PinKind::Note {
+                d.text = Some(text);
+                d.entry_id = new_id;
+            }
+        }
+    }
+    Ok(new_id)
+}
+
+/// 复制文字贴图的文本到系统剪贴板。
+#[tauri::command]
+pub fn copy_pin_text(label: String) -> Result<bool, String> {
+    let text = {
+        let store = pin_store().lock().map_err(|e| e.to_string())?;
+        let d = store.get(&label).ok_or_else(|| format!("贴图不存在: {label}"))?;
+        if d.kind != PinKind::Note {
+            return Err("不是文字贴图".into());
+        }
+        d.text.clone().unwrap_or_default()
+    };
+    Ok(crate::clipboard::write_text_to_clipboard(&text))
+}
+
+/// 保存前端渲染好的导出 PNG（如短文本带水印图片）到「图片\InfoCard」，返回完整路径。
+#[tauri::command]
+pub fn save_export_png(data: String) -> Result<String, String> {
+    use base64::Engine as _;
+    if data.len() > 64 * 1024 * 1024 {
+        return Err("导出图片过大（>64MB）".into());
+    }
+    let b64 = data
+        .split_once(',')
+        .map(|(_, body)| body)
+        .ok_or("无效的图片数据")?;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(b64.trim())
+        .map_err(|e| format!("导出图片解码失败: {e}"))?;
+    if bytes.is_empty() {
+        return Err("导出图片为空".into());
+    }
+    let stem = format!("InfoCard_{}", chrono::Local::now().format("%Y%m%d_%H%M%S"));
+    // 2026-12-28：默认保存到安装目录\exports\（不可写时回退数据目录\exports\）；
+    // 不再写「图片\InfoCard」。真实目录由 export_dir_resolved 统一解析。
+    let dir = export_dir_resolved();
+    std::fs::create_dir_all(&dir).map_err(|e| format!("创建导出目录失败: {e}"))?;
+    let mut dst = dir.join(format!("{stem}.png"));
+    let mut n = 1;
+    while dst.exists() {
+        dst = dir.join(format!("{stem}_{n}.png"));
+        n += 1;
+        if n > 999 {
+            return Err("保存文件名冲突过多".into());
+        }
+    }
+    std::fs::write(&dst, &bytes).map_err(|e| format!("保存图片失败: {e}"))?;
+    Ok(dst.to_string_lossy().into_owned())
 }
 
 /// PinPage 挂载/图片就绪后调用：显示窗口（保持不抢焦点）并强制重绘一帧。
@@ -4789,7 +5018,6 @@ pub fn pin_ready(app: tauri::AppHandle, label: String) -> Result<(), String> {
     let _ = win.show();
     let _ = win.set_always_on_top(true);
     crate::nudge_repaint(&win);
-    crate::log::log(&format!("[pin] ready label={label}"));
     Ok(())
 }
 
@@ -4797,10 +5025,14 @@ pub fn pin_ready(app: tauri::AppHandle, label: String) -> Result<(), String> {
 pub fn get_pin_info(label: String) -> Result<PinInfo, String> {
     let store = pin_store().lock().map_err(|e| e.to_string())?;
     let d = store.get(&label).ok_or_else(|| format!("贴图不存在: {label}"))?;
+    let is_note = d.kind == PinKind::Note;
     Ok(PinInfo {
         label,
-        path: d.path.to_string_lossy().into_owned(),
-        pad: PIN_PAD_LOGICAL,
+        path: if is_note { String::new() } else { d.path.to_string_lossy().into_owned() },
+        pad: if is_note { 0.0 } else { PIN_PAD_LOGICAL },
+        kind: if is_note { "note".to_string() } else { "image".to_string() },
+        text: d.text.clone(),
+        entry_id: d.entry_id,
     })
 }
 
@@ -4838,6 +5070,9 @@ pub fn set_pin_annotation(
         let d = store
             .get_mut(&label)
             .ok_or_else(|| format!("贴图不存在: {label}"))?;
+        if d.kind != PinKind::Image {
+            return Err("文字贴图不支持标注/水印".into());
+        }
         // 单图模型：标注图直接替换当前图。旧图若是本进程生成的临时文件则删除；
         // 历史导入图（owned=false）不删用户原文件。标注产物落在 pin_dir，归本进程管理。
         if d.owned {
@@ -4846,7 +5081,6 @@ pub fn set_pin_annotation(
         d.path = path;
         d.owned = true;
     }
-    crate::log::log(&format!("[pin] annotate label={label} bytes={}", bytes.len()));
     // 唤醒页面读取新的展示路径（贴图窗口不重建）
     let _ = app.emit_to(&label, "pin-attached", ());
     get_pin_info(label)
@@ -4971,7 +5205,6 @@ pub fn close_pin(app: tauri::AppHandle, label: String) -> Result<(), String> {
     }
     // R4：截图会话期间才补池；非常驻（会话结束由 shot 收尾统一销毁）
     schedule_pin_pool_refill(&app);
-    crate::log::log(&format!("[pin] close label={label}"));
     Ok(())
 }
 
@@ -4997,7 +5230,6 @@ pub fn hide_all_pins(app: tauri::AppHandle) {
         }
     }
     PINS_HIDDEN.store(true, std::sync::atomic::Ordering::SeqCst);
-    crate::log::log(&format!("[pin] hide_all n={n}"));
 }
 
 /// 显示所有贴图：按隐藏前的位置/尺寸原样回来（不抢焦点、保持置顶）。
@@ -5020,7 +5252,6 @@ pub fn show_all_pins(app: tauri::AppHandle) {
         n += 1;
     }
     PINS_HIDDEN.store(false, std::sync::atomic::Ordering::SeqCst);
-    crate::log::log(&format!("[pin] show_all n={n}"));
 }
 
 /// Ctrl+O 的落点：有隐藏的就显示，否则全部隐藏。返回切换后是否处于隐藏状态。
@@ -5029,7 +5260,6 @@ pub fn toggle_all_pins(app: tauri::AppHandle) -> Result<bool, String> {
     // 一张贴图都没有时不做任何事：否则会平白把「隐藏」状态翻一次，之后再贴图反而被吞
     let count = pin_store().lock().map(|s| s.len()).unwrap_or(0);
     if count == 0 {
-        crate::log::log("[pin] toggle ignored: no pins");
         return Ok(false);
     }
     if pins_hidden() {
@@ -5063,7 +5293,6 @@ pub fn close_all_pins(app: tauri::AppHandle) {
             }
         }
     }
-    crate::log::log(&format!("[pin] close_all n={}", labels.len()));
     PINS_HIDDEN.store(false, std::sync::atomic::Ordering::SeqCst);
     // 会话内补池（非常驻）；会话已结束时 schedule 内部会直接跳过
     schedule_pin_pool_refill(&app);
@@ -5099,7 +5328,6 @@ pub fn save_pin_image(label: String) -> Result<String, String> {
         }
     }
     std::fs::copy(&src, &dst).map_err(|e| format!("保存贴图失败: {e}"))?;
-    crate::log::log(&format!("[pin] saved {}", dst.display()));
     Ok(dst.to_string_lossy().into_owned())
 }
 
@@ -5132,6 +5360,8 @@ pub fn open_pin_menu(app: tauri::AppHandle, label: String, x: f64, y: f64) -> Re
     let win = app
         .get_webview_window("pin-menu")
         .ok_or_else(|| "右键菜单窗口不存在".to_string())?;
+    // 每次打开先隐藏：前端已按内容自适应过尺寸，隐藏态下定位不会留下旧位置的透明区。
+    let _ = win.hide();
     let size = win.outer_size().map_err(|e| e.to_string())?;
     let monitor = app
         .monitor_from_point(x, y)
@@ -5167,7 +5397,6 @@ pub fn open_pin_menu(app: tauri::AppHandle, label: String, x: f64, y: f64) -> Re
     let _ = win.set_focus();
     // 3) emit 仅作前端 info 快速刷新，不再是 label 的唯一来源。
     let _ = app.emit_to("pin-menu", "pin-menu-open", &label);
-    crate::log::log(&format!("[pin-menu] open target={label} at ({px:.0},{py:.0})"));
     Ok(())
 }
 
@@ -5188,7 +5417,6 @@ pub fn pin_menu_action(
         .ok_or_else(|| "菜单目标已失效".to_string())?;
     let _ = pin_window(&app, &target)?;
     let payload = serde_json::json!({ "action": action, "tool": tool, "value": value });
-    crate::log::log(&format!("[pin-menu] dispatch action={action} -> {target}"));
     app.emit_to(&target, "pin-menu-action", payload)
         .map_err(|e| e.to_string())?;
     Ok(())
@@ -5216,7 +5444,6 @@ pub fn pin_cleanup_stale() {
         return;
     };
     let now = std::time::SystemTime::now();
-    let mut removed = 0usize;
     for entry in entries.flatten() {
         let p = entry.path();
         if !p.is_file() {
@@ -5233,12 +5460,9 @@ pub fn pin_cleanup_stale() {
             .and_then(|t| now.duration_since(t).ok())
             .map(|d| d.as_secs() > 24 * 3600)
             .unwrap_or(true);
-        if stale && std::fs::remove_file(&p).is_ok() {
-            removed += 1;
+        if stale {
+            let _ = std::fs::remove_file(&p);
         }
-    }
-    if removed > 0 {
-        crate::log::log(&format!("[pin] 清理遗留贴图 {removed} 个"));
     }
 }
 
@@ -5448,7 +5672,6 @@ pub fn stash_delete(state: State<AppState>, id: i64) -> Result<(), String> {
         stash_cleanup_paths(&image_path, &files_json);
     }
     db.stash_delete(id).map_err(|e| e.to_string())?;
-    crate::log::log(&format!("[stash] 删除资料夹条目 id={}", id));
     Ok(())
 }
 
@@ -5558,7 +5781,6 @@ pub fn stash_delete_many(state: State<AppState>, ids: Vec<i64>) -> Result<i64, S
         }
         db.stash_delete_many(&ids).map_err(|e| e.to_string())?;
     }
-    crate::log::log(&format!("[stash] 批量删除资料夹条目 {} 条", ids.len()));
     Ok(ids.len() as i64)
 }
 
@@ -5779,5 +6001,46 @@ mod seed_tests {
         assert_eq!(idx.items.len(), 2, "内置图追加在用户已有图之后");
         assert_eq!(idx.selected_id, "bg_old", "不能改动用户已选的背景");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn log_levels_classify_error_warn_and_info() {
+        assert_eq!(classify_log_level("shot", "finish fail: boom"), "error");
+        assert_eq!(classify_log_level("app", "main 自愈失败：仍未挂载"), "error");
+        assert_eq!(classify_log_level("hotkey", "贴图快捷键无效，回退默认: bad"), "warn");
+        assert_eq!(classify_log_level("shot-ui", "finish slow copy total=2600"), "warn");
+        assert_eq!(classify_log_level("app", "启动 version=2.1.0 root=C:\\InfoCard\\data"), "info");
+        assert_eq!(classify_log_level("clear_all", "已清空全部：条目 + 搜索索引"), "info");
+    }
+
+    #[test]
+    fn legacy_log_noise_is_filtered_but_real_errors_survive() {
+        let noise = [
+            "[2026-12-28 11:49:51.539] [导航] 水印资源",
+            "[2026-12-28 11:50:06.289] [js] [shot-ui] finish copy bitmap=14 draw=14 encode=49 api=355 total=356",
+            "[2026-12-28 11:57:05.519] [brand] app icon fixed=ic-v2 targets=11",
+            "[2026-12-27 12:06:36.022] [page] label=main event=Started url=http://tauri.localhost/",
+            "[2026-12-27 12:06:44.056] [hotkey] alt-paste registered=false fullscreen=true rev=1",
+            "[2026-12-27 12:06:36.992] [js] App mounted label=shot",
+            "[2026-12-27 12:06:36.374] [pin] pool warm label=pin-pool-1",
+            "[2026-12-28 11:50:31.946] [js] [shot-ui] finish error: boom (draw=1)",
+        ];
+        for raw in &noise[..7] {
+            assert!(is_legacy_log_noise(&parse_log_line(raw)), "应过滤旧噪声: {raw}");
+        }
+        assert!(!is_legacy_log_noise(&parse_log_line(noise[7])), "真正的失败日志必须保留");
+
+        let keep = [
+            "[2026-12-28 12:06:20.344] [app] 启动 version=2.1.0 root=C:\\InfoCard\\data",
+            "[2026-12-28 12:06:24.794] [app] main 停在空白页，导航到 devUrl（仅这一次）",
+            "[2026-12-28 12:00:00.000] [shot] finish fail: boom total_ms=12",
+            "[2026-12-28 12:00:00.000] [hotkey] 贴图快捷键无效，回退默认: bad",
+            "[2026-12-28 12:00:00.000] [brand] icon updated tag=abc force=false",
+            "[2026-12-28 12:00:00.000] [clear_all] 已清空全部：条目 + 搜索索引",
+            "[2026-12-28 12:00:00.000] [js] [shot-ui] finish slow copy total=2600",
+        ];
+        for raw in &keep {
+            assert!(!is_legacy_log_noise(&parse_log_line(raw)), "有效日志不能被误过滤: {raw}");
+        }
     }
 }

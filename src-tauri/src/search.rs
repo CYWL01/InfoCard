@@ -521,9 +521,6 @@ impl SearchIndex {
         if index_count > db_count && self.commit().is_ok() {
             if let Some(n) = self.index_doc_count() {
                 if n as i64 == db_count {
-                    crate::log::log(&format!(
-                        "[search] index 暂存删除已提交，docs={db_count}，跳过全量重建"
-                    ));
                     return false;
                 }
             }
@@ -540,10 +537,6 @@ impl SearchIndex {
     /// 需要**强制**重建（用户手动点“重建索引”）时用 [`Self::force_rebuild_from_db`]。
     pub fn rebuild_from_db(&self, db: &Db) -> Result<(), Box<dyn std::error::Error>> {
         if !self.needs_rebuild(db) {
-            crate::log::log(&format!(
-                "[search] index up-to-date version={INDEX_VERSION} docs={}，跳过全量重建",
-                self.index_doc_count().unwrap_or(0)
-            ));
             return Ok(());
         }
         self.rebuild_inner(db)

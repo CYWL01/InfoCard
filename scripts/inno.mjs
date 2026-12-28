@@ -7,6 +7,7 @@
  * 用法：
  *   npm run installer                 # 完整版（含翻译模型，约 2.6 GB）
  *   npm run installer -- --lite       # 轻量版（只含 OCR + 运行时 + GPU 运行时，约 1.1 GB）
+ *   npm run installer -- --minimal    # 极简版（仅本体 + 使用说明，不含任何模型与运行时）
  *   npm run installer -- --out "D:\x"
  */
 import { spawnSync } from "node:child_process";
@@ -32,7 +33,17 @@ const offline = argv.includes("--offline");
 const allowNoModels = argv.includes("--allow-missing-models");
 // 轻量版：不带翻译模型（GitHub Release 单文件 2 GiB 上限）
 const lite = argv.includes("--lite");
-const OUT_NAME = lite ? `InfoCard_${APP_VER}_x64_setup_lite.exe` : `InfoCard_${APP_VER}_x64_setup.exe`;
+// 极简版：不带 OCR / 翻译模型、不带 llama.cpp 与 GPU 运行时；即使 resources 里有模型也不打进包
+const minimal = argv.includes("--minimal");
+if (minimal && lite) {
+  console.error("\x1b[31m[installer] 失败：--minimal 与 --lite 不能同时使用（极简版已不含任何模型）\x1b[0m");
+  process.exit(1);
+}
+const OUT_NAME = minimal
+  ? `InfoCard_${APP_VER}_x64_setup_minimal.exe`
+  : lite
+    ? `InfoCard_${APP_VER}_x64_setup_lite.exe`
+    : `InfoCard_${APP_VER}_x64_setup.exe`;
 
 const log = (m) => console.log(`\x1b[36m[installer]\x1b[0m ${m}`);
 const fail = (m) => {
@@ -42,6 +53,10 @@ const fail = (m) => {
 
 /** 打包前核对模型与运行时：缺了明确报错，而不是静默出个残包 */
 function checkModels() {
+  if (minimal) {
+    log("极简版不打包模型与运行时，跳过模型核对。");
+    return;
+  }
   const res = path.join(root, "src-tauri", "resources");
   const need = [
     ["OCR 主权重", path.join(res, "vlm", "models", "Xiaomi-OCR-0.Q4_K_M.gguf"), "504.8 MB"],
@@ -106,10 +121,14 @@ const b = spawnSync(
 );
 if (b.status !== 0) fail(`tauri build 退出码 ${b.status}`);
 
-log(`Inno Setup 打包${lite ? "（轻量版）" : ""}…`);
+log(`Inno Setup 打包${minimal ? "（极简版）" : lite ? "（轻量版）" : ""}…`);
 const s = spawnSync(
   iscc,
-  [...(lite ? ["/DLITE=1"] : []), `/DAppVer=${APP_VER}`, path.join(root, "installer", "infocard.iss")],
+  [
+    ...(minimal ? ["/DMinimal=1"] : lite ? ["/DLITE=1"] : []),
+    `/DAppVer=${APP_VER}`,
+    path.join(root, "installer", "infocard.iss"),
+  ],
   {
     cwd: path.join(root, "installer"),
     stdio: "inherit",

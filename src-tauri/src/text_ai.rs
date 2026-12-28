@@ -114,7 +114,7 @@ pub(crate) fn server_bin(app: &tauri::AppHandle) -> Result<PathBuf, String> {
             return Ok(b);
         }
     }
-    Err("未找到本地推理运行时（llama-server），请安装完整版 InfoCard".to_string())
+    Err("未找到本地推理运行时（llama-server）：请在「设置 → 模型 → 下载与管理模型」下载默认 OCR 包，或安装轻量版 / 完整版 InfoCard（也可把 vlm.zip 解压到安装目录）".to_string())
 }
 
 /// 就绪探活：TCP 通了不代表模型加载完，必须问 /health 拿到 status=ok。
@@ -226,10 +226,6 @@ fn ensure_server(app: &tauri::AppHandle, model: &Path) -> Result<(), String> {
     for plan in &plans {
         match spawn_and_wait(&bin, model, threads, &plan.args) {
             Ok(()) => {
-                crate::log::log(&format!(
-                    "[text-ai] started with plan={} backend={} hybrid={} threads={}",
-                    plan.label, plan.backend, plan.hybrid, threads
-                ));
                 return Ok(());
             }
             Err(e) => {
@@ -409,7 +405,7 @@ pub async fn text_ai_structurize(app: tauri::AppHandle, text: String) -> Result<
     }
     let settings = crate::settings::load();
     let model = model_path(&app, &settings).ok_or_else(|| {
-        "没有可用的智能整理模型：请重新安装完整版 InfoCard，或在「设置 → 模型」里下载 / 指定一个 GGUF 模型".to_string()
+        "没有可用的智能整理模型：请在「设置 → 模型 → 下载与管理模型」下载默认 2B 或其他档位模型（也可以导入本地 GGUF）；或安装轻量版 / 完整版 InfoCard".to_string()
     })?;
 
     let result = (|| -> Result<String, String> {
@@ -820,10 +816,6 @@ fn translate_chunk(chunk: &str, target_zh: bool, depth: usize) -> Outcome {
 
         // 1) 被截断：二分重译，绝不交付半截译文
         if reply.finish == "length" {
-            crate::log::log(&format!(
-                "[text-ai] chunk truncated at {} tokens, split & retry",
-                reply.tokens
-            ));
             if depth < 2 {
                 if let Some((a, b)) = split_in_half(chunk) {
                     let ra = translate_chunk(&a, target_zh, depth + 1);
@@ -876,10 +868,8 @@ fn translate_chunk(chunk: &str, target_zh: bool, depth: usize) -> Outcome {
             last_note = "译文语言与目标语言不符".to_string();
             continue;
         }
-        if !numbers_preserved(chunk, &out) {
-            // 数字丢失只降级不判失败：多了千分位、小数舍入都可能触发
-            crate::log::log("[text-ai] numbers mismatch in chunk, keep translation but log");
-        }
+        // 数字丢失只降级不判失败：多了千分位、小数舍入都可能触发，不再写日志。
+        let _ = numbers_preserved(chunk, &out);
         return Outcome::Ok(out);
     }
     Outcome::Failed(last_note)
@@ -1632,9 +1622,7 @@ pub fn translate_prewarm(app: tauri::AppHandle) {
     }
     std::thread::spawn(move || {
         // 预热不抢翻译闸门：真有人在翻译时，ensure_server 里的健康检查会直接返回
-        if let Err(e) = ensure_server(&app, &model) {
-            crate::log::log(&format!("[text-ai] prewarm skipped: {e}"));
-        }
+        let _ = ensure_server(&app, &model);
     });
 }
 

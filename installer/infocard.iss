@@ -1,14 +1,16 @@
 ; InfoCard 安装包（Inno Setup）
 ;
-; 两种形态：
+; 三种形态：
 ;   完整版：内置 OCR 模型 + 运行时（CPU/Vulkan/CUDA）+ 翻译模型（约 2.6 GB，超出 GitHub Release 单文件 2 GiB 上限）
 ;   轻量版（/DLite=1）：只内置 OCR 模型 + 运行时（CPU/Vulkan/CUDA）（约 1.1 GB），翻译模型由用户后补
+;   极简版（/DMinimal=1）：仅本体 + 使用说明，不含任何模型与推理运行时（约几十 MB）；
+;               OCR / 翻译模型由用户在「设置 → 模型 → 下载与管理模型」补齐，或手动放 vlm.zip / textai.zip
 ;
 ; 构建：
 ;   1) node node_modules\@tauri-apps\cli\tauri.js build --no-bundle
-;   2) ISCC.exe /DLite=1 /DAppVer=2.1.0 installer\infocard.iss
+;   2) ISCC.exe /DMinimal=1 /DAppVer=2.1.0 installer\infocard.iss
 ; 版本号由 scripts/inno.mjs 从 package.json 读出后以 /DAppVer 传入，这里只是兜底默认值。
-; 产物：dist-installer\InfoCard_<版本>_x64_setup[_lite].exe
+; 产物：dist-installer\InfoCard_<版本>_x64_setup[_lite|_minimal].exe
 
 #define AppName "InfoCard"
 #ifndef AppVer
@@ -19,7 +21,9 @@
 #define SrcExe "..\src-tauri\target\release\infocard.exe"
 #define SrcRes "..\src-tauri\resources"
 
-#ifdef LITE
+#ifdef MINIMAL
+  #define OutBase "InfoCard_" + AppVer + "_x64_setup_minimal"
+#elif defined(LITE)
   #define OutBase "InfoCard_" + AppVer + "_x64_setup_lite"
 #else
   #define OutBase "InfoCard_" + AppVer + "_x64_setup"
@@ -64,12 +68,12 @@ Name: "zh"; MessagesFile: "compiler:Languages\ChineseSimplified.isl"
 
 [Files]
 Source: "{#SrcExe}"; DestDir: "{app}"; Flags: ignoreversion
+#ifndef MINIMAL
 Source: "{#SrcRes}\vlm\*"; DestDir: "{app}\vlm"; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist
 #ifndef LITE
 ; 轻量版不含翻译模型（1.49 GB），装了也放不下 GitHub Release 的 2 GiB 单文件上限
 Source: "{#SrcRes}\textai\*"; DestDir: "{app}\textai"; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist
 #endif
-Source: "..\infocard-guide.html"; DestDir: "{app}"; Flags: ignoreversion
 ; 模型本身是不可压缩数据，单独关掉压缩，省掉十几分钟的 lzma 空转
 ; skipifsourcedoesntexist：允许在没有模型的情况下出「最小包」（npm run installer 的
 ; --allow-missing-models 已显式确认过），否则 ISCC 会因通配符匹配不到文件直接报错
@@ -77,6 +81,8 @@ Source: "..\infocard-guide.html"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SrcRes}\textai\models\*.gguf"; DestDir: "{app}\textai\models"; Flags: ignoreversion nocompression skipifsourcedoesntexist
 #endif
 Source: "{#SrcRes}\vlm\models\*.gguf"; DestDir: "{app}\vlm\models"; Flags: ignoreversion nocompression skipifsourcedoesntexist
+#endif
+Source: "..\infocard-guide.html"; DestDir: "{app}"; Flags: ignoreversion
 
 [InstallDelete]
 ; 旧版 NSIS 留下的：旧卸载器、旧说明书、已下线的 PP-OCRv5 资源
@@ -201,6 +207,16 @@ begin
   begin
     { 旧 NSIS 的卸载登记还挂在应用列表里，而 uninstall.exe 已被删掉，留着是条死链 }
     RegDeleteKeyIncludingSubkeys(HKLM, 'SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{#AppName}');
+#ifdef MINIMAL
+    { 极简版：只含本体，说明怎么补 OCR / 翻译模型，避免误以为功能坏了 }
+    MsgBox('这是极简版安装包，只含软件本体与使用说明，没有内置 OCR 模型 / 推理运行时和翻译模型。' + #13#10 + #13#10 +
+           '补齐办法（任选其一）：' + #13#10 +
+           '1) 打开「设置 → 模型 → 下载与管理模型」，在「OCR 模型」里下载默认版（含运行时，约 1.47 GB），文本模型按档位下载；' + #13#10 +
+           '2) 把 vlm.zip 解压到安装目录形成 vlm\、把 textai.zip 解压形成 textai\（需重启应用）；' + #13#10 +
+           '3) 覆盖安装轻量版 / 完整版。' + #13#10 + #13#10 +
+           '若本机之前装过轻量版 / 完整版、安装目录里已有 vlm\ 与 textai\，直接使用即可。',
+           mbInformation, MB_OK);
+#else
 #ifdef LITE
     { 轻量版：告诉用户翻译模型怎么补，避免以为功能坏了 }
     MsgBox('这是轻量版安装包，内置了文字识别所需的小模型，但没有内置 1.49 GB 的翻译模型。' + #13#10 + #13#10 +
@@ -208,6 +224,7 @@ begin
            '1) 打开「设置 → 模型」，点一下下载（联网，走国内镜像，可断点续传）；' + #13#10 +
            '2) 下载 textai.zip，解压到安装目录，形成 textai\models\MiniCPM5-2B-Q4_K_M.gguf。',
            mbInformation, MB_OK);
+#endif
 #endif
   end;
 end;

@@ -196,15 +196,10 @@ export const api = {
   listBackgrounds: () => invoke<BackgroundList>("list_backgrounds"),
   /** 打开背景图目录，用户可直接往里放图片 */
   openBackgroundFolder: () => invoke<void>("open_background_dir"),
-  /** 扫描背景图目录，把用户新丢进去的图片补进图库 */
+  /** Scan the background folder and register images the user dropped in */
   rescanBackgrounds: () => invoke<RescanReport>("rescan_backgrounds"),
-  /** 从背景图提取 5 色配色（后端解码，绕开 asset 协议的同源限制） */
-  extractPalette: (path: string) =>
-    invoke<{ primary: string; secondary: string; background: string; glass: string; text: string }>(
-      "extract_palette",
-      { path }
-    ),
   selectBackground: (id: string, version: number) => invoke<void>("select_background", { id, version }),
+  clearBackground: (version: number) => invoke<void>("clear_background", { version }),
   deleteBackground: (id: string, version: number) => invoke<void>("delete_background", { id, version }),
   renameBackground: (id: string, name: string) => invoke<void>("rename_background", { id, name }),
   renameWatermark: (id: string, name: string) => invoke<void>("rename_watermark", { id, name }),
@@ -295,6 +290,10 @@ export const api = {
   openManual: () => invoke<void>("open_manual"),
   /** 日志目录绝对路径（设置页「数据与日志」显示 + 打开） */
   getLogDir: () => invoke<string>("get_log_dir"),
+  /** 导出图片的真实落点目录：安装目录\exports\（不可写时回退数据目录\exports\） */
+  getExportDir: () => invoke<string>("get_export_dir"),
+  /** 在资源管理器中打开真实导出目录（不存在则创建），返回实际路径 */
+  openExportDir: () => invoke<string>("open_export_dir"),
   /** 在资源管理器里打开一个已存在的目录 */
   openDir: (path: string) => invoke<void>("open_dir", { path }),
   /** 在资源管理器里打开当前数据根（内含 说明.txt / 说明.html 讲清每个目录用途） */
@@ -502,6 +501,7 @@ export const api = {
         downloaded: boolean;
         active: boolean;
         bundled: boolean;
+        bundled_present: boolean;
         path: string;
       }[]
     >("model_catalog"),
@@ -515,6 +515,31 @@ export const api = {
   /** 切换到某个模型（会自动卸载旧引擎） */
   modelUse: (id: string) => invoke<void>("model_use", { id }),
   modelRemove: (id: string) => invoke<void>("model_remove", { id }),
+  /** OCR 模型下载选项：默认完整包（含运行时）+ 社区新版（仅权重） */
+  ocrOptions: () =>
+    invoke<
+      {
+        id: string;
+        name: string;
+        subtitle: string;
+        size_mb: number;
+        size_bytes: number;
+        sources: { id: string; label: string; mirror: string; note: string }[];
+        installed: boolean;
+        active: boolean;
+        requires_runtime: boolean;
+        runtime_ready: boolean;
+        pros: string;
+        cons: string;
+        note: string;
+        model_path: string;
+        mmproj_path: string;
+      }[]
+    >("ocr_options"),
+  /** 下载 OCR 模型：id = ocr-default / ocr-community */
+  ocrDownload: (id: string, source?: string) =>
+    invoke<string>("ocr_download", { id, source: source ?? null }),
+  ocrCommunityRemove: () => invoke<void>("ocr_community_remove"),
   /** 取消正在排队/进行的翻译（当前块结束后生效） */
   translateCancel: () => invoke<void>("translate_cancel").catch(() => {}),
   /** 把一段文本送进编辑器并立即翻译（图片/截图需先 OCR 拿到文本） */
@@ -579,8 +604,8 @@ export const api = {
   getLastToast: () => invoke<[string, string] | null>("get_last_toast"),
   showToast: (message: string, kind = "info") =>
     invoke<void>("show_toast", { message, kind }),
-  setAppIcon: (palette: string, force = false) =>
-    invoke<void>("set_app_icon", { palette, force }),
+  setAppIcon: (force = false) =>
+    invoke<void>("set_app_icon", { palette: "", force }),
 
   // ---- 条目编辑器 独立窗口（图片双击直接贴图，无预览窗）----
   openEntryEditor: (id: number) => invoke<void>("open_entry_editor", { id }),
@@ -599,6 +624,16 @@ export const api = {
       width: rect.width ?? null,
       height: rect.height ?? null,
     }),
+  /** 贴出短文本为可点击、可编辑的文字贴图（无窗口迷你编辑器） */
+  showNotePin: (text: string, entryId?: number | null) =>
+    invoke<string>("show_note_pin", { entryId: entryId ?? null, text }),
+  /** 文字贴图编辑保存：回写原剪贴板条目并更新贴图文本；返回更新后的条目 id（原条目已删为 null） */
+  savePinNote: (label: string, text: string) =>
+    invoke<number | null>("save_pin_note", { label, text }),
+  /** 复制文字贴图的文本到系统剪贴板 */
+  copyPinText: (label: string) => invoke<boolean>("copy_pin_text", { label }),
+  /** 保存前端渲染好的导出 PNG 到「图片\InfoCard」 */
+  saveTextImage: (data: string) => invoke<string>("save_export_png", { data }),
   getPinInfo: (label: string) => invoke<PinInfo>("get_pin_info", { label }),
   /** 把标注烘焙图（data URL）落盘并直接替换当前显示图（单图模型） */
   setPinAnnotation: (label: string, data: string) =>
@@ -641,18 +676,6 @@ export const saveBackgroundImage = (data_b64: string, ext: string, version: numb
 
 export const clearBackgroundImage = (version: number) =>
   invoke<void>("clear_background_image", { version });
-
-/** 从背景图提取 5 色配色（后端解码，绕开 asset 协议的同源限制） */
-export interface ExtractedPalette {
-  primary: string;
-  secondary: string;
-  background: string;
-  glass: string;
-  text: string;
-}
-
-export const extractPalette = (path: string) =>
-  invoke<ExtractedPalette>("extract_palette", { path });
 
 /** 编辑器插图：落盘到 images 目录，返回相对 key */
 export const saveEditorImage = (dataB64: string, ext: string) =>

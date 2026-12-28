@@ -230,10 +230,8 @@ fn toggle_main(app: &tauri::AppHandle) {
     if let Some(win) = app.get_webview_window("main") {
         let visible = win.is_visible().unwrap_or(false);
         if visible {
-            crate::log::log("[tray] 左键切换：隐藏主窗");
             let _ = win.hide();
         } else {
-            crate::log::log("[tray] 左键切换：唤出主窗");
             bring_main_at_cursor(app);
         }
     } else {
@@ -257,11 +255,6 @@ fn bring_main_impl(app: &tauri::AppHandle, reposition: bool) {
     if let Ok(mut t) = LAST_BRING.lock() {
         *t = Some(std::time::Instant::now());
     }
-    let size = win.outer_size().map(|s| (s.width, s.height)).ok();
-    let pos = win.outer_position().map(|p| (p.x, p.y)).ok();
-    crate::log::log(&format!(
-        "[main] bring visible={was_visible} size={size:?} pos={pos:?} reposition={reposition}"
-    ));
     if reposition || !was_visible {
         place_main_near_cursor(app);
     }
@@ -271,10 +264,8 @@ fn bring_main_impl(app: &tauri::AppHandle, reposition: bool) {
     nudge_repaint(&win);
     // show 后校验可见性：WebView2 从隐藏态恢复时偶发首帧不重绘 / 窗口未真正前置，
     // 若仍不可见则延迟再 show + 取消最小化 + 重绘一次兜底。
+    let _ = (show_r, unmin_r, focus_r);
     let visible_after = win.is_visible().unwrap_or(false);
-    crate::log::log(&format!(
-        "[main] bring 调用完成 show={show_r:?} unminimize={unmin_r:?} set_focus={focus_r:?} visible_after={visible_after}"
-    ));
     if !visible_after {
         std::thread::sleep(std::time::Duration::from_millis(120));
         let _ = win.show();
@@ -415,7 +406,14 @@ fn acquire_single_instance() -> bool {
     };
 
     unsafe {
-        let handle = match CreateMutexW(None, true, w!("Local\\InfoCard.SingleInstance")) {
+        // Keep dev builds isolated from the installed release instance: both may run
+        // side by side, and a hidden autostart release must not hijack the dev launch.
+        let mutex_name = if cfg!(debug_assertions) {
+            w!("Local\\InfoCard.SingleInstance.Dev")
+        } else {
+            w!("Local\\InfoCard.SingleInstance")
+        };
+        let handle = match CreateMutexW(None, true, mutex_name) {
             Ok(h) => h,
             Err(_) => return true,
         };
@@ -496,8 +494,6 @@ pub fn run() {
                             crate::log::log(&format!(
                                 "[webview] localStorage 迁移失败，继续使用新配置: {error}"
                             ));
-                        } else {
-                            crate::log::log("[webview] 已迁移旧 localStorage 到新配置目录");
                         }
                         break;
                     }
@@ -508,9 +504,9 @@ pub fn run() {
             // 贴图浮窗临时文件清理（上一进程异常退出遗留的 ic_pin_*.png）
             commands::pin_cleanup_stale();
             crate::log::log(&format!(
-                "[app] 启动 db={} images={}",
-                paths.db_path.display(),
-                paths.images_dir.display()
+                "[app] 启动 version={} root={}",
+                env!("CARGO_PKG_VERSION"),
+                paths.data_root.display()
             ));
             if let Some(old_images) = &migrated_images {
                 crate::log::log(&format!(
@@ -566,12 +562,10 @@ pub fn run() {
                 let tmp_prefix = format!("{base}\\");
                 let db_guard = db.lock().unwrap_or_else(|e| e.into_inner());
                 match db_guard.relocate_images(&tmp_prefix, &paths.images_dir) {
-                    Ok(n) => {
-                        crate::log::log(&format!(
-                            "[migrate] 图片重定位 prefix={:?} n={n}",
-                            tmp_prefix
-                        ));
+                    Ok(n) if n > 0 => {
+                        crate::log::log(&format!("[migrate] 图片重定位 n={n}"));
                     }
+                    Ok(_) => {}
                     Err(e) => {
                         crate::log::log(&format!("[migrate] 图片路径迁移失败: {e}"));
                     }
@@ -584,12 +578,10 @@ pub fn run() {
                         .to_string();
                     let old_prefix = format!("{old_base}\\");
                     match db_guard.relocate_images(&old_prefix, &paths.images_dir) {
-                        Ok(n) => {
-                            crate::log::log(&format!(
-                                "[migrate] 旧数据目录图片重定位 prefix={:?} n={n}",
-                                old_prefix
-                            ));
+                        Ok(n) if n > 0 => {
+                            crate::log::log(&format!("[migrate] 旧数据目录图片重定位 n={n}"));
                         }
+                        Ok(_) => {}
                         Err(e) => {
                             crate::log::log(&format!("[migrate] 旧图片路径迁移失败: {e}"));
                         }
@@ -604,22 +596,14 @@ pub fn run() {
                 // tauri 2.11 的 $EXE 解析失败（unknown path）→ config 里的 $EXE/data/** 会被静默丢弃，
                 // 导致 data\ 下图片全被 asset 协议 403；这里运行时把 data 根目录加入放行 scope
                 let scope = app.asset_protocol_scope();
-                match scope.allow_directory(&paths.data_root, true) {
-                    Ok(()) => crate::log::log(&format!(
-                        "[scope] allow_directory {:?} ok",
-                        paths.data_root
-                    )),
-                    Err(e) => crate::log::log(&format!("[scope] allow_directory fail: {e}")),
+                if let Err(e) = scope.allow_directory(&paths.data_root, true) {
+                    crate::log::log(&format!("[scope] allow_directory fail: {e}"));
                 }
                 // 贴图临时图与壁纸都位于 data_root 内；显式放行，避免 asset:// 403。
                 let pin_tmp_dir = crate::paths::pin_dir();
                 let _ = std::fs::create_dir_all(&pin_tmp_dir);
-                match scope.allow_directory(&pin_tmp_dir, true) {
-                    Ok(()) => crate::log::log(&format!(
-                        "[scope] allow_directory {:?} ok (pin)",
-                        pin_tmp_dir
-                    )),
-                    Err(e) => crate::log::log(&format!("[scope] allow_directory pin fail: {e}")),
+                if let Err(e) = scope.allow_directory(&pin_tmp_dir, true) {
+                    crate::log::log(&format!("[scope] allow_directory pin fail: {e}"));
                 }
                 let wallpapers = crate::paths::wallpapers_dir();
                 let _ = std::fs::create_dir_all(&wallpapers);
@@ -627,24 +611,9 @@ pub fn run() {
                 crate::commands::bg_seed_builtin();
                 // 数据根里写一份「说明.txt / 说明.html」：讲清每个子目录是什么、能不能删
                 crate::data_readme::ensure(&crate::paths::data_root());
-                match scope.allow_directory(&wallpapers, true) {
-                    Ok(()) => crate::log::log(&format!(
-                        "[scope] allow_directory {:?} ok (wallpapers)",
-                        wallpapers
-                    )),
-                    Err(e) => crate::log::log(&format!(
-                        "[scope] allow_directory wallpapers fail: {e}"
-                    )),
-                }
-                if let Some(f) = std::fs::read_dir(&paths.images_dir)
-                    .ok()
-                    .and_then(|mut d| d.next())
-                    .and_then(|r| r.ok())
-                    .map(|e| e.path())
-                {
+                if let Err(e) = scope.allow_directory(&wallpapers, true) {
                     crate::log::log(&format!(
-                        "[scope] is_allowed({f:?}) = {}",
-                        scope.is_allowed(&f)
+                        "[scope] allow_directory wallpapers fail: {e}"
                     ));
                 }
             }
@@ -683,10 +652,7 @@ pub fn run() {
                     .unwrap_or_default()
                     .into_iter()
                     .collect();
-                let removed = crate::paths::gc_orphan_images(&paths.images_dir, &referenced);
-                if removed > 0 {
-                    crate::log::log(&format!("[maint] 清理孤儿图片 {removed} 个"));
-                }
+                let _ = crate::paths::gc_orphan_images(&paths.images_dir, &referenced);
             }
 
             let search = Arc::new(search::SearchIndex::open(&index_path).map_err(|e| {
@@ -766,7 +732,6 @@ pub fn run() {
             let autostart_run = crate::autostart::started_by_autostart();
             if let Some(main_win) = app.get_webview_window("main") {
                 if autostart_run {
-                    crate::log::log("[app] autostart 启动，隐藏主窗");
                     let _ = main_win.hide();
                 } else {
                     let _ = main_win.show();
@@ -844,7 +809,6 @@ pub fn run() {
                                 // 已挂载但没上报可见：显形 + 重绘，不重载。
                                 let _ = w.show();
                                 nudge_repaint(&w);
-                                crate::log::log("[app] main 已挂载，重绘显形");
                             }
                         }
                         return;
@@ -859,7 +823,6 @@ pub fn run() {
                         if let Some(w) = wh.get_webview_window("main") {
                             let _ = w.show();
                             nudge_repaint(&w);
-                            crate::log::log("[app] main 兜底重载后已挂载");
                         }
                         return;
                     }
@@ -1029,10 +992,19 @@ pub fn run() {
             shot::init_window(app.handle());
 
             // 辅助窗口不进任务栏 / Alt+Tab（否则用户会看到一个空的“InfoCard 贴图”预览）
-            for label in ["shot", "pin", "toast"] {
+            for label in ["shot", "pin", "toast", "pin-menu", "math-keyboard"] {
                 if let Some(w) = app.get_webview_window(label) {
                     mark_tool_window(&w);
                 }
+            }
+            if let Some(kb) = app.get_webview_window("math-keyboard") {
+                let kb_win = kb.clone();
+                kb.on_window_event(move |event| {
+                    if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                        api.prevent_close();
+                        let _ = kb_win.hide();
+                    }
+                });
             }
 
             // 贴图预热池：启动后延迟预热 2 个隐藏 WebView2，贴图直接复用；
@@ -1099,17 +1071,14 @@ pub fn run() {
                         // shot WebView 收不到 Enter。全局 hook 记录后这里转 emit，
                         // 前端监听 long-finish 走正常 finish() 进入标注。
                         if hotkey::take_enter() && shot::is_long_active() {
-                            crate::log::log("[long-scroll] global Enter -> long-finish");
                             let _ = app_enter.emit("long-finish", ());
                         }
                         // 覆盖层穿透时工具栏按钮点不到；全局鼠标钩子按物理矩形识别
                         // 用户点的是 ✅ / ❌，这里转成前端已有事件，行为与快捷键一致。
                         if hotkey::take_long_confirm_click() && shot::is_long_active() {
-                            crate::log::log("[long-scroll] toolbar ✓ -> long-finish");
                             let _ = app_enter.emit("long-finish", ());
                         }
                         if hotkey::take_long_cancel_click() && shot::is_long_active() {
-                            crate::log::log("[long-scroll] toolbar ✗ -> long-cancel");
                             let _ = app_enter.emit("long-preview-cancel", ());
                         }
                         // 穿透期间 CSS :hover 不工作：把全局鼠标钩子识别到的工具栏悬停目标
@@ -1288,14 +1257,6 @@ pub fn run() {
 
             Ok(())
         })
-        .on_page_load(|webview, payload| {
-            crate::log::log(&format!(
-                "[page] label={} event={:?} url={}",
-                webview.label(),
-                payload.event(),
-                payload.url()
-            ));
-        })
         .invoke_handler(tauri::generate_handler![
             text_ai::text_ai_status,
             text_ai::text_ai_set_model,
@@ -1319,9 +1280,12 @@ pub fn run() {
             model_store::model_download,
             model_store::model_download_cancel,
             model_store::model_download_state,
-            model_store::model_use,
-            model_store::model_remove,
-            model_store::model_disk_free,
+    model_store::model_use,
+    model_store::model_remove,
+    model_store::model_disk_free,
+    model_store::ocr_options,
+    model_store::ocr_download,
+    model_store::ocr_community_remove,
             commands::get_entries,
             commands::delete_entry,
             commands::favorite_entry,
@@ -1409,10 +1373,10 @@ pub fn run() {
             commands::set_hotkeys_suspended,
             commands::get_shortcuts,
             commands::save_background_image,
-            commands::extract_palette,
             commands::set_alt_paste_keys,
             commands::list_backgrounds,
             commands::select_background,
+            commands::clear_background,
             commands::delete_background,
             commands::rename_background,
             commands::rename_watermark,
@@ -1449,8 +1413,14 @@ pub fn run() {
             commands::get_last_toast,
             commands::mark_main_visible,
             commands::show_pin,
+            commands::show_note_pin,
             commands::pin_ready,
             commands::get_pin_info,
+            commands::save_pin_note,
+            commands::copy_pin_text,
+            commands::save_export_png,
+            commands::get_export_dir,
+            commands::open_export_dir,
             commands::set_pin_annotation,
             commands::list_snap_targets,
             commands::get_pin_bounds,

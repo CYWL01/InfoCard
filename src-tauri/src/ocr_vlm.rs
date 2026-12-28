@@ -134,7 +134,22 @@ fn locate_vlm_runtime(app: &tauri::AppHandle) -> Result<PathBuf, String> {
             return Ok(c);
         }
     }
-    Err("OCR 推理运行时缺失，请重新运行安装包安装完整版".to_string())
+    Err("OCR 推理运行时缺失：请在「设置 → 模型 → 下载与管理模型」下载默认 OCR 包，或安装轻量版 / 完整版（也可把 vlm.zip 解压到安装目录）".to_string())
+}
+
+/// 运行时是否就位（含 `bin/llama-server.exe`）。
+pub(crate) fn runtime_ready(app: &tauri::AppHandle) -> bool {
+    locate_vlm_runtime(app).is_ok()
+}
+
+/// 默认 OCR 完整包是否就位：运行时 + 内置默认那对模型文件都在。
+pub(crate) fn default_package_ready(app: &tauri::AppHandle) -> bool {
+    let Ok(root) = locate_vlm_runtime(app) else {
+        return false;
+    };
+    root.join("bin").join("llama-server.exe").is_file()
+        && root.join("models").join(BUNDLED_MODEL).is_file()
+        && root.join("models").join(BUNDLED_MMPROJ).is_file()
 }
 
 /// 用户自定义的 OCR 模型对：(主权重, 视觉投影)。两项都必须是存在的文件才算数。
@@ -188,7 +203,7 @@ fn ensure_server(app: &tauri::AppHandle) -> Result<(), String> {
     let bin = root.join("bin").join("llama-server.exe");
     let (model, mmproj, builtin) = resolve_models(app, &root);
     if !model.is_file() || !mmproj.is_file() {
-        return Err("OCR 模型文件缺失：请在「设置 → 模型」里更换模型或重新安装".to_string());
+        return Err("OCR 模型文件缺失：请在「设置 → 模型 → 下载与管理模型」下载默认 OCR 包，或在 OCR 卡片里更换模型".to_string());
     }
     match spawn_and_wait(app, &root, &bin, &model, &mmproj) {
         Ok(()) => Ok(()),
@@ -315,14 +330,6 @@ fn spawn_and_wait(
             std::thread::sleep(Duration::from_millis(250));
         }
         if ready {
-            crate::log::log(&format!(
-                "[vlm] server ready in {}ms plan={} backend={} hybrid={} threads={}",
-                started.elapsed().as_millis(),
-                plan.label,
-                plan.backend,
-                plan.hybrid,
-                threads
-            ));
             return Ok(());
         }
         // Timeout: kill the process and try the next fallback plan.
@@ -557,7 +564,7 @@ fn chat(data_url: &str, prompt: &str) -> Result<String, String> {
     let content = value["choices"][0]["message"]["content"]
         .as_str()
         .ok_or_else(|| {
-            crate::log::log(&format!("[vlm] resp no content, json head: {}", &json_str[..json_str.len().min(600)]));
+            crate::log::log(&format!("[vlm] resp no content json_len={}", json_str.len()));
             "OCR 引擎未返回识别内容".to_string()
         })?;
     // 去掉模型常见的包裹标记（```markdown ... ``` / <md> ... </md>）。
@@ -971,7 +978,6 @@ pub fn ocr_copy_rich(plain: String, html: String) -> Result<(), String> {
 #[tauri::command]
 pub fn ocr_vlm_cancel() -> Result<(), String> {
     request_cancel();
-    crate::log::log("[vlm] cancel requested");
     Ok(())
 }
 
@@ -1030,9 +1036,6 @@ pub async fn ocr_vlm_recognize(
                 Err(e) => last_err = e,
             }
             check_cancel()?;
-            if attempt == 0 {
-                crate::log::log(&format!("[vlm] wait for model ready: {last_err}"));
-            }
             std::thread::sleep(Duration::from_millis(800));
         }
         if text.is_empty() {
@@ -1043,7 +1046,6 @@ pub async fn ocr_vlm_recognize(
         check_cancel()?;
         // 表格图兜底：用专门验证过的 table 提示词重识别，避免把表格写成描述文字。
         if looks_like_table_description(&text) {
-            crate::log::log("[vlm] table-like result, retry with table prompt");
             for _ in 0..5 {
                 match chat(&data_url, prompt_for("table")) {
                     Ok(t) if !t.is_empty() => {
@@ -1058,7 +1060,6 @@ pub async fn ocr_vlm_recognize(
         }
         // 公式兜底：定界符/花括号可疑时用数学专用提示词重识别，取第一份结构有效的结果。
         if looks_like_broken_math(&text) {
-            crate::log::log("[vlm] math-like result looks broken, retry with math prompt");
             for _ in 0..3 {
                 match chat(&data_url, prompt_for("math")) {
                     Ok(t) if !t.is_empty() => {
@@ -1072,9 +1073,6 @@ pub async fn ocr_vlm_recognize(
                 }
                 check_cancel()?;
                 std::thread::sleep(Duration::from_millis(500));
-            }
-            if looks_like_broken_math(&text) {
-                crate::log::log("[vlm] math result still suspicious after retries; keep normalized text and allow manual edit");
             }
         }
         // Markdown 表格每行可能有前导空格，统一收掉，不影响纯文本段落的原有缩进。
@@ -1107,12 +1105,7 @@ pub async fn ocr_vlm_recognize(
     .map_err(|e| format!("OCR 任务异常: {e}"))?;
 
     match &result {
-        Ok(doc) => crate::log::log(&format!(
-            "[vlm] done mode={} chars={} total={}ms",
-            mode,
-            doc.text.chars().count(),
-            started.elapsed().as_millis()
-        )),
+        Ok(_) => {}
         Err(e) => {
             emit(
                 &app,

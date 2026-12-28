@@ -18,6 +18,7 @@ html.pin-window #root {
 
 .pin-root {
   --pin-pad: 3px;
+  position: relative;
   width: 100vw;
   height: 100vh;
   box-sizing: border-box;
@@ -39,14 +40,14 @@ html.pin-window #root {
   height: 100%;
   box-sizing: border-box;
   overflow: hidden;
-  background: #fff;
+  background: var(--n1);
   transform: translateZ(0);
   /* 外围短投影：blur 控制在 3px 内，正好落进 --pin-pad，避免窗口边缘硬切 */
   box-shadow: 0 0 3px rgba(0, 0, 0, 0.55);
 }
 
 /* 图片外围 1px 实线描边：用绝对定位伪元素叠画，不占布局（图片保持 1:1 不变形）。
-   颜色跟随软件主题色（--accent 来自 tokens.css，随 data-theme / data-palette 切换） */
+   颜色跟随软件主题色（--accent 来自 tokens.css，随 data-theme 切换） */
 .pin-card::after {
   content: "";
   position: absolute;
@@ -78,8 +79,8 @@ html.pin-window #root {
   box-sizing: border-box;
   text-align: center;
   font-size: 12px;
-  color: #475569;
-  background: #f1f5f9;
+  color: var(--n5);
+  background: var(--n0);
 }
 
 /* 缩放手柄已移除：鼠标移到图片边框 6px 内时由 PinPage 按对应边做等比缩放（见 onPointerMove） */
@@ -95,30 +96,27 @@ html.pin-window #root {
   max-width: calc(100% - 24px);
   padding: 5px 12px;
   border-radius: 999px;
-  border: 1px solid var(--ds-edge, rgba(255, 255, 255, 0.2));
-  background: var(--ds-fill-control, rgba(12, 18, 30, 0.34));
-  box-shadow:
-    inset 0 1px 0 var(--ds-highlight, rgba(255, 255, 255, 0.24)),
-    0 6px 18px rgba(0, 0, 0, 0.28);
-  color: #fff;
+  border: 1px solid var(--n3);
+  background: var(--n1);
+  box-shadow: var(--shadow-lift);
+  color: var(--n7);
   font-size: 11.5px;
   line-height: 1.4;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.45);
   pointer-events: none;
   z-index: 5;
 }
 
 /* 右键菜单：跟随主题明暗（浅色主题浅底深字 / 深色主题深底浅字），层级高于所有贴图内容层 */
 .pin-menu {
-  /* 菜单专用局部变量：全部取主题 token，保证浅/深主题都清晰 */
-  --pm-fg: var(--text-1);
-  --pm-fg-2: var(--text-2);
-  --pm-line: var(--ds-edge, var(--border, rgba(128, 128, 128, 0.3)));
-  --pm-hover: color-mix(in srgb, var(--text-1) 12%, transparent);
-  --pm-fill: var(--ds-fill-transient, var(--surface, #fff));
+  /* 菜单专用局部变量：全部取全局明暗 token，保证浅/深主题都清晰 */
+  --pm-fg: var(--n7);
+  --pm-fg-2: var(--n5);
+  --pm-line: var(--n3);
+  --pm-hover: var(--n2);
+  --pm-fill: var(--n1);
   position: fixed;
   z-index: 30;
   width: min(168px, calc(100vw - 8px));
@@ -127,10 +125,10 @@ html.pin-window #root {
   overflow-y: auto;
   overflow-x: hidden;
   padding: 5px;
-  border-radius: var(--ds-radius-control, 12px);
+  border-radius: var(--ds-radius-control, 8px);
   border: 1px solid var(--pm-line);
   background: var(--pm-fill);
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.4), 0 2px 8px rgba(0, 0, 0, 0.24) !important;
+  box-shadow: var(--shadow-lift) !important;
   color: var(--pm-fg);
   font-size: 12px;
   cursor: default;
@@ -138,13 +136,14 @@ html.pin-window #root {
   scrollbar-width: thin;
 }
 
-/* 独立菜单窗：菜单铺满透明窗口，不再受贴图窗口尺寸夹取 */
+/* 独立菜单窗：窗口尺寸 = 菜单真实内容 + 6px 外圈（阴影/描边），
+   由 PinMenuPage 按内容测量后 setSize；不再铺满固定 232×448 透明区。 */
 .pin-menu-host {
-  width: 100vw;
-  height: 100vh;
+  width: fit-content;
+  height: fit-content;
   box-sizing: border-box;
-  padding: 4px;
-  overflow: hidden;
+  padding: 6px;
+  overflow: visible;
   user-select: none;
   -webkit-user-select: none;
   background: transparent;
@@ -153,8 +152,9 @@ html.pin-window #root {
   position: relative;
   left: auto !important;
   top: auto !important;
-  width: 100%;
-  max-height: calc(100vh - 8px);
+  width: 216px;
+  max-height: none;
+  overflow: visible;
   animation: none;
 }
 
@@ -179,7 +179,7 @@ html.pin-window #root {
 }
 
 .pin-menu button.danger {
-  color: #e5484d;
+  color: var(--err);
 }
 
 .pin-menu-sep {
@@ -234,8 +234,7 @@ html.pin-window #root {
   flex-direction: column;
   align-items: center;
 }
-/* 图片区独占工具坞以外的空间：工具坞在图片外面，不覆盖画面。
-   工具坞扩宽窗口时图片保持原显示宽度并居中，不被拉伸。 */
+/* 标注态：图片保持原显示尺寸并居中，工具坞排在图片下方外侧，透明窗口按需扩出空间 */
 .pin-root.annotating .pin-card {
   flex: 1 1 auto;
   height: auto;
@@ -249,37 +248,45 @@ html.pin-window #root {
   position: absolute;
   inset: 0;
 }
+/* 工具坞位于贴图卡片外侧下方（不遮挡图片）：容器透明，由 .an-dock 提供实底圆角条 */
 .pin-dock {
   flex: 0 0 auto;
+  position: relative;
+  z-index: 25;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 4px;
-  padding: 4px 6px 6px;
-  /* 宽度由工具条/颜色条/水印面板的实际内容决定，不再被窄贴图裁切 */
   width: max-content;
+  max-width: none;
+  padding: 6px 0 0;
+  background: transparent;
 }
-/* 工具坞只是标注工具挂工具条的容器：非标注态没有任何内容，不占空间 */
 .pin-dock:empty {
   display: none;
   padding: 0;
 }
-/* 工具坞内容由标注工具 portal 进来，内边距由 .pin-dock 统一给，这里不重复 */
 .pin-dock > .an-dock-wrap {
   padding: 0;
+}
+.pin-dock .an-dock {
+  box-sizing: border-box;
+  gap: 2px;
+  padding: 3px 4px;
+  flex-wrap: nowrap;
+  justify-content: center;
+  /* 纯无外阴影：避免透明窗口边缘裁切阴影产生毛边 */
+  box-shadow: none !important;
 }
 
 .pin-float {
   position: absolute;
   z-index: 20;
   /* 文字颜色跟随主题：浅色窗深字 / 深色窗浅字，与截图标注面板一致 */
-  color: var(--text-2, rgba(255, 255, 255, 0.88));
-  border-radius: var(--ds-radius-control, 12px);
-  border: 1px solid var(--ds-edge, rgba(255, 255, 255, 0.2));
-  background: var(--ds-fill-transient, rgba(10, 15, 26, 0.5));
-  box-shadow:
-    inset 0 1px 0 var(--ds-highlight, rgba(255, 255, 255, 0.24)),
-    var(--ds-shadow, 0 12px 32px rgba(0, 0, 0, 0.34));
+  color: var(--n5);
+  border-radius: var(--ds-radius-control, 8px);
+  border: 1px solid var(--n3);
+  background: var(--n1);
+  box-shadow: var(--shadow-lift);
 }
 
 /* 右键菜单：透明度滑块 */
@@ -302,12 +309,12 @@ html.pin-window #root {
 .pin-menu-slider input[type="range"] {
   width: 100%;
   height: 16px;
-  accent-color: var(--accent, #7cc4ff);
+  accent-color: var(--accent);
   cursor: pointer;
 }
 
 /* =========================================================
-   贴图窗口实色材质收口（2026-11-24）：去玻璃、选中实心主题块、亮暗两套。
+   贴图窗口：窗口本体透明，内部面板继承全局明暗 token
    ========================================================= */
 html[data-window="pin"] {
   --ds-blur-control: 0px;
@@ -315,28 +322,14 @@ html[data-window="pin"] {
   --ds-saturate: 1;
   --ds-radius-control: 8px;
   --ds-radius-panel: 10px;
-}
-html[data-theme="light"][data-window="pin"] {
-  --ds-fill-control: #FFFFFF;
-  --ds-fill-transient: #FFFFFF;
-  --ds-edge: #D8DEE7;
+  --ds-fill-control: var(--n2);
+  --ds-fill-transient: var(--n1);
+  --ds-edge: var(--n3);
   --ds-highlight: transparent;
   --ds-shadow: none;
-  /* 标注工具栏：与截图标注文本同色系（浅色深字 / 深色浅字） */
-  --text-1: #17263D;
-  --text-2: #4A5568;
-  --surface-hover: #EEF2F7;
-}
-html[data-theme="dark"][data-window="pin"] {
-  --ds-fill-control: #2A313D;
-  --ds-fill-transient: #262D38;
-  --ds-edge: #3A4351;
-  --ds-highlight: transparent;
-  --ds-shadow: none;
-  --text-2: #C7D0DC;
-  --surface-hover: #333C49;
-}
-.pin-menu {
+  --text-1: var(--n7);
+  --text-2: var(--n5);
+  --surface-hover: var(--n2);
 }
 /* 大模型 OCR 识别进度：贴在贴图底边的半透明细条，不遮挡图片内容 */
 .pin-vlm-progress {
@@ -348,13 +341,13 @@ html[data-theme="dark"][data-window="pin"] {
   z-index: 8;
   overflow: hidden;
   pointer-events: none;
-  background: color-mix(in srgb, var(--surface, #fff) 82%, transparent);
-  border-top: 1px solid var(--border, #e2e8e4);
+  background: var(--n1);
+  border-top: 1px solid var(--n3);
 }
 .pin-vlm-progress-bar {
   position: absolute;
   inset: 0 auto 0 0;
-  background: color-mix(in srgb, var(--accent, #2f8f6b) 26%, transparent);
+  background: color-mix(in srgb, var(--accent) 26%, transparent);
   transition: width 0.3s ease;
 }
 .pin-vlm-progress span {
@@ -364,7 +357,7 @@ html[data-theme="dark"][data-window="pin"] {
   line-height: 22px;
   padding: 0 8px;
   font-size: 10.5px;
-  color: var(--text-2, #587066);
+  color: var(--n5);
 }
 
 /* 大模型 OCR 图上可选文本层：按 det 行框定位，仅文字区域可框选，其余区域照常拖动贴图 */

@@ -35,15 +35,10 @@ html[data-theme] .cardpage .card-list-item:hover {
    既有玻璃质感又不出现刺眼的深绿斑点，与右侧详情面板同属一层材质。
    选中标识不变：2px 高饱和描边 + 4px 左侧竖条 + 外圈，一眼可辨。 */
 html[data-theme] .cardpage .card-list-item.active {
-  background-color: color-mix(in srgb, var(--ds-fill-content) 62%, white) !important;
-  background-image: linear-gradient(rgba(255, 255, 255, 0.22), rgba(255, 255, 255, 0.22)) !important;
+  background-color: color-mix(in srgb, var(--ds-fill-content) 62%, var(--n0)) !important;
+  background-image: linear-gradient(var(--ds-veil), var(--ds-veil)) !important;
   border: 2px solid var(--accent) !important;
   box-shadow: inset 4px 0 0 var(--accent), 0 0 0 1px var(--accent), var(--ds-shadow) !important;
-}
-/* 暗色玻璃：同样降低垫色、恢复饱和，保持"深色磨砂微微透"的观感一致 */
-html[data-theme="dark"] .cardpage .card-list-item.active {
-  background-color: color-mix(in srgb, var(--ds-fill-content) 62%, #0c1420) !important;
-  background-image: linear-gradient(rgba(12, 20, 32, 0.22), rgba(12, 20, 32, 0.22)) !important;
 }
 
 /* ---------- 2. 留白收敛（padding 12 → 11，纵向 gap 6 → 4） ---------- */

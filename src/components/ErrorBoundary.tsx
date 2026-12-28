@@ -33,8 +33,8 @@ export class ErrorBoundary extends Component<Props, State> {
     const btnStyle: CSSProperties = {
       padding: "7px 16px",
       borderRadius: 8,
-      border: "1px solid var(--border, rgba(15,23,42,.18))",
-      background: "var(--surface, rgba(255,255,255,.6))",
+      border: "1px solid var(--border, #E0D7CA)",
+      background: "var(--surface, #FFFCF7)",
       color: "inherit",
       cursor: "pointer",
     };
@@ -49,8 +49,8 @@ export class ErrorBoundary extends Component<Props, State> {
           gap: 10,
           padding: 24,
           boxSizing: "border-box",
-          background: "var(--bg, #f7f8fa)",
-          color: "var(--text-1, #0f172a)",
+          background: "var(--bg, #F3EDE4)",
+          color: "var(--text-1, #2B2620)",
           fontFamily: "system-ui, sans-serif",
           textAlign: "center",
         }}

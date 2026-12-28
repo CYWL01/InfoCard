@@ -1,40 +1,33 @@
 /* ==========================================================
-   InfoCard · 非玻璃实色皮肤（2026-11-28）
+   InfoCard · 实色皮肤
    ----------------------------------------------------------
-   与液态玻璃正交的第二套材质：面板不透明、零 backdrop-filter，
-   但仍保留边框 / 阴影 / 圆角 / 间距的层次感，不做成廉价平板。
+   唯一材质：面板不透明、零 backdrop-filter，
+   仍保留边框 / 阴影 / 圆角 / 间距的层次感，不做成廉价平板。
 
-   入口：无（唯一材质，恒生效）。
-   明暗各一套，跟随 html[data-theme]；palette 强调色继续贯穿。
+   入口：无（恒生效）。
+   明暗两套（纯白 / 中性暗）由 tokens.css 的 --n0..--n9 提供。
 
    施工纪律：
-   1. 本文件最后导入，选择器统一带 html，
-      并用 !important 稳压 glass-surfaces.css / glass-clear.css 的材质层。
+   1. 本文件在 tokens/base/pages 之后导入，选择器统一带 html。
    2. 只改"材质"（背景 / 模糊 / 阴影），不改布局、字号、命中尺寸。
-   3. 本文件不再按窗口区分：所有窗口的**控件/面板**都走实色配方；
+   3. 所有窗口的**控件/面板**都走实色配方；
       截图 / 贴图 / 提示三个例外窗只有"窗口本体"保持透明（由窗口配置决定），
       里面的工具坞、属性面板照样实色。
-   4. 玻璃变量名（--ds-fill-* 等）由 applyGlassVars 在 solid 模式下
-      主动 removeProperty，避免内联样式盖住这里的实色配方。
+   4. 历史玻璃变量（--glass* / --ds-*）统一由本文件映射成实色值。
    ========================================================== */
 
 /* ---------- 0. 实色配方 token ----------
-   设计依据：GitHub Primer 的功能色阶 + Radix Colors 的 12 阶语义分层。
-   - 实色 = 简白 / 简黑：中性灰阶只跟随明暗主题，与 palette 完全解耦。
-     切换主题色只改 --brand-* / --accent 强调色族，界面底色始终保持中性，
-     明亮一套简白、暗色一套简黑。
-   - 层次靠「背景 / 面板 / 控件 / 边框」四级明度递进 + 极淡的单层柔和投影，
-     不靠渐变、彩色高光或多层阴影堆叠（那是 AI 装饰套路，已被用户否决）。
-   - 2026-12-02 苹果风升级：背景 n0 比面板 n1 略深拉开层次，描边取苹果
-     separator 冷灰，面板加一层极淡大扩散投影形成悬浮感。
+   - 中性材质真源：tokens.css 的 --n0..--n9（明亮纯白 / 中性暗）。
+   - 层次靠「背景 / 面板 / 控件 / 边框」四级明度递进 + 极淡的单层柔和投影。
    - 强调色只出现在交互态：激活 chip、hover 边框、选中单元格、焦点圈。
 
-   灰阶变量（每套 6 级，明暗各一）：
+   灰阶变量（每套 10 级，明暗各一）：
    --n0 背景外框 / --n1 面板 / --n2 控件 / --n3 描边 / --n4 强描边 / --n5 次级文字
+   --n6 导航条 / --n7 主文字 / --n8 三级文字 / --n9 凹槽输入区
    ------------------------------------------------------------------------ */
 
-/* ===== 通用映射：把语义 token 指向当前 palette 的灰阶 ===== */
-{
+/* ===== 通用映射：把语义 token 指向全局灰阶 ===== */
+html[data-theme] {
   --solid-bg: var(--n0);
   --solid-panel: var(--n1);
   --solid-nav: var(--n6);
@@ -46,46 +39,20 @@
   --solid-field: var(--n9);
   --solid-text-2: var(--n5);
   --solid-text-3: var(--n8);
-  /* 苹果风：单层柔和投影。浮层用较深一档，卡片面板用极淡一档，
+  /* 单层柔和投影：浮层用较深一档，卡片面板用极淡一档，
      靠大扩散 + 负 spread 呈现悬浮感，不堆叠多层、不做彩色高光。 */
   --solid-shadow-menu: 0 16px 48px -12px rgba(0, 0, 0, .16), 0 2px 8px rgba(0, 0, 0, .06);
-  --solid-shadow: 0 1px 2px rgba(0, 0, 0, .04), 0 8px 24px -12px rgba(0, 0, 0, .10);
+  --solid-shadow: 0 1px 2px rgba(0, 0, 0, .05), 0 8px 24px -12px rgba(0, 0, 0, .12);
   --solid-highlight: none;
 }
 
-/* ===== 明亮：对齐 macOS 原生 App（Finder / 系统设置 · 浅色） =====
-   - n0 窗口底 #ECECEF（窗口外框，略深）
-   - n1 内容面板 #FFFFFF（列表 / 表单卡片）
-   - n6 工具栏 / 标题栏 #F6F6F8（比面板略灰，带 1px 发丝线）
-   - n2 控件 #F0F0F3，n3 分隔线 #DCDCE1（苹果 separator 冷灰）
-   - 文字改用系统 label（#1D1D1F / #6E6E73），不跟随主题色色相，
-     只有强调色（选中、焦点圈、主按钮）继续吃 palette。 */
-html[data-theme="light"] {
-  --n0: #ECECEF; --n1: #FFFFFF; --n6: #F6F6F8; --n2: #F0F0F3;
-  --n3: #DDDDE2; --n4: #BDBDC4; --n5: #616168;
-  --n7: #1D1D1F; --n8: #85858C; --n9: #F5F5F7;
-  --text-1: var(--n7) !important;
-  --text-2: var(--n5) !important;
-  --text-3: var(--n8) !important;
-  --text: var(--n7) !important;
-  color-scheme: light;
-}
-/* ===== 暗色：对齐 macOS 原生 App（Finder / 系统设置 · 深色） =====
-   - n0 窗口底 #1A1A1C，n1 内容面板 #242427，n6 工具栏 #2C2C2F
-   - 控件 #333338，分隔线 #3B3B40；文字 system label（#F5F5F7 / #A1A1A6） */
 html[data-theme="dark"] {
-  --n0: #1A1A1C; --n1: #242427; --n6: #2C2C2F; --n2: #333338;
-  --n3: #3B3B40; --n4: #545459; --n5: #A8A8AE;
-  --n7: #EBEBEF; --n8: #9A9AA0; --n9: #1B1B1D;
-  --text-1: var(--n7) !important;
-  --text-2: var(--n5) !important;
-  --text-3: var(--n8) !important;
-  --text: var(--n7) !important;
-  color-scheme: dark;
+  --solid-shadow-menu: 0 16px 48px -12px rgba(0, 0, 0, .48), 0 2px 8px rgba(0, 0, 0, .24);
+  --solid-shadow: 0 1px 2px rgba(0, 0, 0, .12), 0 8px 24px -12px rgba(0, 0, 0, .28);
 }
 
 /* ===== 历史玻璃变量 → 实色：pages.css / base.css 里 var(--glass*) 自动变实色 ===== */
-{
+html[data-theme] {
   --glass: var(--n1);
   --glass-content: var(--n1);
   --glass-modal: var(--n1);
@@ -104,11 +71,9 @@ html[data-theme="dark"] {
   --settings-control-bg: var(--n2);
   --settings-control-hover: var(--n3);
 
-  /* 设计系统填充令牌：以前由 applyGlassVars 按玻璃参数写入，玻璃下线后必须由这里
-     给出实色值，否则 --ds-fill-* / --ds-blur-* 变成未定义，
-     菜单/浮层/单元格这类用 color-mix(var(--ds-fill-transient) …) 的地方会整块透明。 */
+  /* 设计系统填充令牌：统一给出实色值，避免 --ds-fill-* / --ds-blur-* 未定义。 */
   --ds-fill-content: var(--n1);
-  --ds-fill-nav: var(--n1);
+  --ds-fill-nav: var(--n6);
   --ds-fill-control: var(--n2);
   --ds-fill-transient: var(--n1);
   --ds-veil: var(--n2);
@@ -132,6 +97,120 @@ html.editor-transparent .editor-app-shell {
 body::before {
   display: block !important;
   /* 实色不要毛玻璃：壁纸清晰可见，只保留蒙版控制对比度 */
+}
+/* 透明功能窗（贴图 / 截图 / 提示 / 贴图菜单）：html/body/#root 全透明，绝不铺实色底或全局蒙版 */
+html:is(.pin-window, .toast-window, [data-window="pin"], [data-window="shot"], [data-window="toast"]),
+html:is(.pin-window, .toast-window, [data-window="pin"], [data-window="shot"], [data-window="toast"]) body,
+html:is(.pin-window, .toast-window, [data-window="pin"], [data-window="shot"], [data-window="toast"]) #root {
+  background-color: transparent !important;
+  background-image: none !important;
+}
+html:is(.pin-window, .toast-window, [data-window="pin"], [data-window="shot"], [data-window="toast"]) body::before,
+html:is(.pin-window, .toast-window, [data-window="pin"], [data-window="shot"], [data-window="toast"]) body::after {
+  display: none !important;
+  content: none !important;
+}
+/* ---------- 1b. 用户图片背景：图片作为窗口底，面板/控件仍保持实色 ----------
+   仅把「页面级外壳」放开透明，让 --bg-image 透出来；卡片、列表项、设置块、
+   工具栏、浮层一律继续走 --solid-panel / --solid-control，保证信息可读。
+   1b.1 的 body 规则必须先于 §13.1 的 body 覆盖生效（特异性更高即可）。 */
+html[data-bg="image"]:not([data-window="pin"]):not([data-window="shot"]):not([data-window="toast"]) body {
+  background-color: var(--solid-bg) !important;
+  background-image: var(--bg-image) !important;
+}
+html[data-bg="image"] :is(
+  .app-shell,
+  .clipboard-page,
+  .list-viewport,
+  .list-virtual,
+  .cardpage,
+  .cardpage-body,
+  .card-list-pane
+) {
+  background-color: transparent !important;
+  background-image: none !important;
+}
+html[data-bg="image"]:not([data-window="pin"]):not([data-window="shot"]):not([data-window="toast"]) body::before {
+  display: block !important;
+}
+/* 1b.1 图片模式整窗半透明：把实色材质 token 换成带透明度的同色混合，
+   面板 / 卡片 / 控件 / 输入区都会透出底图；浮层菜单保持高不透明度以便读数。 */
+html[data-bg="image"][data-theme] {
+  --solid-panel: color-mix(in srgb, var(--n1) 44%, transparent);
+  --solid-nav: color-mix(in srgb, var(--n6) 40%, transparent);
+  --solid-control: color-mix(in srgb, var(--n2) 46%, transparent);
+  --solid-transient: color-mix(in srgb, var(--n1) 94%, transparent);
+  --solid-field: color-mix(in srgb, var(--n9) 52%, transparent);
+  --solid-bg: transparent;
+  --glass: var(--solid-panel);
+  --glass-content: var(--solid-panel);
+  --glass-modal: var(--solid-transient);
+  --glass-solid: var(--solid-panel);
+  --surface: var(--solid-panel);
+  --surface-2: var(--solid-control);
+  --surface-hover: var(--solid-control);
+  --sticky-bg: var(--solid-panel);
+  --settings-glass-bg: var(--solid-panel);
+  --settings-menu-bg: var(--solid-transient);
+  --settings-control-bg: var(--solid-control);
+  --settings-control-hover: var(--solid-control);
+  --ds-fill-content: var(--solid-panel);
+  --ds-fill-nav: var(--solid-nav);
+  --ds-fill-control: var(--solid-control);
+  --ds-fill-transient: var(--solid-transient);
+  --ds-veil: transparent;
+}
+html[data-bg="image"][data-theme="dark"] {
+  --solid-panel: color-mix(in srgb, var(--n1) 48%, transparent);
+  --solid-nav: color-mix(in srgb, var(--n6) 42%, transparent);
+  --solid-control: color-mix(in srgb, var(--n2) 48%, transparent);
+  --solid-transient: color-mix(in srgb, var(--n1) 92%, transparent);
+  --solid-field: color-mix(in srgb, var(--n9) 54%, transparent);
+}
+/* 1b.2 顶部结构带与浮层：半透明底 + 轻量模糊，图片从下方透出又保证搜索框、chip 可读。
+   列表与卡片间隙仍透出原图。 */
+html[data-bg="image"][data-theme] body :is(
+  .titlebar,
+  .clipboard-toolbar,
+  .cardpage-toolbar
+) {
+  background-color: color-mix(in srgb, var(--n1) 28%, transparent) !important;
+  background-image: none !important;
+  -webkit-backdrop-filter: blur(24px) saturate(140%);
+  backdrop-filter: blur(24px) saturate(140%);
+}
+html[data-bg="image"][data-theme="dark"] body :is(
+  .titlebar,
+  .clipboard-toolbar,
+  .cardpage-toolbar
+) {
+  background-color: color-mix(in srgb, var(--n1) 30%, transparent) !important;
+}
+/* 顶部搜索框 / 跳转按钮 / 筛选 chip 同样使用薄玻璃，背景图直接从下方透出 */
+html[data-bg="image"][data-theme] body :is(.clipboard-toolbar, .cardpage-toolbar) :is(
+  .search-input,
+  .scroll-jump-btn,
+  .btn,
+  .icon-btn
+) {
+  background-color: color-mix(in srgb, var(--n1) 34%, transparent) !important;
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
+  backdrop-filter: blur(18px) saturate(140%);
+}
+html[data-bg="image"][data-theme] body :is(.st-filter-chip, .sec-nav-chip, .chip).active {
+  background-color: color-mix(in srgb, var(--accent) 22%, transparent) !important;
+  border-color: color-mix(in srgb, var(--accent) 62%, transparent) !important;
+}
+html[data-bg="image"][data-theme] body :is(
+  .an-dock-wrap,
+  .an-float,
+  .an-panel,
+  .menu,
+  .popover,
+  .dropdown-menu
+) {
+  -webkit-backdrop-filter: blur(16px) saturate(130%);
+  backdrop-filter: blur(16px) saturate(130%);
 }
 /* 实色皮肤把窗口底与面板底都改成不透明的 --solid-panel，植物纹样在这个皮肤下
    不可见（纹样画在 body::before 里，而实色皮肤隐藏该层，见 base.css）。
@@ -215,13 +294,12 @@ html[data-theme="dark"] .app-shell::after {
 /* ---------- 4. L3 控件层：输入 / 按钮 / 选择卡 ---------- */
 :is(
   .st-input,
-  textarea:where(:not(.shot-textarea):not(.pin-text-input):not(.ee-source-editor):not(.ee-plain-editor)),
+  textarea:where(:not(.an-textarea):not(.pin-text-input):not(.ee-source-editor):not(.ee-plain-editor)),
   .st-color-hex,
   .select-field-trigger,
   .st-seg,
   .btn-secondary,
   .btn-ghost,
-  .st-palette-card,
   .st-bg-card,
   .ds-choice-card,
   .search-input,
@@ -244,7 +322,7 @@ html[data-theme="dark"] .app-shell::after {
   .st-input,
   .st-color-hex,
   .search-input,
-  textarea:where(:not(.shot-textarea):not(.pin-text-input):not(.ee-source-editor):not(.ee-plain-editor))
+  textarea:where(:not(.an-textarea):not(.pin-text-input):not(.ee-source-editor):not(.ee-plain-editor))
 ) {
   background-color: var(--solid-field) !important;
   border-color: var(--n3) !important;
@@ -312,12 +390,6 @@ html[data-theme="dark"] .app-shell::after {
   background-image: none !important;
 }
 
-/* ---------- 8. 兜底：任何残留的 backdrop-filter 一律关闭 ----------
-   放在最后，压过前面所有样式表里漏网的 blur。注意排除 shot/pin/toast：
-   它们在 App.tsx 已强制 data-surface=glass，这里不会命中。 */
-* {
-}
-
 /* ---------- 9. 文字渲染：实色面板上不需要玻璃投影 ---------- */
 body {
   text-shadow: none !important;
@@ -326,28 +398,7 @@ body {
   color: var(--solid-text-2) !important;
 }
 
-/* ---------- 10. 实色模式编辑器表格：语义灰阶，强调色只在选中态 ----------
-   覆盖 editor-readability.css 的玻璃版配方，改用中性灰（--n2 表头 / --n3 边框）。 */
-.rich-editor-host .ProseMirror th {
-  background-color: var(--n2) !important;
-  color: var(--text-1) !important;
-}
-.rich-editor-host .ProseMirror tr:nth-child(even) td {
-  background-color: color-mix(in srgb, var(--n2) 50%, var(--n1)) !important;
-}
-.rich-editor-host .ProseMirror th,
-.rich-editor-host .ProseMirror td {
-  border-color: var(--n3) !important;
-}
-/* 表头保持实心白底/深灰底，不被斑马纹规则波及 */
-.rich-editor-host .ProseMirror th {
-  background-color: var(--n2) !important;
-}
-/* 选中单元格：强调色淡染（唯一允许强调色的表格态） */
-.rich-editor-host .ProseMirror .selectedCell::after {
-  background: color-mix(in srgb, var(--accent) 18%, transparent) !important;
-}
-/* 实色模式下行号 gutter 用面板色，竖线用 n3 */
+/* ---------- 10. 实色模式行号 gutter：面板色 + n3 竖线 ---------- */
 .ee-rich-scroll .editor-prosemirror > *::before {
   background-color: var(--n1) !important;
   border-right-color: var(--n3) !important;
@@ -371,9 +422,9 @@ body {
   box-shadow: inset 0 1px 0 var(--n3) !important;
 }
 
-/* ---------- 12. macOS 聚焦态：3px 半透明强调色光圈 ---------- */
+/* ---------- 12. macOS 聚焦态：3px 半透明强调色光圈（排除标注透明文本框） ---------- */
 :is(.st-input, .search-input, .st-color-hex):focus,
-:is(input, textarea, select):focus-visible {
+:is(input, textarea:where(:not(.an-textarea):not(.pin-text-input)), select):focus-visible {
   outline: none !important;
   border-color: color-mix(in srgb, var(--accent) 62%, var(--n3)) !important;
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 26%, transparent) !important;
@@ -385,12 +436,12 @@ body {
 /* ---------- 13. 主按钮：macOS 填充式强调色（只在主操作出现） ---------- */
 .btn-primary {
   background-color: var(--accent) !important;
-  border-color: color-mix(in srgb, var(--accent) 82%, #000) !important;
+  border-color: color-mix(in srgb, var(--accent) 84%, var(--n0)) !important;
   color: var(--accent-text) !important;
   box-shadow: 0 1px 2px rgba(0, 0, 0, .12) !important;
 }
 .btn-primary:hover {
-  background-color: color-mix(in srgb, var(--accent) 88%, #000) !important;
+  background-color: color-mix(in srgb, var(--accent) 90%, var(--n0)) !important;
 }
 
 
@@ -615,8 +666,8 @@ body,
    15. 精修（2026-12-03）：把「平」做成「精致」
    ----------------------------------------------------------
    病因（用户反馈"实色模式廉价、没质感"）：
-   ① 三级文字只有两级真用：辅助小字被塞进边框色（#C2C2C8 / 1.9:1）；
-   ② 满屏 1px #DCDCE1 线框 + 同色面板，层次只剩线；
+   ① 三级文字只有两级真用：辅助小字被塞进边框色；
+   ② 满屏 1px 线框 + 同色面板，层次只剩线；
    ③ 激活 chip 直接灌满高饱和强调色，色块面积大、抢眼；
    ④ 圆角 16/24/10/8/6 与控件高度 28/30/36/38 混排。
    本段只做这四件事，不引入渐变 / 彩色高光 / 多层阴影。
@@ -672,7 +723,7 @@ html[data-theme] :is(.st-filter-chip, .sec-nav-chip, .chip).active {
   background-color: color-mix(in srgb, var(--accent) 20%, var(--solid-panel)) !important;
   background-image: none !important;
   border-color: color-mix(in srgb, var(--accent) 58%, var(--solid-edge)) !important;
-  color: color-mix(in srgb, var(--accent) 72%, #1D1D1F) !important;
+  color: color-mix(in srgb, var(--accent) 72%, var(--n7)) !important;
   box-shadow: none !important;
   font-weight: 600 !important;
 }
@@ -684,13 +735,13 @@ html[data-theme] .chip .chip-count {
   font-weight: 500 !important;
 }
 html[data-theme="dark"] :is(.st-filter-chip, .sec-nav-chip, .chip).active {
-  color: color-mix(in srgb, var(--accent) 62%, #FFFFFF) !important;
+  color: color-mix(in srgb, var(--accent) 62%, var(--n7)) !important;
   border-color: color-mix(in srgb, var(--accent) 52%, var(--solid-edge)) !important;
 }
 
 /* 15.4 输入域做成「凹槽」：界面是一整块白面，凹槽才有纵深；
    搜索框 / 输入框用 --solid-field（浅色 #F5F5F7），按钮用 --solid-control（#F0F0F3） */
-html[data-theme] :is(.search-input, .st-input, .st-color-hex, textarea:where(:not(.shot-textarea):not(.pin-text-input):not(.ee-source-editor):not(.ee-plain-editor))) {
+html[data-theme] :is(.search-input, .st-input, .st-color-hex, textarea:where(:not(.an-textarea):not(.pin-text-input):not(.ee-source-editor):not(.ee-plain-editor))) {
   background-color: var(--solid-field) !important;
   border-color: color-mix(in srgb, var(--solid-edge) 62%, var(--solid-panel)) !important;
   border-radius: 8px !important;
@@ -698,9 +749,9 @@ html[data-theme] :is(.search-input, .st-input, .st-color-hex, textarea:where(:no
 html[data-theme] :is(.search-input, .st-input, .st-color-hex):hover {
   border-color: var(--solid-edge-strong) !important;
 }
-/* 聚焦光圈收薄：由 26% / 3px 改为 18% / 3px，少一点"塑料蓝圈" */
+/* 聚焦光圈收薄：由 26% / 3px 改为 18% / 3px，少一点"塑料蓝圈"（排除标注透明文本框） */
 html[data-theme] :is(.search-input, .st-input, .st-color-hex):focus,
-html[data-theme] :is(input, textarea, select):focus-visible {
+html[data-theme] :is(input, textarea:where(:not(.an-textarea):not(.pin-text-input)), select):focus-visible {
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent) !important;
 }
 

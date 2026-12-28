@@ -10,7 +10,7 @@ interface EmptyStateProps {
 export default function EmptyState({ icon, title, sub, action }: EmptyStateProps) {
   return (
     <div className="empty-state">
-      <div className="empty-icon">{icon ?? <Clipboard size={28} />}</div>
+      <div className="empty-icon">{icon ?? <Clipboard size={22} />}</div>
       <div className="empty-title">{title}</div>
       <div className="empty-sub">{sub}</div>
       {action}

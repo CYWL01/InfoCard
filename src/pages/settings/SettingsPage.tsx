@@ -10,7 +10,6 @@ import {
   FolderOpen,
   Github,
   Globe,
-  Image,
   ImagePlus,
   Info,
   Key,
@@ -41,11 +40,10 @@ import { blobToBase64 } from "../../lib/ocr-export";
 import { isBuiltinWatermarkId, normalizeDefaultWatermarkId } from "../../lib/watermark-builtin";
 import { refreshSettings, useClipboardStore } from "../../store/clipboard";
 import { useI18nStore } from "../../store/i18n";
-import { PALETTES, useThemeStore, type LogoColor, type Palette, type Theme } from "../../store/theme";
+import { useThemeStore, type LogoColor, type Theme } from "../../store/theme";
 import { useSurfaceStore } from "../../store/surface";
 import { useEditorPrefsStore } from "../../store/editorPrefs";
-import { BG_DEFAULTS, useBackgroundStore } from "../../store/background";
-import { CUSTOM_DEFAULTS, useCustomStore, type CustomPalette } from "../../store/custom";
+import { useBackgroundStore } from "../../store/background";
 import { useToastStore } from "../../store/toast";
 import type { BackgroundAsset, BackupStats, Settings, WatermarkAsset } from "../../types";
 import { formatBytes, formatBytesApprox } from "../../lib/format-bytes";
@@ -91,7 +89,6 @@ function sizeStatusOf(s: Partial<Settings> | null | undefined, state: SizeState)
 import {
   ActionBar,
   ActionRow,
-  ChoiceCard,
   DangerRow,
   GroupTitle,
   KeycapRow,
@@ -100,7 +97,6 @@ import {
   SECTION_NAV,
   SettingRow,
   SettingSection,
-  SliderRow,
   Toggle,
   type SectionId,
 } from "./settings-ui";import "./settings.css";
@@ -210,7 +206,26 @@ type ModelCatalogItem = {
   downloaded: boolean;
   active: boolean;
   bundled: boolean;
+  bundled_present: boolean;
   path: string;
+};
+
+type OcrOptionItem = {
+  id: string;
+  name: string;
+  subtitle: string;
+  size_mb: number;
+  size_bytes: number;
+  sources: ModelSourceItem[];
+  installed: boolean;
+  active: boolean;
+  requires_runtime: boolean;
+  runtime_ready: boolean;
+  pros: string;
+  cons: string;
+  note: string;
+  model_path: string;
+  mmproj_path: string;
 };
 
 type EngineState = {
@@ -377,38 +392,102 @@ function evaluateModelFit(model: ModelCatalogItem, engine: EngineState | null): 
   return cpuFit();
 }
 
+/**
+ * 文本水印缩略图自适应字号：锁定容器宽高，二分求解不溢出的最大字号（7px–28px），
+ * 短文本自动放大、长文本自动缩小并换行，保证完整显示不截断。
+ */
+function WmThumbText({ text }: { text: string }) {
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const spanRef = useRef<HTMLSpanElement>(null);
+  const [fontSize, setFontSize] = useState(18);
+
+  useEffect(() => {
+    const wrap = wrapRef.current;
+    const span = spanRef.current;
+    if (!wrap || !span) return;
+    const fit = () => {
+      const style = window.getComputedStyle(wrap);
+      const padX = parseFloat(style.paddingLeft || "0") + parseFloat(style.paddingRight || "0");
+      const padY = parseFloat(style.paddingTop || "0") + parseFloat(style.paddingBottom || "0");
+      const maxW = Math.max(12, wrap.clientWidth - padX);
+      const maxH = Math.max(12, wrap.clientHeight - padY);
+      const minFs = 7;
+      const maxFs = 28;
+      const prev = span.style.fontSize;
+      const prevWrap = span.style.overflowWrap;
+      const prevBreak = span.style.wordBreak;
+      const search = (loInit: number, hiInit: number) => {
+        let lo = loInit;
+        let hi = hiInit;
+        let hit = 0;
+        while (lo <= hi) {
+          const mid = Math.floor((lo + hi) / 2);
+          span.style.fontSize = `${mid}px`;
+          if (span.scrollWidth <= maxW + 1 && span.scrollHeight <= maxH + 1) {
+            hit = mid;
+            lo = mid + 1;
+          } else {
+            hi = mid - 1;
+          }
+        }
+        return hit;
+      };
+      // 先尝试不拆单词（让 "infocard" 这类短英文尽量一行完整放大显示）
+      span.style.overflowWrap = "normal";
+      span.style.wordBreak = "normal";
+      let best = search(11, maxFs);
+      // 放不下时允许任意处换行，一直缩到 7px 保证全文完整可见
+      if (!best) {
+        span.style.overflowWrap = "anywhere";
+        span.style.wordBreak = "break-word";
+        best = search(minFs, maxFs) || minFs;
+      }
+      span.style.fontSize = prev;
+      span.style.overflowWrap = prevWrap;
+      span.style.wordBreak = prevBreak;
+      setFontSize((cur) => (cur === best ? cur : best));
+    };
+    fit();
+    const ro = new ResizeObserver(fit);
+    ro.observe(wrap);
+    return () => ro.disconnect();
+  }, [text]);
+
+  return (
+    <div ref={wrapRef} className="st-wm-thumb-text" title={text}>
+      <span
+        ref={spanRef}
+        style={{
+          fontSize,
+          display: "inline-block",
+          maxWidth: "100%",
+          overflowWrap: "anywhere",
+          wordBreak: "break-word",
+          lineHeight: 1.18,
+          textAlign: "center",
+        }}
+      >
+        {text}
+      </span>
+    </div>
+  );
+}
+
 export default function SettingsPage() {
   const t = useI18nStore((s) => s.t);
   const theme = useThemeStore((s) => s.theme);
   const setTheme = useThemeStore((s) => s.setTheme);
-  const palette = useThemeStore((s) => s.palette);
-  const setPalette = useThemeStore((s) => s.setPalette);
   const logoColor = useThemeStore((s) => s.logoColor);
   const setLogoColor = useThemeStore((s) => s.setLogoColor);
   const surface = useSurfaceStore((s) => s.surface);
   const showLineNumbers = useEditorPrefsStore((s) => s.showLineNumbers);
   const setShowLineNumbers = useEditorPrefsStore((s) => s.setShowLineNumbers);
-  const custom = useCustomStore();
   const bg = useBackgroundStore();
-  const [customOpen, setCustomOpen] = useState(false);
   const [bgImporting, setBgImporting] = useState(false);
   /** 批量导入进度，如 3/8；空串表示没在导入 */
   const [bgProgress, setBgProgress] = useState("");
   const [activeSection, setActiveSection] = useState<SectionId>("sec-general");
   const paneRef = useRef<HTMLDivElement | null>(null);
-  const [customDraft, setCustomDraft] = useState<CustomPalette>({ ...CUSTOM_DEFAULTS });
-  const [customBefore, setCustomBefore] = useState<CustomPalette>({ ...CUSTOM_DEFAULTS });
-  const openCustom = () => {
-    const snap = { background: custom.background, glass: custom.glass, primary: custom.primary, secondary: custom.secondary, text: custom.text };
-    setCustomBefore(snap);
-    setCustomDraft(snap);
-    setCustomOpen(true);
-  };
-  const patchCustom = (patch: Partial<CustomPalette>) => {
-    const next = { ...customDraft, ...patch };
-    setCustomDraft(next);
-    custom.patch(patch);
-  };
   const push = useToastStore((s) => s.push);
 
   const [dataRoot, setDataRootState] = useState("");
@@ -419,6 +498,11 @@ export default function SettingsPage() {
   const [logDir, setLogDir] = useState("");
   useEffect(() => {
     void api.getLogDir().then(setLogDir).catch(() => {});
+  }, []);
+  /** 导出图片目录：安装目录\exports\（不可写时回退数据目录\exports\），与标题栏「打开导出文件夹」同源 */
+  const [exportDir, setExportDir] = useState("");
+  useEffect(() => {
+    void api.getExportDir().then(setExportDir).catch(() => {});
   }, []);
   /** 顶部搜索：命中项跨域显示，不命中的行临时收起 */
   const [query, setQuery] = useState("");
@@ -461,7 +545,7 @@ export default function SettingsPage() {
     const q = query.trim().toLowerCase();
     const sections = Array.from(root.querySelectorAll<HTMLElement>(".st-pane-inner > .st-section"));
     const ROW_SEL =
-      ".st-row, .st-appearance-modes, .st-about-hero, .st-about-link-row, .st-trans-notes, .st-glossary, .st-engine-strip, .st-model-card, .st-model-center, .st-winsize, .st-winsize-row, .st-palette-grid, .st-bg-grid, .st-bg-import-grid, .st-wm-grid, .st-wm-card, .st-wm-tools, .st-altpaste, .st-backup-panel, .st-ai-actions, .st-actions";
+      ".st-row, .st-appearance-modes, .st-about-hero, .st-about-link-row, .st-trans-notes, .st-glossary, .st-engine-strip, .st-model-card, .st-model-center, .st-winsize, .st-winsize-row, .st-bg-grid, .st-bg-import-grid, .st-wm-grid, .st-wm-card, .st-wm-tools, .st-altpaste, .st-backup-panel, .st-ai-actions, .st-actions";
     let total = 0;
     for (const sec of sections) {
       const rows = Array.from(sec.querySelectorAll<HTMLElement>(ROW_SEL));
@@ -541,25 +625,6 @@ export default function SettingsPage() {
     } catch { /* 图库读取失败不阻断设置页 */ }
   }, []);
 
-  /**
-   * 图片壁纸的配色：由后端解码取主色，生成整套 5 色配色并切到「自定义」。
-   * 灰阶 / 低饱和图由后端回落到冷灰蓝；整张图读不出来时回落「冷灰」预设。
-   */
-  const applyImagePalette = useCallback(
-    async (path: string) => {
-      try {
-        const p = await api.extractPalette(path);
-        custom.patch(p);
-        setPalette("custom");
-        return true;
-      } catch {
-        setPalette("coolgray");
-        return false;
-      }
-    },
-    [custom, setPalette]
-  );
-
   const importBackground = useCallback(
     async (files: File[]) => {
       if (bgImporting || files.length === 0) return;
@@ -581,13 +646,7 @@ export default function SettingsPage() {
           const version = Date.now();
           bg.patch({ kind: "image", imagePath: lastPath, version, accentManual: false });
           await loadGallery();
-          // 导入图即时取一套主色配色；取色失败时回落冷灰，不让配色停在上一张壁纸。
-          const ok = await applyImagePalette(lastPath);
-          push(
-            ok
-              ? `已添加 ${added} 张背景图，已按图片自动配色`
-              : `已添加 ${added} 张背景图，取色失败，已回落到冷灰配色`
-          );
+          push(`已添加 ${added} 张背景图`);
         }
       } catch (err) {
         push(String(err), "err");
@@ -596,7 +655,7 @@ export default function SettingsPage() {
         setBgProgress("");
       }
     },
-    [bg, bgImporting, push, loadGallery, applyImagePalette]
+    [bg, bgImporting, push, loadGallery]
   );
 
   const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
@@ -649,6 +708,8 @@ export default function SettingsPage() {
   const [engine, setEngine] = useState<EngineState | null>(null);
   /** 可选模型清单（内置 / 可下载升级档） */
   const [models, setModels] = useState<ModelCatalogItem[]>([]);
+  /** OCR 模型选项（默认完整包 + 社区新版） */
+  const [ocrOpts, setOcrOpts] = useState<OcrOptionItem[]>([]);
   /** Remaining disk space (MB) on the model directory volume; hint only. */
   const [diskFreeMb, setDiskFreeMb] = useState<number | null>(null);
   /** Result of checking the official Xiaomi-OCR-0 upstream. */
@@ -947,58 +1008,8 @@ export default function SettingsPage() {
       .catch((e) => push(String(e), "err"));
   }, [push, hkOn.altpaste]);
 
-  // 设置页任意交互都记入运行日志（捕获阶段，覆盖所有按钮/开关/输入/下拉/卡片）
-  useEffect(() => {
-    const root = document.querySelector(".settings-window");
-    if (!root) return;
-    let lastKey = "";
-    let lastAt = 0;
-    let inputTimer: number | undefined;
-    const emit = (tag: string, detail: string) => {
-      const key = `${tag}|${detail}`;
-      const now = Date.now();
-      if (key === lastKey && now - lastAt < 300) return;
-      lastKey = key;
-      lastAt = now;
-      void api.logEvent(tag, detail).catch(() => {});
-    };
-    const pick = (target: EventTarget | null) => {
-      const el = target instanceof Element ? (target as HTMLElement) : null;
-      const hit = el?.closest<HTMLElement>(
-        'button, label, input, select, textarea, [role="switch"], .st-row-toggle, .st-wm-card, .st-bg-gallery-item, .st-about-link-row, .st-nav-item'
-      );
-      if (!hit) return null;
-      const raw = hit.getAttribute("aria-label") || hit.getAttribute("title")
-        || hit.textContent || hit.getAttribute("placeholder") || "";
-      const text = raw.replace(/\s+/g, " ").trim().slice(0, 48);
-      const scope = hit.classList.contains("st-nav-item") || hit.classList.contains("nav-item")
-        ? "导航"
-        : hit.closest(".st-block")?.querySelector(".st-block-head h3")?.textContent?.replace(/\s*\d+\s*$/, "").trim()
-          || hit.closest(".st-section")?.getAttribute("aria-label")
-          || "设置";
-      return { scope, text: text || hit.tagName.toLowerCase() };
-    };
-    const onAction = (e: Event) => {
-      const r = pick(e.target);
-      if (r) emit(r.scope, r.text);
-    };
-    const onInput = (e: Event) => {
-      const r = pick(e.target);
-      if (!r || !(e.target instanceof HTMLInputElement) || e.target.type === "range") return;
-      window.clearTimeout(inputTimer);
-      const { scope, text } = r;
-      inputTimer = window.setTimeout(() => emit(scope, `输入 ${text}`), 800);
-    };
-    root.addEventListener("click", onAction, true);
-    root.addEventListener("change", onAction, true);
-    root.addEventListener("input", onInput, true);
-    return () => {
-      root.removeEventListener("click", onAction, true);
-      root.removeEventListener("change", onAction, true);
-      root.removeEventListener("input", onInput, true);
-      window.clearTimeout(inputTimer);
-    };
-  }, []);
+  // 2026-12-28：默认运行日志不再记录设置页的逐次点击/切换/输入（噪声太大）。
+  // 只保留错误、自动降级与少数不可逆操作，具体由各功能在失败分支自行上报。
 
   useEffect(() => {
     void api.getLastExportAt().then(setLastExportAt).catch(() => {});
@@ -1177,12 +1188,18 @@ export default function SettingsPage() {
     }
     try {
       setEngine(await api.engineInfo());
-      setModels(await api.modelCatalog());
+    } catch {
+      /* 没有推理运行时（如极简版）时引擎信息不可用，不影响模型清单 */
+    }
+    try {
+      const [cat, opts] = await Promise.all([api.modelCatalog(), api.ocrOptions()]);
+      setModels(cat);
+      setOcrOpts(opts);
       void api.modelDiskFree().then(setDiskFreeMb).catch(() => {});
       const running = await api.modelDownloadState();
       setDl((cur) => cur ?? (running ? { id: running, percent: 0, phase: "progress", message: "正在下载" } : null));
     } catch {
-      /* 引擎/模型清单读取失败不影响其它分区 */
+      /* 模型清单读取失败不影响其它分区 */
     }
     try {
       setWmAssets(await api.listWatermarks());
@@ -1309,6 +1326,7 @@ export default function SettingsPage() {
       setVlmRunning(info.running);
       setVlmFilesReady(info.files_ready);
       setAiStatus(await api.textAiStatus());
+      setOcrOpts(await api.ocrOptions());
       push("模型状态已刷新", "info");
     } catch (e) {
       push(String(e), "err");
@@ -1320,7 +1338,9 @@ export default function SettingsPage() {
   /** 模型清单 + 运行后端：下载 / 切换之后统一刷新 */
   const refreshModels = async () => {
     try {
-      setModels(await api.modelCatalog());
+      const [cat, opts] = await Promise.all([api.modelCatalog(), api.ocrOptions()]);
+      setModels(cat);
+      setOcrOpts(opts);
       setAiStatus(await api.textAiStatus());
       setEngine(await api.engineInfo());
       void api.modelDiskFree().then(setDiskFreeMb).catch(() => {});
@@ -1333,6 +1353,9 @@ export default function SettingsPage() {
   useEffect(() => {
     if (dlPanelId === null) return;
     void api.modelDiskFree().then(setDiskFreeMb).catch(() => {});
+    // 极简版 / 没有运行时的情况下 engineInfo 可能失败，打开面板时兜底重新拉一次清单与 OCR 选项
+    void refreshModels();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dlPanelId]);
 
   /** Check the official Xiaomi-OCR-0 repo for a possible newer commit / release. */
@@ -1366,17 +1389,28 @@ export default function SettingsPage() {
       "model-download",
       (e) => {
         const p = e.payload;
+        const isOcrDl = p.id === "ocr-default" || p.id === "ocr-community";
         if (p.phase === "done") {
           setDl(null);
           void refreshModels();
-          push("模型下载完成，可在「下载与管理模型」中启用", "ok");
+          if (isOcrDl) {
+            void api.ocrVlmInfo().then((info) => {
+              setOcrInfo(info);
+              setVlmRunning(info.running);
+              setVlmFilesReady(info.files_ready);
+            }).catch(() => {});
+            push(p.message || "OCR 模型已就绪", "ok");
+          } else {
+            push("模型下载完成，可在「下载与管理模型」中启用", "ok");
+          }
           return;
         }
         if (p.phase === "error") {
           setDl(null);
           const msg = p.message || "下载失败";
           if (msg.includes("已取消")) push(msg, "info");
-          else push(`${msg}（若为网络受限，可切换魔搭 / HuggingFace 来源，或自备代理、加速环境）`, "err");
+          else if (isOcrDl) push(`${msg}（可切换下载来源后重试）`, "err");
+          else push(`${msg}（若为网络受限，可切换魔搭 / HuggingFace / hf-mirror 来源，或自备代理、加速环境）`, "err");
           return;
         }
         if (p.phase === "cancelled") {
@@ -1454,7 +1488,7 @@ export default function SettingsPage() {
     return list[0]?.id ?? "";
   };
 
-  const sourceLabel = (m: ModelCatalogItem, id?: string): string => {
+  const sourceLabel = (m: { sources?: ModelSourceItem[] }, id?: string): string => {
     const hit = (m.sources ?? []).find((s) => s.id === id);
     return hit?.label ?? id ?? "";
   };
@@ -1490,6 +1524,67 @@ export default function SettingsPage() {
       await api.modelRemove(id);
       await refreshModels();
       push("模型文件已删除", "info");
+    } catch (e) {
+      push(String(e).replace(/^Error:\s*/, ""), "err");
+    } finally {
+      setModelBusy(false);
+    }
+  };
+
+  /** 仅刷新 OCR 状态与选项（不弹「模型状态已刷新」提示） */
+  const refreshOcrOnly = async () => {
+    try {
+      const info = await api.ocrVlmInfo();
+      setOcrInfo(info);
+      setVlmRunning(info.running);
+      setVlmFilesReady(info.files_ready);
+      setOcrOpts(await api.ocrOptions());
+    } catch {
+      /* 状态刷新失败不阻断 */
+    }
+  };
+
+  /** 下载 OCR 模型：默认完整包（含运行时）或社区新版（仅权重） */
+  const downloadOcr = async (opt: OcrOptionItem, source?: string) => {
+    if (dl) return;
+    const sourceId = source || dlSources[opt.id] || opt.sources[0]?.id || "";
+    setDl({ id: opt.id, source: sourceId, percent: 0, phase: "start", message: "开始下载" });
+    try {
+      await api.ocrDownload(opt.id, sourceId || undefined);
+    } catch (e) {
+      push(`${String(e).replace(/^Error:\s*/, "")}（可切换下载来源后重试）`, "err");
+    } finally {
+      setDl(null);
+      await refreshModels();
+      await refreshOcrOnly();
+    }
+  };
+
+  /** 启用已下载的社区新版 OCR（成对设置主模型 + mmproj） */
+  const useOcrCommunity = async (opt: OcrOptionItem) => {
+    if (modelBusy || dl) return;
+    setModelBusy(true);
+    try {
+      await api.ocrVlmSetModel(opt.model_path, opt.mmproj_path);
+      await refreshModels();
+      await refreshOcrOnly();
+      push("已切换为社区新版 OCR（与内置默认不是同一份模型；可随时点「恢复内置」）", "ok");
+    } catch (e) {
+      push(String(e).replace(/^Error:\s*/, ""), "err");
+    } finally {
+      setModelBusy(false);
+    }
+  };
+
+  /** 删除社区新版 OCR 权重（使用中需先恢复内置） */
+  const removeOcrCommunity = async () => {
+    if (modelBusy || dl) return;
+    setModelBusy(true);
+    try {
+      await api.ocrCommunityRemove();
+      await refreshModels();
+      await refreshOcrOnly();
+      push("社区新版 OCR 权重已删除（内置默认模型不受影响）", "info");
     } catch (e) {
       push(String(e).replace(/^Error:\s*/, ""), "err");
     } finally {
@@ -2041,6 +2136,12 @@ export default function SettingsPage() {
             </div>
             <div className="st-block-body">
           <div className="st-toggle-grid">
+          <div className="st-row-toggle st-theme-cell" role="group" aria-label="主题外观">
+            <span className="st-row-label">主题外观</span>
+            <span className="st-row-control">
+              <Segmented options={themeOptions} value={theme} onChange={setTheme} />
+            </span>
+          </div>
           <Toggle
             label={t("autostart")}
             value={settings.autostart}
@@ -2143,90 +2244,12 @@ export default function SettingsPage() {
           </div>
         </SettingSection>
 
-        {/* 外观 */}
-        <SettingSection
-          id="blk-appearance"
-          active={activeSection === "sec-look"}
-          title="外观"
-        >
-          <div className="st-block st-block-bare">
-            <div className="st-block-body">
-          <div className="st-appearance-modes">
-            <div className="st-appearance-mode">
-              <Segmented options={themeOptions} value={theme} onChange={setTheme} />
-            </div>
-          </div>
-            </div>
-          </div>
-
-          <div className="st-block">
-            <div className="st-block-head">
-              <h3>配色方案</h3>
-            </div>
-            <div className="st-block-body">
-            <div className="st-palette-grid">
-              {PALETTES.map((p: (typeof PALETTES)[number]) => (
-                <ChoiceCard
-                  key={p.id}
-                  variant="palette"
-                  active={palette === p.id}
-                  title={p.nameZh}
-                  accentColor={p.swatch[2]}
-                  onClick={() => {
-                    setPalette(p.id as Palette);
-                    // 手动选配色：只在当前这张壁纸上生效，下次换壁纸仍会被壁纸覆盖。
-                    bg.patch({ accentManual: true });
-                    if (p.id === "custom") openCustom();
-                  }}
-                  media={
-                    <span className="st-palette-swatches">
-                      {p.swatch.map((c) => (
-                        <i key={c} style={{ background: c }} />
-                      ))}
-                    </span>
-                  }
-                />
-              ))}
-            </div>
-            </div>
-          </div>
-        </SettingSection>
-
         {/* 壁纸 */}
         <SettingSection
           id="blk-bg"
           active={activeSection === "sec-look"}
           title="背景"
         >
-          <div className="st-block">
-            <div className="st-block-head">
-              <h3>背景</h3>
-              <span className="st-wm-dir-tip">
-                {"只保留实色（跟随明暗）和你自己导入的图片；内置预设壁纸已全部删除"}
-              </span>
-            </div>
-            <div className="st-block-body">
-          <SliderRow
-            label="背景模糊"
-            value={bg.blur}
-            min={0}
-            max={60}
-            format={(n) => `${n}px`}
-            onChange={(n) => bg.patch({ blur: n })}
-            onReset={() => bg.patch({ blur: BG_DEFAULTS.blur })}
-          />
-          <SliderRow
-            label="背景蒙版浓度"
-            value={Math.round(bg.scrim * 100)}
-            min={0}
-            max={100}
-            format={(n) => `${n}%`}
-            onChange={(n) => bg.patch({ scrim: n / 100 })}
-            onReset={() => bg.patch({ scrim: BG_DEFAULTS.scrim })}
-          />
-            </div>
-          </div>
-
           <div className="st-block">
             <div className="st-block-head">
               <h3>我的图片</h3>
@@ -2279,6 +2302,33 @@ export default function SettingsPage() {
               />
             </label>
 
+            <div
+              className={`st-bg-gallery-item st-bg-default-item${bg.kind !== "image" ? " is-active" : ""}`}
+            >
+              <button
+                className="st-bg-gallery-thumb st-bg-default-thumb"
+                title="默认：跟随主题纯色，不启用图片背景"
+                onClick={() => {
+                  const version = Date.now();
+                  void api.clearBackground(version).then(() => {
+                    bg.patch({ kind: "plain", imagePath: null, version, accentManual: false });
+                    setBgSelectedId("");
+                  }).catch((e) => push(String(e), "err"));
+                }}
+              >
+                <span className="st-bg-default-miniwin" aria-hidden="true">
+                  <span className="st-bg-default-mw-bar"><i></i><i></i><i></i></span>
+                  <span className="st-bg-default-mw-body">
+                    <span className="st-bg-default-mw-side" />
+                    <span className="st-bg-default-mw-main"><b></b><b></b><b></b></span>
+                  </span>
+                </span>
+              </button>
+              <div className="st-bg-gallery-meta">
+                <span className="st-bg-gallery-name st-bg-default-name">默认（纯色）</span>
+              </div>
+            </div>
+
             {bgGallery.map((it) => (
               <div
                 key={it.id}
@@ -2292,8 +2342,6 @@ export default function SettingsPage() {
                     void api.selectBackground(it.id, version).then(() => {
                       bg.patch({ kind: "image", imagePath: it.path, version, accentManual: false });
                       setBgSelectedId(it.id);
-                      // 换图片壁纸 = 重新取色，手选配色被覆盖。
-                      void applyImagePalette(it.path);
                     }).catch((e) => push(String(e), "err"));
                   }}
                   style={{ backgroundImage: `url("${toLocalUrl(it.path)}")` }}
@@ -2343,9 +2391,8 @@ export default function SettingsPage() {
                         const sel = list.items.find((x) => x.id === list.selected_id);
                         if (sel) {
                           bg.patch({ kind: "image", imagePath: sel.path, version, accentManual: false });
-                          void applyImagePalette(sel.path);
                         } else {
-                          // 图库已空：回落到默认预设壁纸，配色同步回该壁纸的配套色板
+                          // 图库已空：回落到跟随主题的纯色底
                           bg.patch({ kind: "plain", imagePath: null, version, accentManual: false });
                         }
                       }
@@ -2529,7 +2576,7 @@ export default function SettingsPage() {
                         {a.kind === "image" && a.data_url ? (
                           <img src={a.data_url} alt="" />
                         ) : (
-                          <span className="st-wm-thumb-text">{a.text?.slice(0, 2) || "文"}</span>
+                          <WmThumbText text={a.text || "文"} />
                         )}
                       </div>
                       <div className="st-wm-meta">
@@ -2695,13 +2742,25 @@ export default function SettingsPage() {
                   <div className="st-model-identity">
                     <div className="st-model-name">
                       <span className="st-model-title">{ocrInfo?.builtin === false ? ocrInfo.model : "Xiaomi-OCR-0"}</span>
-                      <span className="st-model-scope">{ocrInfo?.builtin === false ? "来源：自定义本地" : "来源：内置本地"}</span>
+                      <span className="st-model-scope">
+                        {ocrInfo?.builtin === false
+                          ? "来源：自定义本地"
+                          : ocrInfo?.runtime_ready && ocrInfo?.files_ready
+                            ? "来源：内置本地"
+                            : "来源：未内置"}
+                      </span>
                       <span className="st-model-quant">Q4_K_M</span>
                     </div>
                     <div className="st-model-purpose">截图文字识别 / 图片转文字</div>
                   </div>
                   <div className="st-model-head-actions">
                     <button className="st-fn-more" onClick={() => setLimitsFor("ocr")}>能力与边界</button>
+                    <button
+                      className={`st-model-download-btn${dl && (dl.id === "ocr-default" || dl.id === "ocr-community") ? " is-active" : ""}`}
+                      onClick={openModelPanel}
+                    >
+                      {ocrInfo && (!ocrInfo.runtime_ready || !ocrInfo.files_ready) ? "下载模型" : "模型中心"}
+                    </button>
                     <button className="st-model-main-btn" onClick={() => void pickOcrModel()} disabled={modelBusy}>更换模型</button>
                   </div>
                 </div>
@@ -2715,6 +2774,14 @@ export default function SettingsPage() {
                     )}
                   </div>
                 </div>
+                {ocrInfo && (!ocrInfo.runtime_ready || !ocrInfo.files_ready) && (
+                  <div className="st-net-note">
+                    <Info size={13} />
+                    <span>
+                      未检测到完整的 OCR 运行时 / 模型：点「下载模型」打开模型中心，下载默认 OCR 包（含运行时，约 1.47 GB）即可补齐；已有运行时也可下载社区新版 OCR 权重（约 754 MB）。
+                    </span>
+                  </div>
+                )}
                 <div className="st-ocr-extra">
                   <div className="st-ocr-links">
                     <button
@@ -2777,7 +2844,13 @@ export default function SettingsPage() {
                       <span className="st-model-title">
                         {(aiStatus?.model ? aiStatus.model.replace(/\.gguf$/i, "") : "MiniCPM5-2B").replace(/[-_]Q4_K_M$/i, "")}
                       </span>
-                      <span className="st-model-scope">{aiStatus?.builtin === false ? "来源：自定义本地" : "来源：内置本地"}</span>
+                      <span className="st-model-scope">
+                        {!aiStatus?.installed
+                          ? "来源：未内置"
+                          : aiStatus?.builtin === false
+                            ? "来源：自定义本地"
+                            : "来源：内置本地"}
+                      </span>
                       <span className="st-model-quant">Q4_K_M</span>
                     </div>
                     <div className="st-model-purpose">资料夹智能整理 / 翻译</div>
@@ -3101,6 +3174,21 @@ export default function SettingsPage() {
                 <button className="btn btn-danger btn-sm" onClick={() => setConfirmClearLogs(true)}>清空</button>
               </div>
             </div>
+            <div className="st-data-path-row">
+              <span className="st-data-path-label">导出图片目录（带水印 / 无水印）</span>
+              <div className="st-data-path-controls">
+                <div className="st-data-root" title={exportDir}>{exportDir || "读取中…"}</div>
+                <button
+                  className="btn btn-secondary btn-sm"
+                  disabled={!exportDir}
+                  onClick={() => void api.openExportDir().then((p) => setExportDir(p)).catch((e) => push(String(e), "err"))}
+                  title="在资源管理器中打开导出图片目录"
+                >
+                  <FolderOpen size={13} />
+                  {"打开"}
+                </button>
+              </div>
+            </div>
           </div>
             </div>
           </div>
@@ -3179,7 +3267,7 @@ export default function SettingsPage() {
               logs.map((l, i) => (
                 <div className="st-log-item" key={`${l.ts}-${i}`}>
                   <span className="st-log-ts">{l.ts}</span>
-                  <span className={`st-log-level ${l.level}`}>{l.level === "error" ? "错误" : "信息"}</span>
+                  <span className={`st-log-level ${l.level}`}>{l.level === "error" ? "错误" : l.level === "warn" ? "警告" : "信息"}</span>
                   <span className="st-log-action">{l.action}</span>
                   <span className="st-log-detail" title={l.detail}>{l.detail}</span>
                 </div>
@@ -3445,56 +3533,6 @@ export default function SettingsPage() {
       </Modal>
 
       <Modal
-        open={customOpen}
-        title={"自定义配色"}
-        onClose={() => { custom.patch(customBefore); setCustomOpen(false); }}
-        footer={
-          <>
-            <button className="btn btn-secondary" onClick={() => { custom.patch(customBefore); setCustomOpen(false); }}>
-              {t("cancel")}
-            </button>
-            <button className="btn btn-secondary" onClick={() => { custom.reset(); setCustomDraft({ ...CUSTOM_DEFAULTS }); }}>
-              {"恢复液态光学"}
-            </button>
-            <button className="btn btn-primary" onClick={() => setCustomOpen(false)}>
-              {"保存"}
-            </button>
-          </>
-        }
-      >
-        <div className="st-custom-colors">
-          {[
-            ["background", "背景色", "窗口底色、渐变、光斑"],
-            ["glass", "玻璃底色", "标题栏、卡片、详情、弹窗玻璃"],
-            ["primary", "主强调色", "主按钮、选中态、焦点边框"],
-            ["secondary", "次强调色", "外发光、次标签、Toast 图标"],
-            ["text", "文字色", "标题、正文、字段值"],
-          ].map(([key, label, desc]) => (
-            <label className="st-custom-color-row" key={key} title={desc}>
-              <span className="st-color-preview" style={{ background: (customDraft as any)[key] }} />
-              <span className="st-row-main">
-                <span className="st-row-label">{label}</span>
-              </span>
-              <input
-                type="color"
-                value={(customDraft as any)[key]}
-                onChange={(e) => patchCustom({ [key]: e.target.value } as Partial<CustomPalette>)}
-              />
-              <input
-                className="st-color-hex"
-                value={(customDraft as any)[key]}
-                onChange={(e) => {
-                  const v = e.target.value;
-                  if (/^#[0-9a-fA-F]{6}$/.test(v)) patchCustom({ [key]: v } as Partial<CustomPalette>);
-                  else setCustomDraft({ ...customDraft, [key]: v } as CustomPalette);
-                }}
-              />
-            </label>
-          ))}
-        </div>
-      </Modal>
-
-      <Modal
         open={confirmClear}
         title={t("clearAll")}
         onClose={() => setConfirmClear(false)}
@@ -3673,21 +3711,22 @@ export default function SettingsPage() {
       >
         <div className="st-dl-panel">
           <div className="st-dl-panel-note">
-            管理全部本地文本模型：内置模型随安装包提供，可下载模型支持魔搭 ModelScope 与 HuggingFace 来源，保存到本机数据目录；关闭面板不会中断下载。
+            管理 OCR 与本地文本模型：默认模型随完整版内置，轻量版 / 极简版缺什么就在下面下载补齐；文本模型支持魔搭 ModelScope、HuggingFace 官方与 hf-mirror 国内镜像，OCR 默认包支持 GitHub Release 官方与国内加速镜像；关闭面板不会中断下载。
           </div>
           <div className="st-dl-guide">
             <div className="st-dl-guide-title">模型选择要求</div>
             <ul>
               <li>文本模型同时承担「翻译」与「资料夹智能整理」；需要是 llama.cpp 可加载的 GGUF 指令/对话模型（带 chat template）。</li>
               <li>清单只列出可选档位，不内置、不限制下载，是否使用由你按本机显存与内存自行决定；每个模型下方会按当前硬件动态显示「整卡运行 / GPU + CPU 混合 / 纯 CPU / 内存可能不足」。</li>
-              <li>拿不准时建议先用内置 2B 或「均衡」档；也可以直接导入本地 GGUF，应用会做结构校验与试译后再启用。</li>
-              <li>OCR 主模型与 mmproj 必须版本匹配；关闭本面板不会中断下载，重新打开可继续查看进度。</li>
+              <li>拿不准时建议先用默认 2B（完整版内置；轻量版 / 极简版可下载）或「均衡」档；也可以直接导入本地 GGUF，应用会做结构校验与试译后再启用。</li>
+              <li>OCR 主模型与 mmproj 必须版本匹配；极简版首次补齐 OCR 请下载「默认版（含运行时）」；已有运行时的机器可另下「社区新版」仅权重（约 754 MB）。</li>
+              <li>社区新版与内置默认版不是同一份模型文件，实测速度基本持平、识别质量互有胜负；下载源锁定本次验证的 revision，上游后续变化由后续版本适配更新。关闭本面板不会中断下载，重新打开可继续查看进度。</li>
             </ul>
           </div>
           <div className="st-net-note">
             <Info size={13} />
             <span>
-              网络提示：魔搭 ModelScope 国内通常可直接下载；HuggingFace 来源与 GitHub 相关页面 / 更新检测在部分网络环境下可能需要自备代理或加速工具。下载失败可切换来源，或打开项目主页手动获取模型后通过本地导入 / 更换模型使用。
+              网络提示：魔搭 ModelScope 与 hf-mirror 国内通常可直接下载；HuggingFace 官方源与 GitHub 相关页面在部分网络环境下可能需要自备代理或加速工具，OCR 默认包可切到 ghfast.top / gh-proxy.com / ghproxy.net 国内加速。下载失败可切换来源；也可以手动下载后通过本地导入 / 更换模型使用。
             </span>
           </div>
           {diskFreeMb !== null && diskFreeMb > 0 && (
@@ -3695,6 +3734,196 @@ export default function SettingsPage() {
               模型目录所在磁盘剩余约 {formatMb(diskFreeMb)}；下载前会检查空间，只提示不阻止下载。
             </div>
           )}
+          <div className="st-dl-tier-group">
+            <div className="st-dl-tier-head">
+              <span className="st-dl-tier is-balanced">OCR 模型</span>
+              <span className="st-dl-tier-hint">极简版 / 轻量版缺什么下什么：默认包含运行时，社区新版仅权重</span>
+            </div>
+            {ocrOpts.map((o) => {
+              const isDl = dl?.id === o.id;
+              const pickedSrc = dlSources[o.id];
+              const srcId =
+                pickedSrc && o.sources.some((s) => s.id === pickedSrc)
+                  ? pickedSrc
+                  : o.sources[0]?.id ?? "";
+              const shownSource =
+                o.sources.find((s) => s.id === (isDl && dl?.source ? dl.source : srcId)) ??
+                o.sources[0];
+              const needRuntime = o.requires_runtime && !o.runtime_ready;
+              const busyOcr = modelBusy || !!dl;
+              return (
+                <div
+                  key={o.id}
+                  className={`st-dl-model${isDl ? " is-focus" : ""}${o.active ? " is-active" : ""}`}
+                >
+                  <div className="st-dl-model-head">
+                    <div className="st-dl-model-title">
+                      <span className="st-dl-model-name">{o.name}</span>
+                      {o.active && <span className="st-model-ver-tag">使用中</span>}
+                      {o.installed && !o.active && (
+                        <span className="st-model-ver-params">已下载</span>
+                      )}
+                    </div>
+                    <div className="st-dl-model-actions">
+                      {isDl ? (
+                        <button
+                          className="btn btn-secondary btn-sm"
+                          onClick={() => void api.modelDownloadCancel()}
+                        >
+                          取消下载
+                        </button>
+                      ) : o.active ? (
+                        <>
+                          <span className="st-model-ver-badge">已启用</span>
+                          {o.id === "ocr-community" && (
+                            <button
+                              className="btn btn-secondary btn-sm"
+                              onClick={() => void restoreOcrModel()}
+                              disabled={busyOcr}
+                            >
+                              恢复内置
+                            </button>
+                          )}
+                        </>
+                      ) : o.installed ? (
+                        o.id === "ocr-community" ? (
+                          <>
+                            <button
+                              className="btn btn-primary btn-sm"
+                              onClick={() => void useOcrCommunity(o)}
+                              disabled={busyOcr || needRuntime}
+                              title={
+                                needRuntime
+                                  ? "需要先安装 OCR 运行时（下载默认 OCR 包或安装轻量版/完整版）"
+                                  : undefined
+                              }
+                            >
+                              使用
+                            </button>
+                            <button
+                              className="btn btn-secondary btn-sm"
+                              onClick={() => void removeOcrCommunity()}
+                              disabled={busyOcr}
+                            >
+                              删除
+                            </button>
+                          </>
+                        ) : (
+                          <span className="st-model-ver-badge">已安装</span>
+                        )
+                      ) : (
+                        <button
+                          className="btn btn-primary btn-sm"
+                          onClick={() => void downloadOcr(o, srcId)}
+                          disabled={busyOcr || needRuntime}
+                          title={
+                            needRuntime
+                              ? "请先下载默认 OCR 包（含运行时）或安装轻量版/完整版"
+                              : undefined
+                          }
+                        >
+                          下载
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  <div className="st-dl-model-note">{o.subtitle}</div>
+                  <div className="st-dl-model-note">
+                    <b>优点</b> {o.pros}
+                  </div>
+                  <div className="st-dl-model-note">
+                    <b>不足</b> {o.cons}
+                  </div>
+                  {o.note && <div className="st-dl-model-hardware">{o.note}</div>}
+                  {needRuntime && (
+                    <div className="st-dl-disk-warn">
+                      尚未检测到 OCR 运行时：请先下载上面的「默认版（含运行时）」（或安装轻量版/完整版），再使用社区新版；仅下权重无法识别。
+                    </div>
+                  )}
+                  <div className="st-dl-model-meta">
+                    <span>
+                      <b>大小</b> 约 {formatBytes(o.size_bytes).text}
+                    </span>
+                    <span>
+                      <b>来源</b> {shownSource ? `${shownSource.label}（${shownSource.mirror}）` : "—"}
+                    </span>
+                    <span>
+                      <b>状态</b> {o.active ? "使用中" : o.installed ? "已下载" : "未安装"}
+                    </span>
+                  </div>
+                  {o.id === "ocr-community" && (
+                    <div className="st-dl-model-links">
+                      <button
+                        type="button"
+                        className="st-text-link"
+                        onClick={() =>
+                          void api
+                            .openUrl("https://hf-mirror.com/prithivMLmods/Xiaomi-OCR-0-GGUF")
+                            .catch((e) => push(String(e), "err"))
+                        }
+                      >
+                        <ExternalLink size={12} />
+                        量化社区仓库（hf-mirror）
+                      </button>
+                      <button
+                        type="button"
+                        className="st-text-link"
+                        onClick={() =>
+                          void api
+                            .openUrl("https://huggingface.co/prithivMLmods/Xiaomi-OCR-0-GGUF")
+                            .catch((e) => push(String(e), "err"))
+                        }
+                      >
+                        <Github size={12} />
+                        HuggingFace 原仓库
+                      </button>
+                    </div>
+                  )}
+                  {o.sources.length > 0 && !isDl && (
+                    <div className="st-dl-sources">
+                      <span className="st-dl-sources-label">下载来源</span>
+                      <div className="st-dl-source-opts">
+                        {o.sources.map((s) => (
+                          <button
+                            key={s.id}
+                            type="button"
+                            className={`st-dl-source-btn${srcId === s.id ? " is-active" : ""}`}
+                            title={s.note}
+                            onClick={() => setDlSources((prev) => ({ ...prev, [o.id]: s.id }))}
+                            disabled={!!dl}
+                          >
+                            {s.label}
+                            <span>{s.mirror}</span>
+                          </button>
+                        ))}
+                      </div>
+                      {shownSource?.note && (
+                        <div className="st-dl-source-note">{shownSource.note}</div>
+                      )}
+                    </div>
+                  )}
+                  {isDl && (
+                    <div className="st-dl-wrap">
+                      <div className="st-dl-track">
+                        <div
+                          className="st-dl-fill"
+                          style={{ width: `${Math.max(2, dl.percent)}%` }}
+                        />
+                      </div>
+                      <span className="st-dl-label">
+                        {dl.phase === "extract"
+                          ? "解压中…"
+                          : dl.phase === "verify"
+                            ? "校验文件…"
+                            : `${dl.percent}% · ${dl.message}`}
+                        {dl.source ? ` · ${sourceLabel(o, dl.source)}` : ""}
+                      </span>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
           {models.length === 0 ? (
             <div className="st-dl-panel-empty">正在读取模型清单…</div>
           ) : (
@@ -3719,7 +3948,7 @@ export default function SettingsPage() {
                     const sizeText = formatBytes(sizeBytes).text;
                     const diskShort =
                       !m.downloaded &&
-                      !m.bundled &&
+                      !(m.bundled && m.bundled_present) &&
                       !!diskFreeMb &&
                       diskFreeMb > 0 &&
                       sizeBytes > diskFreeMb * 1024 * 1024;
@@ -3733,7 +3962,11 @@ export default function SettingsPage() {
                             <span className="st-dl-model-name">{m.name}</span>
                             <span className="st-model-quant">{m.quant}</span>
                             <span className="st-model-ver-params">{m.params}</span>
-                            {m.bundled && <span className="st-model-ver-params">内置</span>}
+                            {m.bundled && (
+                              <span className="st-model-ver-params">
+                                {m.bundled_present ? "默认 · 内置" : "默认"}
+                              </span>
+                            )}
                             {m.active && <span className="st-model-ver-tag">使用中</span>}
                           </div>
                           <div className="st-dl-model-actions">
@@ -3748,13 +3981,13 @@ export default function SettingsPage() {
                                 <button className="btn btn-primary btn-sm" onClick={() => void useModel(m.id)} disabled={modelBusy}>
                                   使用
                                 </button>
-                                {!m.bundled && (
+                                {(!m.bundled || !m.bundled_present) && (
                                   <button className="btn btn-secondary btn-sm" onClick={() => void removeModel(m.id)} disabled={modelBusy}>
                                     删除
                                   </button>
                                 )}
                               </>
-                            ) : m.bundled ? (
+                            ) : m.bundled && m.bundled_present ? (
                               <span className="st-model-ver-badge">随安装包内置</span>
                             ) : (
                               <button
@@ -3777,7 +4010,7 @@ export default function SettingsPage() {
                             <b>建议硬件</b> {m.hardware}
                           </div>
                         )}
-                        {!m.bundled && sources.length > 0 && !isDl && (
+                        {sources.length > 0 && !isDl && (
                           <div className="st-dl-sources">
                             <span className="st-dl-sources-label">下载来源</span>
                             <div className="st-dl-source-opts">
@@ -3802,7 +4035,7 @@ export default function SettingsPage() {
                         )}
                         <div className="st-dl-model-meta">
                           <span>
-                            <b>来源</b> {m.bundled ? "随安装包内置" : shownSource ? `${shownSource.label}（${shownSource.mirror}）` : m.source}
+                            <b>来源</b> {m.bundled_present ? "随安装包内置" : shownSource ? `${shownSource.label}（${shownSource.mirror}）` : m.source}
                           </span>
                           {sizeBytes > 0 && (
                             <span>
@@ -3870,9 +4103,3 @@ export default function SettingsPage() {
     </div>
   );
 }
-
-
-
-
-
-

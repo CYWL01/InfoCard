@@ -177,7 +177,7 @@ export default function InfoCardPage({ onBack }: { onBack: () => void }) {
           <aside className="card-list-pane">
             {filtered.length === 0 ? (
               <EmptyState
-                icon={<Building2 size={26} />}
+                icon={<Building2 size={22} />}
                 title={t("noCards")}
                 sub={t("noCardsSub")}
               />
@@ -237,7 +237,7 @@ export default function InfoCardPage({ onBack }: { onBack: () => void }) {
               />
             ) : (
               <EmptyState
-                icon={<Layers size={26} />}
+                icon={<Layers size={22} />}
                 title={t("selectCardHint")}
                 sub={t("selectCardHintSub")}
               />

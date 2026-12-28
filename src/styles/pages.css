@@ -426,15 +426,15 @@
   color: var(--text-1);
 }
 .entry-actions .icon-btn.del:hover {
-  background: rgba(248, 113, 113, 0.16);
-  border-color: rgba(248, 113, 113, 0.3);
+  background: color-mix(in srgb, var(--err) 16%, transparent);
+  border-color: color-mix(in srgb, var(--err) 30%, transparent);
   color: var(--err);
 }
 /* 收藏激活态：金色星标 + 淡金底，与置顶/删除保持同一图标按钮结构 */
 .entry-actions .icon-btn.fav.active {
-  color: var(--gold, #c99a3b);
-  background: rgba(var(--gold-rgb, 201, 154, 59), 0.14);
-  border-color: rgba(var(--gold-rgb, 201, 154, 59), 0.3);
+  color: var(--gold);
+  background: rgba(var(--gold-rgb), 0.14);
+  border-color: rgba(var(--gold-rgb), 0.3);
 }
 .entry-actions .icon-btn:disabled {
   opacity: 0.45;
@@ -851,7 +851,7 @@
   white-space: nowrap;
 }
 .status-chip.ok {
-  background: rgba(34, 197, 94, 0.15);
+  background: color-mix(in srgb, var(--ok) 15%, transparent);
   color: var(--ok);
 }
 .cli-sub {
@@ -882,8 +882,8 @@
   /* 卡片式边界：不透明底色 + 玻璃着色，避免与窗体背景融为一体 */
   background-color: var(--bg);
   background-image: linear-gradient(
-    var(--glass-content, rgba(255, 252, 246, 0.88)),
-    var(--glass-content, rgba(255, 252, 246, 0.88))
+    var(--glass-content, var(--n1)),
+    var(--glass-content, var(--n1))
   );
   border: 1px solid var(--border-strong, var(--glass-border));
   border-radius: var(--ds-radius-panel);
@@ -1097,6 +1097,11 @@
   width: 100%;
   border-right: none;
 }
+/* Empty state needs a flex column in narrow mode too, otherwise it sticks to the top. */
+.cardpage.narrow .card-list-pane:has(> .empty-state) {
+  display: flex;
+  flex-direction: column;
+}
 .cardpage.narrow .card-editor-pane {
   width: 100%;
   flex: 1;
@@ -1301,7 +1306,7 @@
 }
 .find-replace-close:hover {
   background: var(--err);
-  color: #fff;
+  color: var(--accent-text);
 }
 
 /* 选项行容器 */
@@ -1386,7 +1391,7 @@
 
 /* 搜索高亮（Monaco decoration） */
 .find-highlight {
-  background: rgba(255, 210, 0, 0.25);
+  background: color-mix(in srgb, var(--warn) 25%, transparent);
   border-radius: 2px;
 }
 /* 当前匹配高亮 */
@@ -1445,7 +1450,7 @@
 }
 .ctx-menu button:hover { background: var(--surface-hover); }
 .ctx-menu button.danger { color: var(--err); }
-.ctx-menu button.danger:hover { background: rgba(248, 113, 113, 0.12); }
+.ctx-menu button.danger:hover { background: color-mix(in srgb, var(--err) 12%, transparent); }
 
 /* ---------- 命令面板 ---------- */
 .cmd-palette-backdrop {
@@ -1771,8 +1776,7 @@
   border-color: var(--accent);
   box-shadow: 0 0 0 3px rgba(var(--accent-rgb), 0.16);
 }
-/* chip 的材质统一由 glass-surfaces.css 的 L3 段承担（2026-11-26 第三轮：
-   这里原来自己挂 backdrop-filter + --glass，与父级玻璃叠加成白雾，已移除）。 */
+/* 扁平卡片层级：轻边框 / 实色底 / 圆角 / 轻投影 */
 .list-slot .card {
   background: var(--glass);
   border: 1px solid var(--glass-border);
@@ -1931,7 +1935,7 @@
   border-color: var(--glass-border);
 }
 .detail-sticky {
-  background: var(--glass-content, rgba(255, 252, 246, 0.88));
+  background: var(--glass-content, var(--n1));
 }
 /* 透明玻璃层使用可调的模糊参数 */
 .titlebar,
@@ -1982,24 +1986,6 @@
   gap: 12px;
   min-height: 0;
 }
-/* 工具栏属于结构玻璃层，不再比标题栏/列表更突出 */
-html[data-palette="liquid"] .cardpage-toolbar {
-  background: var(--glass) !important;
-  border: 1px solid var(--glass-border) !important;
-  box-shadow: var(--shadow-inset) !important;
-}
-/* 详情容器本身不再是 Card；内部拆成筛选 Card + 详情 Card */
-html[data-palette="liquid"] .cardpage .card-editor-pane {
-  background-color: transparent !important;
-  background-image: none !important;
-  border: 0 !important;
-  border-radius: var(--ds-radius-panel) !important;
-  box-shadow: none !important;
-  overflow: hidden;
-  display: flex;
-  flex-direction: column;
-  padding: 0;
-}
 .card-view,
 .editor {
   height: 100%;
@@ -2015,7 +2001,7 @@ html[data-palette="liquid"] .cardpage .card-editor-pane {
   border-radius: var(--ds-radius-panel);
   background: transparent;
   border: 1px solid var(--glass-border);
-  box-shadow: var(--shadow-inset), 0 12px 30px -24px rgba(20,43,83,.28);
+  box-shadow: var(--shadow-inset), 0 12px 30px -24px rgba(43,38,32,.20);
 }
 .detail-content-card {
   flex: 1;
@@ -2026,7 +2012,7 @@ html[data-palette="liquid"] .cardpage .card-editor-pane {
   border-radius: var(--ds-radius-panel);
   background: transparent;
   border: 1px solid var(--glass-border);
-  box-shadow: var(--shadow-inset), 0 12px 30px -24px rgba(20,43,83,.28);
+  box-shadow: var(--shadow-inset), 0 12px 30px -24px rgba(43,38,32,.20);
 }
 .detail-filter-card .editor-head {
   padding: 2px 0 6px;
@@ -2178,8 +2164,8 @@ html.editor-transparent .editor-app-shell {
   /* R1：与设置面板一致的窗口外框圆角 + 外阴影；最大化/全屏由 html.editor-max 去掉 */
   border-radius: var(--ds-radius-window) !important;
   box-shadow:
-    0 24px 60px rgba(6, 14, 28, 0.34),
-    0 2px 10px rgba(6, 14, 28, 0.18) !important;
+    0 24px 60px rgba(0, 0, 0, 0.30),
+    0 2px 10px rgba(0, 0, 0, 0.16) !important;
   overflow: hidden;
 }
 html.editor-transparent.editor-max .editor-app-shell {
@@ -2216,13 +2202,13 @@ html.editor-transparent #root {
 
 /* ---------- 命令面板：不透明玻璃、增强对比/模糊/边框/阴影 ---------- */
 .cmd-palette-backdrop {
-  background: rgba(8, 12, 20, 0.46);
+  background: var(--scrim);
 }
 .cmd-palette {
-  background-image: linear-gradient(var(--glass-content, rgba(var(--bg-rgb, 20, 28, 22), 0.62)), var(--glass-content, rgba(var(--bg-rgb, 20, 28, 22), 0.62)));
+  background-image: linear-gradient(var(--glass-content, var(--n1)), var(--glass-content, var(--n1)));
   border: 1px solid var(--glass-border);
   border-radius: var(--ds-radius-panel);
-  box-shadow: var(--shadow-lift), inset 0 1px 0 rgba(255, 255, 255, 0.55);
+  box-shadow: var(--shadow-lift), var(--shadow-inset);
   color: var(--text-1);
   max-height: min(68vh, 640px);
 }
@@ -2263,7 +2249,7 @@ html.editor-transparent #root {
 /* ---------- 编辑器外观设置弹层：不透明玻璃 + 内部滚动 + 清晰控件 ---------- */
 .prefs-modal {
   padding: 16px;
-  background: rgba(8, 12, 20, 0.46);
+  background: var(--scrim);
   overflow-y: auto;
 }
 .prefs-box {
@@ -2271,10 +2257,10 @@ html.editor-transparent #root {
   max-height: min(84vh, 720px);
   display: flex;
   flex-direction: column;
-  background-image: linear-gradient(var(--glass-content, rgba(var(--bg-rgb, 20, 28, 22), 0.62)), var(--glass-content, rgba(var(--bg-rgb, 20, 28, 22), 0.62)));
+  background-image: linear-gradient(var(--glass-content, var(--n1)), var(--glass-content, var(--n1)));
   border: 1px solid var(--glass-border);
   border-radius: var(--ds-radius-panel);
-  box-shadow: var(--shadow-lift), inset 0 1px 0 rgba(255, 255, 255, 0.55);
+  box-shadow: var(--shadow-lift), var(--shadow-inset);
   overflow: hidden;
   color: var(--text-1);
 }
@@ -2486,7 +2472,7 @@ html.editor-transparent #root {
   border-radius: var(--ds-radius-panel);
   background: var(--glass-content, var(--glass));
   border: 1px solid var(--glass-border);
-  box-shadow: var(--shadow-lift), inset 0 1px 0 rgba(255, 255, 255, 0.32);
+  box-shadow: var(--shadow-lift), var(--shadow-inset);
   scrollbar-width: thin;
   scrollbar-color: var(--scrollbar) transparent;
   scrollbar-gutter: stable;
@@ -2680,10 +2666,8 @@ html.editor-transparent #root {
 
 /* 2026-11 · 真玻璃：详情/筛选卡是文字容器，用实玻璃底兜住正文对比度，
    其余控件保持半透玻璃。 */
-html[data-theme="light"] .detail-content-card,
-html[data-theme="light"] .detail-filter-card { background: var(--glass-solid, rgba(255,253,249,.74)); }
-html[data-theme="dark"] .detail-content-card,
-html[data-theme="dark"] .detail-filter-card { background: var(--glass-solid, rgba(16,18,24,.72)); }
+html[data-theme] .detail-content-card,
+html[data-theme] .detail-filter-card { background: var(--glass-solid, var(--n1)); }
 
 /* ===== V6 · 搜索栏右侧「回到顶部 / 滚动到底部」图标按钮（仅图标，常驻显示） ===== */
 /* 搜索栏 + 滚动按钮同一行的包裹层：搜索栏占满剩余宽度，按钮组固定宽度居右 */
@@ -2796,7 +2780,7 @@ html[data-theme="dark"] .detail-filter-card { background: var(--glass-solid, rgb
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 0 2px 8px;
+  padding: 0 2px 10px;
 }
 
 .stash-title {
@@ -2810,8 +2794,9 @@ html[data-theme="dark"] .detail-filter-card { background: var(--glass-solid, rgb
 .stash-count {
   font-style: normal;
   font-weight: 400;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-3);
+  white-space: nowrap;
 }
 
 .stash-tools {
@@ -2845,12 +2830,12 @@ html[data-theme="dark"] .detail-filter-card { background: var(--glass-solid, rgb
 }
 .stash-tool.primary {
   border-color: transparent;
-  background: var(--accent, #3b82f6);
-  color: #fff;
+  background: var(--accent);
+  color: var(--accent-text);
 }
 .stash-tool.primary:hover {
-  background: var(--accent, #3b82f6);
-  color: #fff;
+  background: var(--accent);
+  color: var(--accent-text);
   filter: brightness(1.05);
 }
 
@@ -3011,26 +2996,6 @@ html[data-theme="dark"] .detail-filter-card { background: var(--glass-solid, rgb
   white-space: nowrap;
 }
 
-.stash-empty {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 6px;
-  padding: 56px 20px;
-  color: var(--text-3);
-  text-align: center;
-}
-.stash-empty p {
-  margin: 4px 0 0;
-  font-size: 13px;
-  color: var(--text-2);
-}
-.stash-empty span {
-  font-size: 11px;
-  line-height: 1.6;
-  max-width: 340px;
-}
-
 .stash-editor {
   margin-bottom: 8px;
   padding: 8px 10px;
@@ -3064,7 +3029,7 @@ html[data-theme="dark"] .detail-filter-card { background: var(--glass-solid, rgb
   display: flex;
   align-items: center;
   justify-content: center;
-  background: rgba(0, 0, 0, 0.28);
+  background: var(--scrim);
   z-index: 60;
 }
 .stash-modal {
@@ -3123,12 +3088,12 @@ html[data-theme="dark"] .detail-filter-card { background: var(--glass-solid, rgb
   font-weight: 600;
 }
 .source-chip.active {
-  background: var(--accent, #3b82f6);
+  background: var(--accent);
   border-color: transparent;
-  color: #fff;
+  color: var(--accent-text);
 }
 .source-chip.active .chip-count {
-  color: rgba(255, 255, 255, 0.82);
+  color: color-mix(in srgb, var(--accent-text) 82%, transparent);
 }
 .star-chip .chip-label {
   display: inline-flex;
@@ -3138,12 +3103,12 @@ html[data-theme="dark"] .detail-filter-card { background: var(--glass-solid, rgb
 
 /* ================= 资料夹：批量、拖拽、新建面板 ================= */
 .stash-tool.danger {
-  color: #d14343;
-  border-color: rgba(209, 67, 67, 0.28);
+  color: var(--err);
+  border-color: color-mix(in srgb, var(--err) 28%, transparent);
 }
 .stash-tool.danger:hover {
-  background: rgba(209, 67, 67, 0.1);
-  color: #d14343;
+  background: color-mix(in srgb, var(--err) 10%, transparent);
+  color: var(--err);
 }
 .stash-tool:disabled {
   opacity: 0.45;
@@ -3191,7 +3156,7 @@ html[data-theme="dark"] .detail-filter-card { background: var(--glass-solid, rgb
   outline: none;
 }
 .stash-composer textarea:focus {
-  border-color: var(--accent, #3b82f6);
+  border-color: var(--accent);
 }
 .stash-composer-bar {
   display: flex;
@@ -3235,7 +3200,7 @@ html[data-theme="dark"] .detail-filter-card { background: var(--glass-solid, rgb
   color: var(--text-2);
 }
 .stash-split-note.warn {
-  color: #d14343;
+  color: var(--err);
 }
 
 .stash-preview {
@@ -3247,14 +3212,14 @@ html[data-theme="dark"] .detail-filter-card { background: var(--glass-solid, rgb
   margin-top: 8px;
   padding: 6px;
   border-radius: 8px;
-  background: var(--n6, rgba(0, 0, 0, 0.03));
+  background: var(--n6);
 }
 .stash-preview-chip {
   max-width: 100%;
   padding: 2px 7px;
   border-radius: 999px;
   border: 1px solid var(--solid-edge, rgba(0, 0, 0, 0.1));
-  background: var(--solid-panel, #fff);
+  background: var(--solid-panel, var(--n1));
   font-size: 11px;
   line-height: 1.5;
   color: var(--text-1);
@@ -3265,7 +3230,7 @@ html[data-theme="dark"] .detail-filter-card { background: var(--glass-solid, rgb
 .stash-preview-more {
   border: 0;
   background: transparent;
-  color: var(--accent, #3b82f6);
+  color: var(--accent);
   font-size: 11px;
   cursor: pointer;
 }
@@ -3275,10 +3240,10 @@ html[data-theme="dark"] .detail-filter-card { background: var(--glass-solid, rgb
   cursor: pointer;
 }
 .stash-card.selected {
-  background: color-mix(in srgb, var(--accent, #3b82f6) 12%, var(--solid-panel, var(--ds-fill-control, var(--surface))));
-  border-color: var(--accent, #3b82f6);
+  background: color-mix(in srgb, var(--accent) 12%, var(--solid-panel, var(--ds-fill-control, var(--surface))));
+  border-color: var(--accent);
   border-width: 1.5px;
-  box-shadow: inset 2px 0 0 var(--accent, #3b82f6);
+  box-shadow: inset 2px 0 0 var(--accent);
 }
 .stash-card.selectable .stash-card-ops {
   opacity: 0;
@@ -3293,10 +3258,10 @@ html[data-theme="dark"] .detail-filter-card { background: var(--glass-solid, rgb
 /* 星标卡片：右上角小星常驻 */
 .stash-card.is-star .stash-op.starred {
   opacity: 1;
-  color: var(--accent, #3b82f6);
+  color: var(--accent);
 }
 .stash-card:hover .stash-op.starred {
-  color: var(--accent, #3b82f6);
+  color: var(--accent);
 }
 
 /* 拖拽 */
@@ -3308,7 +3273,7 @@ html[data-theme="dark"] .detail-filter-card { background: var(--glass-solid, rgb
 .stash-card.drop-after::after {
   content: "";
   position: absolute;
-  background: var(--accent, #3b82f6);
+  background: var(--accent);
 }
 .stash-card.drop-before::before {
   left: -5px;

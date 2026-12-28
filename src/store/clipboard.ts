@@ -292,8 +292,6 @@ export const useClipboardStore = create<ClipboardState>((set, get) => ({
     const prevTo = get().dateTo;
     const prevSel = get().selectedId;
     set({ dateFrom: from, dateTo: to, selectedId: null });
-    // 资料夹源内日期只影响本地过滤，不查剪贴板
-    if (get().stashMode) return;
     void get()
       .fetch({ reset: true })
       .then((ok) => {
@@ -307,7 +305,6 @@ export const useClipboardStore = create<ClipboardState>((set, get) => ({
     const prevFrom = get().dateFrom;
     const prevTo = get().dateTo;
     set({ dateFrom: null, dateTo: null });
-    if (get().stashMode) return;
     void get()
       .fetch({ reset: true })
       .then((ok) => {

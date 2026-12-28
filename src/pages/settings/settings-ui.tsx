@@ -224,31 +224,25 @@ export function Segmented<T extends string>({
 }
 
 export function ChoiceCard({
-  variant,
   active,
   title,
   media,
-  accentColor,
   onClick,
 }: {
-  variant: "palette" | "bg";
   active: boolean;
   title: string;
   media: ReactNode;
-  accentColor?: string;
   onClick: () => void;
 }) {
-  const base = variant === "palette" ? "st-palette-card" : "st-bg-card";
   return (
     <button
       type="button"
-      className={`choice${variant === "bg" ? " bg-choice" : ""}${active ? " active" : ""} ${base}${active ? " active" : ""}`}
-      style={accentColor ? ({ "--hover-border": accentColor } as CSSProperties) : undefined}
+      className={`choice bg-choice${active ? " active" : ""} st-bg-card${active ? " active" : ""}`}
       aria-pressed={active}
       onClick={onClick}
     >
       {media}
-      <span className={`choice-name ${variant === "palette" ? "st-palette-name" : "st-bg-name"}`}>{title}</span>
+      <span className="choice-name st-bg-name">{title}</span>
     </button>
   );
 }

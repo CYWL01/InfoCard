@@ -4,12 +4,10 @@ import { listen } from "@tauri-apps/api/event";
 import ClipboardPage from "./pages/clipboard/ClipboardPage";
 import InfoCardPage from "./pages/infocard/InfoCardPage";
 import { PageErrorBoundary } from "./components/PageErrorBoundary";
-import { PALETTES, useThemeStore } from "./store/theme";
-import { applyGlassVars, useGlassStore } from "./store/glass";
+import { useThemeStore } from "./store/theme";
 import { useSurfaceStore } from "./store/surface";
 import { useEditorPrefsStore } from "./store/editorPrefs";
 import { applyBackgroundVars, useBackgroundStore, type BgSettings } from "./store/background";
-import { applyCustomVars, clearCustomVars, useCustomStore } from "./store/custom";
 import { useWindowState } from "./store/window";
 import { useClipboardStore } from "./store/clipboard";
 import { api } from "./lib/api";
@@ -37,6 +35,7 @@ const SettingsPage = lazy(() => import("./pages/settings/SettingsPage"));
 const StashComposerPage = lazy(() => import("./pages/stash/StashComposerPage"));
 // 贴图浮窗（label = pin-<n>，每个贴图一个独立透明窗口）
 import PinPage from "./pages/pin/PinPage";
+import NotePinPage from "./pages/pin/NotePinPage";
 // 公式屏幕键盘：独立窗口（label = math-keyboard），可拖可跨屏
 const MathKeyboardPage = lazy(() => import("./pages/mathkbd/MathKeyboardPage"));
 // 贴图右键菜单：独立置顶透明窗，永远盖在贴图之上
@@ -79,14 +78,25 @@ const bootWatchdog: number | undefined = (() => {
   }
 })();
 
+const LEGACY_GLASS_VARS = [
+  "--glass-content", "--settings-glass-bg", "--glass-content-blur",
+  "--glass", "--glass-blur", "--glass-veil",
+  "--ds-fill-content", "--ds-fill-nav", "--ds-fill-control", "--ds-fill-transient",
+  "--ds-blur-content", "--ds-blur-nav", "--ds-blur-control", "--ds-blur-transient",
+  "--ds-veil-alpha",
+];
+
+/** Remove legacy inline glass variables so they cannot override the solid palette. */
+function clearLegacyGlassVars() {
+  const root = document.documentElement;
+  for (const key of LEGACY_GLASS_VARS) root.style.removeProperty(key);
+}
+
 export default function App() {
   const theme = useThemeStore((s) => s.theme);
-  const palette = useThemeStore((s) => s.palette);
   const logoColor = useThemeStore((s) => s.logoColor);
-  const glass = useGlassStore();
   const surface = useSurfaceStore((s) => s.surface);
   const showLineNumbers = useEditorPrefsStore((s) => s.showLineNumbers);
-  const custom = useCustomStore();
   const bg = useBackgroundStore();
   const page = useWindowState((s) => s.page);
   const setPage = useWindowState((s) => s.setPage);
@@ -108,6 +118,8 @@ export default function App() {
   const isPinMenu = windowLabel === "pin-menu";
   /** 静态贴图窗口 pin（首个贴图复用）+ 运行时多实例 pin-<n> */
   const isPin = !isPinMenu && (windowLabel === "pin" || windowLabel.startsWith("pin-"));
+  /** 文字贴图（无窗口迷你编辑器）：pin-note-<n> */
+  const isPinNote = windowLabel.startsWith("pin-note-");
   /** 公式屏幕键盘独立窗：只渲染键盘，不参与主窗任何逻辑 */
   const isMathKeyboard = windowLabel === "math-keyboard";
   const isMainWindow = !isShot && !isSettings && !isOcr && !isToast && !isPin && !isPinMenu && !isEditor && !isStashNew && !isMathKeyboard;
@@ -142,19 +154,17 @@ export default function App() {
     if (bootWatchdog !== undefined) window.clearTimeout(bootWatchdog);
   }, []);
 
-  // 唯一主题入口：html[data-theme] + html[data-palette]
+  // 唯一主题入口：html[data-theme]（明亮奶白 / 暗色暖暗）
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", theme);
-    // 6 套内置色各有 CSS 块，直接透传；custom 借 liquid 的中性配方 + JS 内联覆盖。
-    document.documentElement.setAttribute("data-palette", palette === "custom" ? "liquid" : palette);
-    // Logo 方块底色：brand（固定品牌蓝）/ accent（跟随主题色）/ dark（中性深色）
+    // Logo 方块底色：brand（固定品牌暖色）/ accent（跟随主题色）/ dark（中性深色）
     document.documentElement.setAttribute("data-logo", logoColor);
     // 界面材质：实色皮肤只作用于常规窗；shot / pin / toast 必须透明看到底图，强制 glass。
     const isTransparentWindow = isToast || isShot || isPin || isPinMenu;
     document.documentElement.setAttribute("data-surface", isTransparentWindow ? "glass" : surface);
     // 编辑器行号开关：默认开，关时在 editor-readability.css 隐藏块行号
     document.documentElement.setAttribute("data-show-line-numbers", showLineNumbers ? "true" : "false");
-    // 玻璃材质按窗口作用域重映射：ocr 落入 main，按常规窗铺用户背景图。
+    // 按窗口作用域写入 data-window：ocr 落入 main，按常规窗铺背景图。
     const windowKind = isToast
       ? "toast"
       : isShot
@@ -167,12 +177,10 @@ export default function App() {
               ? "settings"
               : "main";
     document.documentElement.setAttribute("data-window", windowKind);
-  }, [theme, palette, logoColor, surface, showLineNumbers, isToast, isShot, isPin, isPinMenu, isSettings]);
-
-  // 预设壁纸随 12 张内置背景一起删除：配色不再由壁纸驱动，只用用户在设置页选的配色。
+  }, [theme, logoColor, surface, showLineNumbers, isToast, isShot, isPin, isPinMenu, isSettings]);
 
   // 壁纸文件丢失自愈：图片壁纸被外部删掉（资源管理器里删、图库清空）时，
-  // 回落到默认壁纸并同步它的配套配色，避免留下一片底色 + 旧取色。
+  // 回落到纯色底，避免留下一片空白 + 失效路径。
   useEffect(() => {
     if (bg.kind !== "image" || !bg.imagePath) return;
     let alive = true;
@@ -201,46 +209,28 @@ export default function App() {
     };
   }, [bg.kind, bg.imagePath]);
 
-  // 玻璃参数实时应用到 CSS 变量；跨窗口 storage 同步。
+  // 清理历史版本可能残留的内联玻璃变量，避免覆盖实色配方。
   useEffect(() => {
-    if (palette === "custom") applyCustomVars(custom, bg.kind === "image");
-    else clearCustomVars();
-  }, [theme, palette, bg.kind, custom.background, custom.glass, custom.primary, custom.secondary, custom.text]);
+    clearLegacyGlassVars();
+  }, []);
 
+  // 背景（用户导入图片 / 纯色）：写入 --bg-image / --bg-blur / --bg-scrim
   useEffect(() => {
-    applyGlassVars(theme, glass, palette === "custom" ? custom.glass : undefined, surface);
-  }, [
-    theme,
-    palette,
-    custom.glass,
-    surface,
-    glass.contentOpacity,
-    glass.contentBlur,
-    glass.structOpacity,
-    glass.structBlur,
-  ]);
-
-  // 背景（内置预设 / 自定义图片 / 纯色）：写入 --bg-image / --bg-blur / --bg-scrim
-  useEffect(() => {
-    applyBackgroundVars(theme, bg, palette === "custom" ? custom.background : undefined);
-  }, [theme, palette, custom.background, custom.glass, bg.kind, bg.imagePath, bg.blur, bg.scrim, bg.version]);
+    applyBackgroundVars(theme, bg);
+  }, [theme, bg.kind, bg.imagePath, bg.blur, bg.scrim, bg.version]);
 
 
   useEffect(() => {
     const onStorage = (e: StorageEvent) => {
-      if (e.key === "ic_glass_settings_liquid_v3") glass.hydrate();
       if (e.key === "ic_surface_mode") useSurfaceStore.getState().hydrate();
       if (e.key === "ic_show_line_numbers" || e.key === "ic_math_image_fallback") useEditorPrefsStore.getState().hydrate();
-      if (e.key === "ic_custom_palette") custom.hydrate();
       if (e.key === "ic_bg_settings_v2") bg.hydrate();
     };
     // WebView2 里 storage 事件不保证跨窗口送达：窗口重新聚焦时再兜底读一次
     const onFocus = () => {
-      glass.hydrate();
       useSurfaceStore.getState().hydrate();
       useEditorPrefsStore.getState().hydrate();
       bg.hydrate();
-      custom.hydrate();
     };
     window.addEventListener("storage", onStorage);
     window.addEventListener("focus", onFocus);
@@ -248,7 +238,7 @@ export default function App() {
       window.removeEventListener("storage", onStorage);
       window.removeEventListener("focus", onFocus);
     };
-  }, [glass.hydrate, bg.hydrate, custom.hydrate]);
+  }, [bg.hydrate]);
 
   // 背景图导入/移除由后端广播：WebView2 的 storage 事件不保证跨窗送达。
   useEffect(() => {
@@ -266,16 +256,16 @@ export default function App() {
     };
   }, [bg.applyRemote]);
 
-  // 配色切换时同步运行中的窗口/托盘图标（exe 内嵌图标固定为苔雾默认版）
+  // 启动时同步运行中的窗口/托盘图标（图标固定为新版标记，不随主题变化）
   useEffect(() => {
     if (!isMainWindow) return;
-    // 启动早期 IPC 可能还没就绪：失败时最多重试 3 次；切配色也会走这里
+    // 启动早期 IPC 可能还没就绪：失败时最多重试 3 次
     let cancelled = false;
     let attempt = 0;
     const run = () => {
       if (cancelled) return;
       attempt += 1;
-      void api.setAppIcon(palette).catch(() => {
+      void api.setAppIcon().catch(() => {
         if (!cancelled && attempt < 3) window.setTimeout(run, 1200);
       });
     };
@@ -284,7 +274,7 @@ export default function App() {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [palette, isMainWindow]);
+  }, [isMainWindow]);
 
   // 跨窗口同步（主窗/设置窗各自是独立 webview，共享 localStorage）：
   // storage 事件即时同步，窗口重新聚焦时再从 localStorage 兜底读一次。
@@ -294,19 +284,12 @@ export default function App() {
       const store = useThemeStore.getState();
       if (store.theme !== raw) store.setTheme(raw);
     };
-    const syncPalette = (raw: string | null) => {
-      if (!raw || !PALETTES.some((p) => p.id === raw)) return;
-      const store = useThemeStore.getState();
-      if (store.palette !== raw) store.setPalette(raw as (typeof PALETTES)[number]["id"]);
-    };
     const onStorage = (e: StorageEvent) => {
       if (e.key === "ic_theme") syncTheme(e.newValue);
-      else if (e.key === "ic_palette") syncPalette(e.newValue);
     };
     const onFocus = () => {
       try {
         syncTheme(localStorage.getItem("ic_theme"));
-        syncPalette(localStorage.getItem("ic_palette"));
       } catch {
         /* ignore */
       }
@@ -617,6 +600,14 @@ export default function App() {
     );
   }
 
+  if (isPin && isPinNote) {
+    return (
+      <PageErrorBoundary label="pin">
+        <NotePinPage />
+      </PageErrorBoundary>
+    );
+  }
+
   if (isPin) {
     return (
       <PageErrorBoundary label="pin">
@@ -696,5 +687,4 @@ export default function App() {
     </div>
   );
 }
-
 

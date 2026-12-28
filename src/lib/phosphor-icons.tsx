@@ -43,6 +43,7 @@ import {
   FloppyDiskBack as PFloppyDiskBack,
   Folder as PFolder,
   FolderOpen as PFolderOpen,
+  FolderPlus as PFolderPlus,
   Gear as PGear,
   GearSix as PGearSix,
   Globe as PGlobe,
@@ -142,6 +143,7 @@ export const FileText = PFileText;
 export const Files = PFiles;
 export const Folder = PFolder;
 export const FolderOpen = PFolderOpen;
+export const FolderPlus = PFolderPlus;
 export const Heading1 = PTextHOne;
 export const Heading2 = PTextHTwo;
 export const Heading3 = PTextHThree;

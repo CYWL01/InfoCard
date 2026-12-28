@@ -15,9 +15,9 @@ const POP_W = 236;
 
 /**
  * 筛选栏分两层：
- *  - 源组：资料夹 / 剪切板（互斥，切源即清空所有筛选）
- *  - 筛选组：日期 / 类型（源内生效，再点取消）；资料夹源额外有分组标签
- *  - 源组右侧跟一颗打码开关，跟随当前源
+ *  - 第一行：源组（资料夹 / 剪切板，互斥，切源即清空所有筛选）+ 打码开关；
+ *    剪切板源在行尾追加日期筛选，资料夹源不显示日期。
+ *  - 第二行：源内筛选（类型 chip / 资料夹分组标签，再点取消）
  */
 export default function FilterChips() {
   const t = useI18nStore((s) => s.t);
@@ -217,10 +217,12 @@ export default function FilterChips() {
           {maskOn ? <Eye size={13} /> : <EyeOff size={13} />}
         </button>
 
+        {/* 日期筛选只在剪切板源显示，放在第一行右侧 */}
+        {!stashMode && <DateFilter />}
+
         {(!stashMode || stashGroups.length > 0) && (
         <div className="chip-group filter-group">
-          {/* 第二行：日期筛选只给剪切板；资料夹按分组标签组织 */}
-          {!stashMode && <DateFilter />}
+          {/* 第二行：类型筛选 / 资料夹分组标签 */}
           {stashMode && stashGroups.length > 0 && (
             <button
               className={`chip ${stashGroup === null ? "active" : ""}`}

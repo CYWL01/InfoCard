@@ -10,7 +10,7 @@ type SelectFieldProps = {
   className?: string;
   ariaLabel?: string;
   disabled?: boolean;
-  variant?: "standard" | "shot";
+  variant?: "standard" | "annot";
 };
 
 export default function SelectField({

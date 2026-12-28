@@ -7,10 +7,10 @@ import {
   FileText,
   Files,
   FolderOpen,
-  Folder,
+  FolderPlus,
   Image as ImageIcon,
   Trash2,
-  ClipboardPaste,
+  Clipboard,
   Braces,
   Code,
   Link,
@@ -23,6 +23,9 @@ import {
   Envelope,
   Phone,
   X,
+  Pin,
+  Pencil,
+  Download,
 } from "../lib/phosphor-icons";
 import type { AnyEntryKind, ClipboardEntry, PasteMode } from "../types";
 import { isCodeKind, codeLang } from "../types";
@@ -32,6 +35,9 @@ import { timeAgo, fmtSize, langDisplay, maskSensitive, isSensitiveEntry } from "
 import { useI18nStore } from "../store/i18n";
 import { useToastStore } from "../store/toast";
 import { useClipboardStore } from "../store/clipboard";
+import { canPinAsNote, exportTextNoteImage } from "../lib/note-pin";
+import ExportChoice from "./ExportChoice";
+import { exportEntryImage } from "../lib/image-export";
 
 export function escapeRegExp(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -92,7 +98,9 @@ function highlightUrls(text: string) {
         onClick={(e) => {
           e.preventDefault();
           e.stopPropagation();
-          api.openUrl(url).catch(() => {});
+          api.openUrl(url).catch(() => {
+            useToastStore.getState().push("打开链接失败", "err");
+          });
         }}
       >
         {url}
@@ -216,6 +224,12 @@ function EntryItemInner({ entry, q }: Props) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [removing, setRemoving] = useState(false);
   const [reveal, setReveal] = useState(false);
+  const [pinBusy, setPinBusy] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const [exportChoiceOpen, setExportChoiceOpen] = useState(false);
+  const [exportMenuOpen, setExportMenuOpen] = useState(false);
+  const pasteMenuRef = useRef<HTMLSpanElement | null>(null);
+  const exportMenuRef = useRef<HTMLSpanElement | null>(null);
   // OCR 为秒级操作（auto 最坏 15s）：识别期间禁用按钮并显示“识别中…”，避免连点排队
   const [ocrBusy, setOcrBusy] = useState(false);
   const [ocrStage, setOcrStage] = useState("");
@@ -234,6 +248,32 @@ function EntryItemInner({ entry, q }: Props) {
     });
     return () => un();
   }, [ocrBusy]);
+
+  // 粘贴下拉菜单 / 图片导出下拉：点击菜单外任意位置（或按 Esc）自动收起（2026-12-28 需求）
+  useEffect(() => {
+    if (!menuOpen && !exportMenuOpen) return;
+    const onDown = (e: PointerEvent) => {
+      const t = e.target as Node | null;
+      if (menuOpen && !(pasteMenuRef.current && t && pasteMenuRef.current.contains(t))) {
+        setMenuOpen(false);
+      }
+      if (exportMenuOpen && !(exportMenuRef.current && t && exportMenuRef.current.contains(t))) {
+        setExportMenuOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setMenuOpen(false);
+        setExportMenuOpen(false);
+      }
+    };
+    document.addEventListener("pointerdown", onDown, true);
+    document.addEventListener("keydown", onKey, true);
+    return () => {
+      document.removeEventListener("pointerdown", onDown, true);
+      document.removeEventListener("keydown", onKey, true);
+    };
+  }, [menuOpen, exportMenuOpen]);
 
   const doOpenUrl = async (t0: string) => {
     const url = t0.split(/\r?\n/).map((s) => s.trim()).find(Boolean) ?? t0;
@@ -476,9 +516,44 @@ function EntryItemInner({ entry, q }: Props) {
     }
   };
 
-  const onDropMenu = () => {
-    if (entry.kind === "file") return; // use menu
-    void doPaste("paste");
+  /** 编辑：打开现有编辑器（图片卡为图片预览/缩放窗口） */
+  const doEdit = () => {
+    void api.openEntryEditor(entry.id).catch((e) => push(String(e), "err"));
+  };
+
+  /** 短文本/链接类贴图：贴出「无窗口迷你编辑器」（可点击、可编辑的真实文本贴图） */
+  const doPinNote = async () => {
+    if (pinBusy) return;
+    setPinBusy(true);
+    try {
+      const full = (await api.getEntryText(entry.id)) ?? entry.text ?? entry.snippet ?? "";
+      await api.showNotePin(full, entry.id);
+    } catch (e) {
+      push(String(e).replace(/^Error:\s*/, ""), "err");
+    } finally {
+      setPinBusy(false);
+    }
+  };
+
+  /** 短文本导出为图片（可选择带水印/不带水印；保存到安装目录\exports\ 或回退目录） */
+  const doExportImage = async (watermark: boolean) => {
+    if (exporting) return;
+    setExporting(true);
+    try {
+      let path = "";
+      if (entry.kind === "image") {
+        if (!entry.image_path) throw new Error("图片路径缺失，无法导出");
+        path = await exportEntryImage(entry.image_path, watermark);
+      } else {
+        const full = (await api.getEntryText(entry.id)) ?? entry.text ?? entry.snippet ?? "";
+        path = await exportTextNoteImage(full, watermark);
+      }
+      push(`已导出${watermark ? "带水印" : "无水印"}图片：${path}`, "ok");
+    } catch (e) {
+      push(String(e).replace(/^Error:\s*/, ""), "err");
+    } finally {
+      setExporting(false);
+    }
   };
 
   const modes: { mode: PasteMode; label: string }[] =
@@ -519,6 +594,8 @@ function EntryItemInner({ entry, q }: Props) {
   // 每张卡片只显示一个类型徽章（kind badge）。
   // 后端 classify_tags 追加的语言/来源/敏感等信息仍保留在数据与搜索里，
   // 但卡片上不再渲染任何额外标签（"链接 + 英文"、敏感标签等），避免视觉重复。
+
+  const canNote = canPinAsNote(entry);
 
   return (
     <motion.div
@@ -576,7 +653,7 @@ function EntryItemInner({ entry, q }: Props) {
                   title={t("pasteFileName")}
                   onClick={() => void doPaste("filename")}
                 >
-                  <FileText size={16} />
+                  <FileIcon size={16} />
                 </button>
                 <button
                   className="icon-btn"
@@ -589,22 +666,59 @@ function EntryItemInner({ entry, q }: Props) {
                 >
                   {ocrBusy ? <X size={16} /> : <ScanText size={16} />}
                 </button>
+                <span className="paste-menu-wrap export-menu-wrap" ref={exportMenuRef}>
+                  <button
+                    className="icon-btn"
+                    title={exporting ? "正在导出图片…" : "导出为图片（可选带水印/不带水印）"}
+                    disabled={exporting}
+                    aria-haspopup="menu"
+                    aria-expanded={exportMenuOpen}
+                    onClick={() => setExportMenuOpen((v) => !v)}
+                  >
+                    <Download size={16} />
+                  </button>
+                  {exportMenuOpen && (
+                    <div className="paste-menu export-menu" role="menu" aria-label="导出为图片">
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setExportMenuOpen(false);
+                          void doExportImage(true);
+                        }}
+                      >
+                        带水印
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setExportMenuOpen(false);
+                          void doExportImage(false);
+                        }}
+                      >
+                        不带水印
+                      </button>
+                    </div>
+                  )}
+                </span>
               </>
             ) : (
               <>
                 <button
                   className="icon-btn entry-action-paste"
                   title={modes[0].label}
-                  onClick={onDropMenu}
-                  disabled={modes.length > 1 && entry.kind === "file"}
+                  onClick={() => void doPaste(modes[0].mode)}
                 >
-                  <ClipboardPaste size={16} />
+                  <Clipboard size={16} />
                 </button>
                 {modes.length > 1 && (
-                  <span className="paste-menu-wrap">
+                  <span className="paste-menu-wrap" ref={pasteMenuRef}>
                     <button
                       className="icon-btn"
-                      title={t("pasteAndCopy")}
+                      title="更多粘贴方式"
+                      aria-haspopup="menu"
+                      aria-expanded={menuOpen}
                       onClick={() => setMenuOpen((v) => !v)}
                     >
                       <Chevron />
@@ -631,14 +745,34 @@ function EntryItemInner({ entry, q }: Props) {
                 <ExternalLink size={16} />
               </button>
             )}
+            {canNote && (
+              <>
+                <button
+                  className="icon-btn"
+                  title={pinBusy ? "正在贴图…" : "贴图（贴到桌面，可点击可编辑）"}
+                  disabled={pinBusy}
+                  onClick={() => void doPinNote()}
+                >
+                  <Pin size={16} />
+                </button>
+                <button
+                  className="icon-btn"
+                  title={exporting ? "正在导出图片…" : "导出为图片（可选带水印/不带水印）"}
+                  disabled={exporting}
+                  onClick={() => setExportChoiceOpen(true)}
+                >
+                  <Download size={16} />
+                </button>
+              </>
+            )}
             <button
               className="icon-btn stash-add"
               title="收进资料夹"
               onClick={() => void doStash()}
             >
-              <Folder size={16} />
+              <FolderPlus size={16} />
             </button>
-            {entry.kind !== "file" && (
+            {entry.kind !== "file" && entry.kind !== "url" && (entry.kind as string) !== "netdisk" && (
               <button
                 className="icon-btn"
                 title="翻译（本地模型，中英互译，仅供参考）"
@@ -647,6 +781,9 @@ function EntryItemInner({ entry, q }: Props) {
                 <Languages size={16} />
               </button>
             )}
+            <button className="icon-btn" title="编辑" onClick={doEdit}>
+              <Pencil size={16} />
+            </button>
             <button className="icon-btn del" title={t("delete")} onClick={() => void doDelete()}>
               <Trash2 size={16} />
             </button>
@@ -658,6 +795,15 @@ function EntryItemInner({ entry, q }: Props) {
           </div>
         )}
       </div>
+      <ExportChoice
+        open={exportChoiceOpen}
+        busy={exporting}
+        onClose={() => setExportChoiceOpen(false)}
+        onChoose={(wm) => {
+          setExportChoiceOpen(false);
+          void doExportImage(wm);
+        }}
+      />
     </div>
   </motion.div>
 );
@@ -673,4 +819,3 @@ function Chevron() {
 
 const EntryItem = memo(EntryItemInner);
 export default EntryItem;
-

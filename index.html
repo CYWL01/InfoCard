@@ -18,13 +18,13 @@
       #boot-splash {
         position: fixed; inset: 0; display: flex; flex-direction: column;
         align-items: center; justify-content: center; gap: 12px;
-        background: #f5f6f8; color: #6b7280;
+        background: #F3EDE4; color: #6F665A;
         font: 13px/1.6 "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
         user-select: none;
       }
       #boot-splash .boot-dot {
         width: 10px; height: 10px; border-radius: 50%;
-        background: #9aa1ab;
+        background: #007AFF;
         animation: boot-pulse 1.1s ease-in-out infinite;
       }
       @keyframes boot-pulse {
@@ -32,8 +32,8 @@
         50% { opacity: 1; transform: scale(1); }
       }
       @media (prefers-color-scheme: dark) {
-        #boot-splash { background: #17181a; color: #9aa1ab; }
-        #boot-splash .boot-dot { background: #d5d8dd; }
+        #boot-splash { background: #1D1B18; color: #B3AA9C; }
+        #boot-splash .boot-dot { background: #64D2FF; }
       }
     </style>
     <div id="root"></div>

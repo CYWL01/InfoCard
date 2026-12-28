@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { motion } from "framer-motion";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { listen } from "@tauri-apps/api/event";
@@ -7,6 +8,7 @@ import { isUsableDoc, readCache, vlmCacheKey } from "../lib/ocr-cache";
 import { maskSensitive } from "../lib/format";
 import { useClipboardStore } from "../store/clipboard";
 import { useToastStore } from "../store/toast";
+import EmptyState from "./EmptyState";
 import {
   Folder,
   ImagePlus,
@@ -45,12 +47,17 @@ interface DragState {
   active: boolean;
 }
 
-export default function StashView({ scrollRef }: { scrollRef?: { current: HTMLDivElement | null } }) {
+export default function StashView({
+  scrollRef,
+  headSlot,
+}: {
+  scrollRef?: { current: HTMLDivElement | null };
+  /** Toolbar slot where the stash action row is portaled to stay inside the header glass. */
+  headSlot?: HTMLElement | null;
+}) {
   const push = useToastStore((s) => s.push);
   const q = useClipboardStore((s) => s.q);
   const stashKind = useClipboardStore((s) => s.stashKind);
-  const dateFrom = useClipboardStore((s) => s.dateFrom);
-  const dateTo = useClipboardStore((s) => s.dateTo);
   const setStashCounts = useClipboardStore((s) => s.setStashCounts);
   // 分组：作为筛选标签渲染在筛选栏里，选中态也放 store，两处共用同一份状态
   const groups = useClipboardStore((s) => s.stashGroups);
@@ -120,16 +127,14 @@ export default function StashView({ scrollRef }: { scrollRef?: { current: HTMLDi
     return items.filter((it) => {
       if (groupFilter != null && (it.group_id ?? 0) !== groupFilter) return false;
       if (stashKind && !kindMatches(it.kind, stashKind)) return false;
-      if (dateFrom != null && it.created_at < dateFrom) return false;
-      if (dateTo != null && it.created_at > dateTo) return false;
       if (!kw) return true;
       const text = (it.text ?? "").toLowerCase();
       const files = (it.files_json ?? "").toLowerCase();
       return text.includes(kw) || files.includes(kw) || it.kind.includes(kw);
     });
-  }, [items, q, stashKind, dateFrom, dateTo, groupFilter]);
+  }, [items, q, stashKind, groupFilter]);
 
-  const hasFilter = !!q.trim() || !!stashKind || dateFrom != null || dateTo != null || groupFilter != null;
+  const hasFilter = !!q.trim() || !!stashKind || groupFilter != null;
 
   const refreshGroups = async () => {
     try {
@@ -557,49 +562,53 @@ export default function StashView({ scrollRef }: { scrollRef?: { current: HTMLDi
     );
   };
 
+  const head = (
+    <div className="stash-head">
+      <span className="stash-count">
+        {filtered.length} 项{selectMode && selected.size > 0 ? ` · 已选 ${selected.size}` : ""}
+      </span>
+      <div className="stash-tools">
+        <button className="stash-tool" onClick={() => void importFiles()} title="导入图片 / 文件" disabled={busy}>
+          导入
+        </button>
+        <button
+          className="stash-tool"
+          onClick={() => void api.openStashNew()}
+          title="新建一条资料（新窗口里手写或粘贴）"
+        >
+          新建
+        </button>
+        <button
+          className="stash-tool"
+          onClick={(e) => openGroupPop("create", e.currentTarget)}
+          title="新建分组标签（可一次填多个名字）"
+        >
+          新建分组
+        </button>
+        <button
+          className="stash-tool"
+          onClick={(e) => openGroupPop("delete", e.currentTarget)}
+          title="删除分组（可多选，组内资料回到未分组）"
+        >
+          删除分组
+        </button>
+        <button
+          className={`stash-tool ${selectMode ? "primary" : ""}`}
+          onClick={() => {
+            setSelectMode((v) => !v);
+            setSelected(new Set());
+          }}
+          title="批量管理"
+        >
+          选择
+        </button>
+      </div>
+    </div>
+  );
+
   return (
     <div className="stash-view">
-      <div className="stash-head">
-        <span className="stash-count">
-          {filtered.length} 项{selectMode && selected.size > 0 ? ` · 已选 ${selected.size}` : ""}
-        </span>
-        <div className="stash-tools">
-          <button className="stash-tool" onClick={() => void importFiles()} title="导入图片 / 文件" disabled={busy}>
-            导入
-          </button>
-          <button
-            className="stash-tool"
-            onClick={() => void api.openStashNew()}
-            title="新建一条资料（新窗口里手写或粘贴）"
-          >
-            新建
-          </button>
-          <button
-            className="stash-tool"
-            onClick={(e) => openGroupPop("create", e.currentTarget)}
-            title="新建分组标签（可一次填多个名字）"
-          >
-            新建分组
-          </button>
-          <button
-            className="stash-tool"
-            onClick={(e) => openGroupPop("delete", e.currentTarget)}
-            title="删除分组（可多选，组内资料回到未分组）"
-          >
-            删除分组
-          </button>
-          <button
-            className={`stash-tool ${selectMode ? "primary" : ""}`}
-            onClick={() => {
-              setSelectMode((v) => !v);
-              setSelected(new Set());
-            }}
-            title="批量管理"
-          >
-            选择
-          </button>
-        </div>
-      </div>
+      {headSlot && createPortal(head, headSlot)}
 
       {selectMode && (
         <div className="stash-batchbar">
@@ -856,25 +865,25 @@ export default function StashView({ scrollRef }: { scrollRef?: { current: HTMLDi
       )}
       <div className="stash-body" ref={(el) => { localBodyRef.current = el; if (scrollRef) scrollRef.current = el; }}>
         {filtered.length === 0 ? (
-          <div className="stash-empty">
-            <Folder size={26} />
-            <p>
-              {groupFilter != null
+          <EmptyState
+            icon={<Folder size={22} />}
+            title={
+              groupFilter != null
                 ? groupFilter === 0
                   ? "这里还没有未归组的资料"
                   : "这个分组还是空的"
                 : hasFilter
                   ? "没有匹配的资料"
-                  : "资料夹还是空的"}
-            </p>
-            <span>
-              {groupFilter != null
+                  : "资料夹还是空的"
+            }
+            sub={
+              groupFilter != null
                 ? "把卡片拖到筛选栏的分组标签上就能归类；点「全部」回到全量。"
                 : hasFilter
                   ? "换个筛选条件，或点一下已选中的标签清空筛选。"
-                  : "点面板上的「新建」手写或一次贴多条，或「导入」图片与文件；也可在剪贴板条目上点文件夹图标收进来。"}
-            </span>
-          </div>
+                  : "点上方「新建」手写或一次贴多条，或「导入」图片与文件；也可在剪贴板条目上点文件夹图标收进来。"
+            }
+          />
         ) : (
           <div className="stash-cards">{filtered.map((it) => renderCard(it))}</div>
         )}

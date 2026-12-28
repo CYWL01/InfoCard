@@ -1,27 +1,21 @@
 /* 公式屏幕键盘（独立窗口 math-keyboard）
-   自己是独立窗口，不继承任何宿主面板的令牌——颜色写死一套，
-   深色/浅色主题各一份，避免出现「窗口在但一片空白」。 */
+   独立窗口同样继承 html[data-theme] 的全局明暗 token，不另写一套硬编码色板。 */
 
 html,
 body {
   margin: 0;
   height: 100%;
   overflow: hidden;
-  background: #1b1f27;
-}
-
-html[data-theme="light"],
-html[data-theme="light"] body {
-  background: #f4f6fa;
+  background: var(--n1);
 }
 
 .mk-root {
-  --mk-bg: #1b1f27;
-  --mk-card: #242a35;
-  --mk-edge: #3a4351;
-  --mk-text: #eaf2ff;
-  --mk-dim: #9aa6b8;
-  --mk-hover: #2e3643;
+  --mk-bg: var(--n1);
+  --mk-card: var(--n2);
+  --mk-edge: var(--n3);
+  --mk-text: var(--n7);
+  --mk-dim: var(--n5);
+  --mk-hover: var(--n3);
   height: 100vh;
   display: flex;
   flex-direction: column;
@@ -32,17 +26,8 @@ html[data-theme="light"] body {
   color: var(--mk-text);
   background: var(--mk-bg);
   border: 1px solid var(--mk-edge);
-  border-radius: 12px;
+  border-radius: var(--ds-radius-window, 12px);
   overflow: hidden;
-}
-
-html[data-theme="light"] .mk-root {
-  --mk-bg: #ffffff;
-  --mk-card: #f6f8fb;
-  --mk-edge: #d8dee7;
-  --mk-text: #142b53;
-  --mk-dim: #5b6b84;
-  --mk-hover: #eef2f8;
 }
 
 /* 标题条：整条可拖动窗口（data-tauri-drag-region） */
@@ -113,15 +98,42 @@ html[data-theme="light"] .mk-root {
   padding-left: 2px;
 }
 
+/* 分类页签：一屏只展开一类，覆盖常用符号又不至于滚不完 */
+.mk-tabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.mk-tabs::-webkit-scrollbar { display: none; }
+.mk-tab {
+  flex: 0 0 auto;
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--mk-edge);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--mk-dim);
+  font-size: 11.5px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.mk-tab:hover { background: var(--mk-hover); color: var(--mk-text); }
+.mk-tab.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-text, #fff);
+}
+
 .mk-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 6px;
 }
-
-.mk-grid.is-symbols {
-  grid-template-columns: repeat(8, minmax(0, 1fr));
-}
+.mk-grid.is-symbol { grid-template-columns: repeat(8, minmax(0, 1fr)); }
+.mk-grid.is-template { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 
 /* 键：大号结构预览为主，单击即插入 */
 .mk-key {
@@ -138,15 +150,32 @@ html[data-theme="light"] .mk-root {
 }
 .mk-key:hover {
   background: var(--mk-hover);
-  border-color: var(--accent, #5b8cff);
+  border-color: var(--accent);
 }
 .mk-key:active,
 .mk-key.is-pressed {
   transform: scale(0.97);
-  border-color: var(--accent, #5b8cff);
+  border-color: var(--accent);
 }
 
-.mk-grid.is-symbols .mk-key { min-height: 34px; padding: 4px 2px; }
+.mk-grid.is-symbol .mk-key { min-height: 34px; padding: 4px 2px; }
+.mk-grid.is-template .mk-key {
+  min-height: 52px;
+  padding: 6px 8px;
+  gap: 4px;
+  align-content: center;
+  justify-items: start;
+  text-align: left;
+}
+.mk-tpl-label {
+  font-size: 11px;
+  line-height: 1.2;
+  color: var(--mk-dim);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 
 .mk-preview {
   display: block;
@@ -154,8 +183,58 @@ html[data-theme="light"] .mk-root {
   font-size: 16px;
   pointer-events: none;
   user-select: none;
+  max-width: 100%;
+  overflow: hidden;
 }
-.mk-grid.is-symbols .mk-preview { font-size: 14px; }
+.mk-grid.is-symbol .mk-preview { font-size: 14px; }
+.mk-grid.is-template .mk-preview { font-size: 13px; overflow: visible; }
 
 /* KaTeX 预览跟随窗口文字色 */
 .mk-preview .katex { font-size: 1em; color: inherit; }
+
+/* 自定义行列生成器与实时增减行列按钮 */
+.mk-grid-builder {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 8px;
+  border: 1px solid var(--mk-edge);
+  border-radius: 10px;
+  background: var(--mk-card);
+}
+.mk-grid-builder select,
+.mk-grid-builder input {
+  height: 24px;
+  border: 1px solid var(--mk-edge);
+  border-radius: 6px;
+  background: var(--mk-bg);
+  color: var(--mk-text);
+  font-size: 11px;
+  padding: 0 5px;
+}
+.mk-grid-builder label {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 11px;
+  color: var(--mk-dim);
+}
+.mk-grid-builder input { width: 38px; text-align: center; padding: 0 2px; }
+.mk-grid-btn {
+  height: 24px;
+  padding: 0 7px;
+  border: 1px solid var(--mk-edge);
+  border-radius: 6px;
+  background: var(--mk-bg);
+  color: var(--mk-text);
+  font-size: 11px;
+  cursor: pointer;
+}
+.mk-grid-btn:hover { border-color: var(--accent); color: var(--accent); }
+.mk-grid-btn.is-primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-text, #fff);
+}
+.mk-grid-btn.is-primary:hover { filter: brightness(1.06); color: var(--accent-text, #fff); }

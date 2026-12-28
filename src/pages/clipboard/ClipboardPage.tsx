@@ -25,6 +25,8 @@ export default function ClipboardPage({ onCards }: { onCards: () => void }) {
   const parentRef = useRef<HTMLDivElement>(null);
   /** 资料夹列表的滚动容器（上下跳转按钮共用同一组件） */
   const stashScrollRef = useRef<HTMLDivElement | null>(null);
+  /** 资料夹头部操作行挂载点：放进工具栏，与搜索/筛选共用同一块玻璃 */
+  const [stashHeadSlot, setStashHeadSlot] = useState<HTMLDivElement | null>(null);
   const [dropping, setDropping] = useState(false);
 
   const rowEstimator = useCallback((i: number) => {
@@ -243,6 +245,8 @@ export default function ClipboardPage({ onCards }: { onCards: () => void }) {
           )}
         </div>
         <FilterChips />
+        {/* 资料夹模式：头部操作行并入工具栏板块（由 StashView portal 挂入） */}
+        {s.stashMode && <div className="stash-head-slot" ref={setStashHeadSlot} />}
         {/* 资料夹模式这行不显示：「独立于剪贴板历史」已挪到筛选栏打码按钮右侧 */}
         {!s.stashMode && (
           <div className="result-line">
@@ -251,7 +255,7 @@ export default function ClipboardPage({ onCards }: { onCards: () => void }) {
         )}
       </div>
 
-      {s.stashMode && <StashView scrollRef={stashScrollRef} />}
+      {s.stashMode && <StashView scrollRef={stashScrollRef} headSlot={stashHeadSlot} />}
 
       {!s.stashMode && s.error && (
         <div className="load-error" role="alert">

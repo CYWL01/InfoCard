@@ -1,29 +1,24 @@
 import { useEffect, useState } from "react";
-import type { CSSProperties } from "react";
 import { listen } from "@tauri-apps/api/event";
-import { api, toLocalUrl } from "../lib/api";
+import { api } from "../lib/api";
 import "../styles/toast-window.css";
 
 /**
  * 悬浮提示（独立透明窗口）。
- *
- * 透明窗口的 backdrop-filter 采不到桌面像素，所以后端在显示前先抓一小块屏幕
- * 当底图（bg），这里用「底图 + 大模糊 + 中性遮罩」合成真玻璃观感。
+ * 保持现有窗口尺寸（360×112），使用半透明深灰圆角卡片与居中细线图标 + 白色文案。
  */
 export default function ToastWindow() {
   const [msg, setMsg] = useState("");
   const [kind, setKind] = useState("info");
-  const [bg, setBg] = useState("");
   useEffect(() => {
     document.documentElement.classList.add("toast-window");
     let un: (() => void) | undefined;
     void listen<[string, string, string]>("toast-message", (e) => {
-      const [text, k, image] = e.payload;
+      const [text, k] = e.payload;
       setMsg(text);
       setKind(k || "info");
-      if (image) setBg(image);
     }).then((f) => (un = f));
-    // 首次事件可能在页面挂载前到达，补读最近一条（不含底图，退化为中性玻璃）
+    // 首次事件可能在页面挂载前到达，补读最近一条
     void api
       .getLastToast()
       .then((v) => {
@@ -33,18 +28,30 @@ export default function ToastWindow() {
         }
       })
       .catch(() => {});
-    // 不再轮询：toast-message 事件已覆盖运行时推送，挂载时补读一次兜底。
     return () => {
       un?.();
     };
   }, []);
   if (!msg) return null;
   return (
-    <div
-      className={`float-toast ${kind}${bg ? " has-bg" : ""}`}
-      style={bg ? ({ "--toast-bg": `url("${toLocalUrl(bg)}")` } as CSSProperties) : undefined}
-    >
-      <span className="float-toast-dot" />
+    <div className={`float-toast ${kind}`}>
+      <span className="float-toast-icon" aria-hidden="true">
+        {kind === "err" ? (
+          <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round">
+            <path d="M12 7v7" />
+            <circle cx="12" cy="17.5" r="0.9" fill="currentColor" stroke="none" />
+          </svg>
+        ) : kind === "info" ? (
+          <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round">
+            <circle cx="12" cy="6.8" r="0.9" fill="currentColor" stroke="none" />
+            <path d="M12 10.5v6.8" />
+          </svg>
+        ) : (
+          <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M5 12.6l4.6 4.6L19 7.6" />
+          </svg>
+        )}
+      </span>
       <span className="float-toast-msg">{msg}</span>
     </div>
   );

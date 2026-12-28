@@ -1,6 +1,5 @@
 import { create } from "zustand";
 import { convertFileSrc } from "@tauri-apps/api/core";
-import type { Palette } from "./theme";
 
 /** 背景来源：内置预设图 / 用户导入图片 / 纯色（无图） */
 export type BgKind = "plain" | "image";
@@ -15,8 +14,8 @@ export interface BgSettings {
   /** 用户导入图的版本号，用于击穿 WebView2 的 asset:// 缓存 */
   version: number;
   /**
-   * 壁纸永远优先：换壁纸一律重新决定配色（预设走配套色板，图片走取色）。
-   * 这个标记只记录「用户在当前壁纸上手动选过配色」，一旦再换壁纸就清掉。
+   * 兼容旧设置字段：记录用户曾在当前壁纸上手动选过配色。
+   * 12 套主题色 / 自定义配色已删除，字段仅保留以免旧数据读取异常。
    */
   accentManual: boolean;
 }
@@ -95,8 +94,8 @@ export const useBackgroundStore = create<BgStore>((set, get) => ({
   hydrate: () => set({ ...load() }),
 }));
 
-/** 把背景设置写到 :root 的 CSS 变量；theme 决定暗色下用哪张预设、蒙版用什么颜色 */
-export function applyBackgroundVars(theme: "light" | "dark", s: BgSettings, customBg?: string) {
+/** 把背景设置写到 :root 的 CSS 变量；theme 决定蒙版基色的是暖暗还是奶白 */
+export function applyBackgroundVars(theme: "light" | "dark", s: BgSettings) {
   const root = document.documentElement;
   const dark = theme === "dark";
 
@@ -105,21 +104,24 @@ export function applyBackgroundVars(theme: "light" | "dark", s: BgSettings, cust
     url = s.imagePath ? assetUrl(s.imagePath, s.version) : null;
   }
 
+  // Image mode: the uploaded picture replaces the theme window background.
+  // CSS keys off data-bg to make page-level containers transparent while panels stay solid.
+  root.setAttribute("data-bg", url ? "image" : "plain");
+
   if (url) {
     root.style.setProperty("--bg-image", `url("${url}")`);
   } else {
     // 纯色模式：交给 --bg 兜底
     root.style.setProperty("--bg-image", "none");
-    if (customBg) root.style.setProperty("--bg", customBg);
   }
 
   // 植物纹样跟随预设壁纸，随预设一起下线
   root.style.setProperty("--bg-plant", "none");
 
   root.style.setProperty("--bg-blur", `${s.blur}px`);
-  // 暗色下同一张亮图需要更重的蒙版才压得住
-  const alpha = dark ? Math.min(0.85, s.scrim + 0.22) : s.scrim;
-  const base = dark ? "10, 12, 16" : "250, 247, 242";
+  // 纯色模式不需要蒙版；只有图片背景才叠主题色蒙版，让明暗切换在图片上同样生效。
+  const base = dark ? "15, 15, 17" : "242, 242, 240";
+  const alpha = url ? (dark ? Math.min(0.85, s.scrim + 0.14) : s.scrim) : 0;
   root.style.setProperty("--bg-scrim", `rgba(${base}, ${alpha.toFixed(3)})`);
 }
 

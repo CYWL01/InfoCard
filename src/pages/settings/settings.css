@@ -33,8 +33,8 @@
   --p-blue-600: var(--st-base-accent);
   --p-green-500: var(--st-base-accent);
   --p-green-500-dark: var(--st-base-accent);
-  --p-red-500: #D2584F;
-  --p-red-600: #B6453D;
+  --p-red-500: var(--err);
+  --p-red-600: color-mix(in srgb, var(--err) 84%, var(--n7));
   --p-sky-400: var(--st-base-accent);
 
   --p-space-1: 4px;  --p-space-2: 8px;  --p-space-3: 12px;
@@ -73,7 +73,7 @@
   --accent: var(--st-base-accent);
   --on-accent: var(--st-base-on-accent);
   --accent-soft: color-mix(in srgb, var(--accent) 7%, var(--card));
-  --danger: #B6534A;
+  --danger: var(--err);
   --danger-soft: color-mix(in srgb, var(--danger) 10%, var(--card));
   --ring: var(--accent);
   --shadow: none;
@@ -99,7 +99,6 @@
   --accent-text: var(--on-accent);
   --active-fg: var(--on-accent);
   --active-bg: var(--accent);
-  --err: #B6534A;
   --text-1: var(--fg);
   --text-2: var(--muted);
   --text-3: var(--muted);
@@ -145,17 +144,15 @@
 
 /* 对消全局玻璃/实色注入：设置页按主界面同源 token 自绘 */
 html[data-theme] .settings-window :is(
-  .st-titlebar, .st-section, .st-input, textarea, .st-color-hex,
+  .st-titlebar, .st-section, .st-input, textarea,
   .select-field-trigger, .st-select, .st-seg, .btn-ghost,
-  .st-palette-card, .st-bg-card, .ds-choice-card, .st-filter-chip,
-  .st-seg-btn.active, .st-palette-card.active, .st-bg-card.active,
+  .st-bg-card, .ds-choice-card, .st-filter-chip,
+  .st-seg-btn.active, .st-bg-card.active,
   .st-bg-import-card, .st-bg-gallery-item, .st-model-ver
 ),
-html[data-palette="liquid"] .settings-window :is(.st-titlebar, .st-section),
-html[data-theme="dark"][data-palette="liquid"] .settings-window :is(.st-titlebar, .st-section),
 html .settings-window :is(
-  .st-titlebar, .st-input, .st-color-hex, .select-field-trigger, .st-seg,
-  .st-palette-card, .st-bg-card, .st-bg-import-card, .st-bg-gallery-item, .st-wm-card
+  .st-titlebar, .st-input, .select-field-trigger, .st-seg,
+  .st-bg-card, .st-bg-import-card, .st-bg-gallery-item, .st-wm-card
 ) {
   margin: 0 !important;
   border: 0 !important;
@@ -178,10 +175,12 @@ html[data-theme] .settings-window .st-sidebar {
   border-right: 1px solid var(--border) !important;
 }
 html[data-theme] .settings-window .st-pane { background: var(--bg) !important; }
+/* 用户图片背景模式：设置页内容区改由窗口底图承托（磨砂与透明度见文件末尾图片模式分组） */
+html[data-bg="image"] .settings-window .st-pane { background: transparent !important; }
 html[data-theme] .settings-window .st-sidebar-foot { display: none !important; }
 /* 输入与选择卡：主界面控件底 + 8px 圆角 + 1px 描边 */
 html[data-theme] .settings-window :is(
-  .st-input, .select-field-trigger, .st-select, textarea, .st-color-hex, .st-seg
+  .st-input, .select-field-trigger, .st-select, textarea, .st-seg
 ) {
   border: 1px solid var(--border) !important;
   border-radius: var(--radius-md) !important;
@@ -189,7 +188,7 @@ html[data-theme] .settings-window :is(
 }
 /* 独立可选卡：8px 圆角 + 白底 + 统一发丝线（Minimal Swiss：无阴影、无装饰） */
 html[data-theme] .settings-window :is(
-  .st-palette-card, .st-bg-card, .ds-choice-card, .st-bg-import-card,
+  .st-bg-card, .ds-choice-card, .st-bg-import-card,
   .st-bg-import-grid .st-bg-gallery-item, .st-model-ver,
   .st-wm-card, .st-about-link-card
 ) {
@@ -221,7 +220,7 @@ html[data-theme] .settings-window :is(.st-winsize-row:last-child, .st-data-path-
 }
 /* 选中态全页统一：强调色 1px 边 + 7% 淡染 + 加粗文字（色彩不单独承担状态） */
 html[data-theme] .settings-window :is(
-  .st-palette-card.active, .st-bg-card.active, .ds-choice-card.active,
+  .st-bg-card.active, .ds-choice-card.active,
   .st-bg-import-grid .st-bg-gallery-item.is-active, .st-model-ver.is-active,
   .st-wm-card.is-default
 ) {
@@ -236,7 +235,7 @@ html[data-theme] .settings-window .st-seg-btn.active {
   font-weight: var(--p-fw-semibold) !important;
 }
 /* hover 态交给下方「悬浮放大 + 对应主题色边框」统一处理，这里只兜背景，避免描边/缩放被抢走 */
-html[data-theme] .settings-window :is(.st-palette-card, .st-bg-card, .ds-choice-card):not(.active):hover {
+html[data-theme] .settings-window :is(.st-bg-card, .ds-choice-card):not(.active):hover {
   background: var(--card) !important;
 }
 html[data-theme] .settings-window .st-wm-select {
@@ -527,7 +526,7 @@ html[data-theme] .settings-window .icon-btn.close-btn:hover {
 }
 .settings-window .btn.primary:hover,
 .settings-window .btn-primary:hover {
-  background: color-mix(in srgb, var(--accent) 88%, #000); border-color: color-mix(in srgb, var(--accent) 88%, #000);
+  background: color-mix(in srgb, var(--accent) 88%, var(--n0)); border-color: color-mix(in srgb, var(--accent) 88%, var(--n0));
 }
 .settings-window .btn.danger,
 .settings-window .btn-danger {
@@ -536,7 +535,7 @@ html[data-theme] .settings-window .icon-btn.close-btn:hover {
 }
 .settings-window .btn.danger:hover,
 .settings-window .btn-danger:hover {
-  background: var(--danger); color: var(--p-white); border-color: var(--danger);
+  background: var(--danger); color: var(--accent-text); border-color: var(--danger);
 }
 .settings-window .btn.ghost,
 .settings-window button.ghost {
@@ -587,13 +586,13 @@ html[data-theme] .settings-window .icon-btn.close-btn:hover {
 }
 
 /* ── 输入 / 下拉 ───────────────────────────────────────── */
-.settings-window :is(.st-input, .input, .select-field-trigger, .st-select, textarea, .st-color-hex) {
+.settings-window :is(.st-input, .input, .select-field-trigger, .st-select, textarea) {
   height: var(--control-h); padding: 0 var(--sp-3);
   border: 1px solid var(--border); border-radius: var(--radius-md);
   background: var(--field); color: var(--fg); font: inherit; font-size: var(--p-fs-sm);
   box-shadow: none; box-sizing: border-box; min-width: 0;
 }
-.settings-window :is(.st-input, .input, .select-field-trigger, .st-select, .st-color-hex):hover,
+.settings-window :is(.st-input, .input, .select-field-trigger, .st-select):hover,
 .settings-window textarea:hover { border-color: var(--border-strong); }
 .settings-window textarea { height: auto; padding: var(--sp-3); line-height: 1.6; }
 .settings-window .input.num,
@@ -659,11 +658,11 @@ html[data-theme] .settings-window .icon-btn.close-btn:hover {
 .settings-window .st-slider-reset:hover { color: var(--fg); border-color: var(--border-strong); }
 
 /* ── 选择网格：统一满宽四列，选中态 2px 描边 ───────────── */
-.settings-window :is(.grid4, .st-palette-grid, .st-bg-grid, .st-bg-import-grid) {
+.settings-window :is(.grid4, .st-bg-grid, .st-bg-import-grid) {
   display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: var(--sp-3); width: 100%; box-sizing: border-box;
 }
-.settings-window :is(.choice, .st-palette-card, .st-bg-card, .ds-choice-card,
+.settings-window :is(.choice, .st-bg-card, .ds-choice-card,
   .st-bg-import-card, .st-bg-import-grid .st-bg-gallery-item) {
   position: relative;
   display: flex; flex-direction: column; align-items: stretch; gap: var(--sp-2);
@@ -673,24 +672,22 @@ html[data-theme] .settings-window .icon-btn.close-btn:hover {
   text-align: left; cursor: pointer; box-sizing: border-box;
   transition: border-color var(--dur) var(--ease), background var(--dur) var(--ease);
 }
-.settings-window :is(.choice, .st-palette-card, .st-bg-card, .ds-choice-card):hover,
+.settings-window :is(.choice, .st-bg-card, .ds-choice-card):hover,
 .settings-window .st-bg-import-card:hover {
   transform: none;
   border-color: var(--border-strong) !important;
   background: var(--card) !important;
 }
-.settings-window :is(.choice.active, .st-palette-card.active, .st-bg-card.active,
+.settings-window :is(.choice.active, .st-bg-card.active,
   .ds-choice-card.active, .st-bg-import-grid .st-bg-gallery-item.is-active) {
   border: 1px solid var(--accent); padding: var(--sp-3);
   box-shadow: none; background: var(--accent-soft); color: var(--fg);
 }
-.settings-window :is(.choice-name, .st-palette-name, .st-bg-name) {
+.settings-window :is(.choice-name, .st-bg-name) {
   font-size: var(--p-fs-sm); font-weight: var(--p-fw-medium);
   letter-spacing: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.settings-window :is(.st-palette-check, .st-bg-check) { display: none; }
-.settings-window :is(.swatches, .st-palette-swatches) { display: flex; gap: 3px; width: 100%; }
-.settings-window :is(.swatches, .st-palette-swatches) i { flex: 1; height: 14px; border-radius: var(--radius-sm); }
+.settings-window .st-bg-check { display: none; }
 .settings-window :is(.bg-thumb, .st-bg-thumb, .st-bg-gallery-thumb) {
   display: block; width: 100%; height: 56px; padding: 0;
   border: 0; border-radius: var(--radius-sm);
@@ -723,7 +720,6 @@ html[data-theme] .settings-window .icon-btn.close-btn:hover {
   border: 0; border-radius: var(--radius-md); background: transparent;
   flex: 0 0 auto;
 }
-.settings-window .st-bg-head .st-row-toggle:hover { background: var(--surface-2); }
 .settings-window .st-bg-head .st-row-label { font-size: var(--p-fs-sm); color: var(--muted); white-space: nowrap; }
 .settings-window .st-bg-head .st-row-control { width: auto; min-width: 0; flex: none; }
 
@@ -781,8 +777,38 @@ html[data-theme] .settings-window .icon-btn.close-btn:hover {
   border: 0 !important; border-radius: 0 !important;
   background: var(--card) !important; box-sizing: border-box;
 }
-.settings-window .st-toggle-grid .st-row-toggle:hover { background: var(--surface-2) !important; }
+/* 2026-12-28：设置行 / 开关格的 hover 不再给背景高亮（反馈图 3） */
 .settings-window .st-toggle-grid .st-row-label { font-size: var(--p-fs-base); }
+/* 主题外观：占基础行为网格里的一个单元格 */
+.settings-window .st-toggle-grid .st-theme-cell {
+  display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2);
+  min-height: 56px; padding: var(--sp-2) var(--sp-3);
+  background: var(--card) !important; box-sizing: border-box;
+}
+.settings-window .st-toggle-grid .st-theme-cell .st-row-label {
+  white-space: nowrap;
+}
+.settings-window .st-toggle-grid .st-theme-cell .st-row-control {
+  min-width: 0;
+}
+.settings-window .st-toggle-grid .st-theme-cell .st-seg-btn {
+  padding-inline: 10px;
+}
+/* 明暗切换：胶囊形分段开关（轨道与滑块全圆角） */
+html[data-theme] .settings-window .st-theme-cell .st-seg.st-seg.st-seg {
+  border-radius: 999px !important;
+  padding: 3px;
+}
+html[data-theme] .settings-window .st-theme-cell .st-seg .st-seg-thumb {
+  top: 3px; left: 3px;
+  width: calc((100% - 6px) * var(--seg-ratio, .5));
+  height: calc(100% - 6px);
+  border-radius: 999px;
+}
+html[data-theme] .settings-window .st-theme-cell .st-seg .st-seg-btn {
+  border-radius: 999px;
+  padding-inline: 13px;
+}
 
 /* 外观：主题与界面材质合并为一行卡片 */
 .settings-window .st-appearance-modes {
@@ -988,9 +1014,9 @@ html[data-theme] .settings-window .icon-btn.close-btn:hover {
 }
 .settings-window .st-wm-tools .st-wm-add:hover { background: var(--surface-2); border-color: var(--border-strong); }
 .settings-window .st-wm-tools .st-wm-add.btn-primary {
-  background: var(--accent); border-color: color-mix(in srgb, var(--accent) 82%, #000); color: var(--on-accent);
+  background: var(--accent); border-color: color-mix(in srgb, var(--accent) 82%, var(--n0)); color: var(--on-accent);
 }
-.settings-window .st-wm-tools .st-wm-add.btn-primary:hover { background: color-mix(in srgb, var(--accent) 88%, #000); }
+.settings-window .st-wm-tools .st-wm-add.btn-primary:hover { background: color-mix(in srgb, var(--accent) 88%, var(--n0)); }
 .settings-window .st-wm-tools .st-wm-add:disabled { opacity: .45; cursor: not-allowed; }
 .settings-window .st-wm-tools .st-wm-add svg { width: 14px; height: 14px; stroke: currentColor; fill: none; stroke-width: 1.8; }
 
@@ -1043,13 +1069,19 @@ html[data-theme] .settings-window .icon-btn.close-btn:hover {
 .settings-window .st-wm-thumb img { width: 100%; height: 100%; object-fit: contain; }
 /* 内置徽标是 3:1 横版，方格里缩得太小，给宽一点 */
 .settings-window .st-wm-thumb.is-badge { width: 88px; }
+/* 内置单色徽标固定深墨色：暗色主题下反白显示，保证资源库预览清晰可见（反馈图 2） */
+html[data-theme="dark"] .settings-window .st-wm-thumb.is-badge img {
+  filter: brightness(0) invert(1);
+  opacity: .92;
+}
 .settings-window .st-wm-builtin {
   flex: none; font-size: var(--p-fs-xs); line-height: 1; color: var(--muted);
   border: 1px solid var(--border); border-radius: var(--p-radius-pill); padding: 3px 7px;
 }
 .settings-window .st-wm-thumb-text {
   width: 100%; height: 100%; display: flex; align-items: center; justify-content: center;
-  background: var(--surface-2); font-size: 14px; font-weight: var(--p-fw-semibold);
+  box-sizing: border-box; padding: 0 4px; overflow-wrap: anywhere; text-align: center;
+  line-height: 1.15; background: var(--surface-2); font-size: 14px; font-weight: var(--p-fw-semibold);
   color: var(--muted);
 }
 .settings-window .st-wm-type-tag {
@@ -1300,6 +1332,7 @@ html[data-theme] .settings-window .icon-btn.close-btn:hover {
   background: color-mix(in srgb, var(--accent) 75%, var(--muted));
 }
 .settings-window .st-log-level.error::before { background: var(--danger); }
+.settings-window .st-log-level.warn::before { background: var(--warn); }
 .settings-window .st-log-action {
   flex: 0 0 auto; padding: 2px 8px; border-radius: var(--p-radius-pill);
   background: var(--surface-2); color: var(--fg); font-size: var(--p-fs-xs);
@@ -1369,23 +1402,6 @@ html[data-theme] .settings-window .st-about-link-card:first-child {
 }
 .settings-window .st-about-card-btns { display: flex; flex-wrap: wrap; gap: 6px; }
 
-.settings-window .st-custom-colors { display: flex; flex-direction: column; gap: var(--sp-3); width: 100%; }
-.settings-window .st-custom-color-row { display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-2) 0; }
-.settings-window .st-custom-color-row .st-row-main,
-.settings-window .st-custom-color-row > .st-row-label { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-.settings-window .st-color-preview {
-  width: 38px; height: 38px; border-radius: var(--radius-sm); flex: none;
-  border: 1px solid var(--border);
-}
-.settings-window .st-custom-color-row input[type="color"] {
-  width: 38px; height: var(--control-h); padding: 0;
-  border: 1px solid var(--border); border-radius: var(--radius-md);
-  background: transparent; cursor: pointer;
-}
-.settings-window .st-custom-color-row .st-color-hex {
-  width: 92px; flex: none; text-align: center;
-  font-family: var(--font-mono); font-size: var(--p-fs-xs);
-}
 .settings-window .st-trans-notes { font-size: var(--p-fs-sm); line-height: 1.75; color: var(--muted); }
 .settings-window .st-trans-notes p { margin: var(--sp-2) 0 4px; }
 .settings-window .st-trans-notes b { color: var(--fg); font-weight: var(--p-fw-semibold); }
@@ -1439,7 +1455,7 @@ html[data-theme] .settings-window .st-about-link-card:first-child {
   .settings-window :is(.row-control, .st-row-control) { justify-content: flex-start; width: 100%; }
   .settings-window :is(.winsize-row, .st-winsize-row) { flex-wrap: wrap; }
   .settings-window :is(.kbd-line, .st-kbd-line) { flex-wrap: wrap; }
-  .settings-window :is(.st-toggle-grid, .grid4, .st-palette-grid, .st-bg-grid,
+  .settings-window :is(.st-toggle-grid, .grid4, .st-bg-grid,
     .st-bg-import-grid, .st-wm-grid, .st-about-links) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .settings-window .st-row-keys .st-row-control,
   .settings-window .st-row-altpaste .st-row-control { flex: 1 1 100%; width: 100%; }
@@ -1452,7 +1468,7 @@ html[data-theme] .settings-window .st-about-link-card:first-child {
   }
 }
 
-/* ── 收口覆盖：压过 solid-skin / polish / glass-surfaces 对设置页的二次覆盖 ──
+/* ── 收口覆盖：压过 solid-skin / polish 对设置页的二次覆盖 ──
    口径与主界面 solid-skin.css §13 / §15 完全一致：
    整窗一块面、发丝线分层、8/10px 圆角、无浮起无套壳、强调色只给主按钮与当前选中。 */
 html[data-theme] .settings-window .st-wm-filter-chip.active {
@@ -1490,7 +1506,7 @@ html[data-theme] .settings-window .st-wm-add.btn-primary:disabled {
 }
 html[data-theme] .settings-window :is(
   .st-wm-card, .st-bg-import-card, .st-bg-reset-card,
-  .st-bg-import-grid .st-bg-gallery-item, .st-palette-card,
+  .st-bg-import-grid .st-bg-gallery-item,
   .st-bg-card, .ds-choice-card, .st-about-link-card
 ):hover {
   transform: none !important;
@@ -1574,7 +1590,7 @@ html[data-theme] .settings-window .st-wm-tools .st-wm-add {
   font-weight: var(--p-fw-medium);
 }
 html[data-theme] .settings-window .st-wm-tools .st-wm-add:hover {
-  background: var(--surface-2) !important; border-color: var(--muted) !important;
+  background: var(--surface-2) !important; border-color: var(--accent) !important;
 }
 html[data-theme] .settings-window .st-wm-tools .st-wm-add.btn-primary {
   background: var(--accent) !important;
@@ -1582,8 +1598,8 @@ html[data-theme] .settings-window .st-wm-tools .st-wm-add.btn-primary {
   color: var(--on-accent) !important;
 }
 html[data-theme] .settings-window .st-wm-tools .st-wm-add.btn-primary:hover {
-  background: color-mix(in srgb, var(--accent) 88%, #000) !important;
-  border-color: color-mix(in srgb, var(--accent) 88%, #000) !important;
+  background: color-mix(in srgb, var(--accent) 88%, var(--n0)) !important;
+  border-color: color-mix(in srgb, var(--accent) 88%, var(--n0)) !important;
 }
 html[data-theme] .settings-window .st-wm-add.btn-primary:disabled {
   background: var(--surface-2) !important;
@@ -1654,7 +1670,7 @@ html[data-theme] .settings-window .st-wm-actions button:last-child:hover {
 
 /* ── 区块内去「框中框」：容器由 .st-block 统一承担 ───────────────── */
 html[data-theme] .settings-window .st-block-body :is(
-  .st-toggle-grid, .st-winsize, .st-appearance-modes, .st-palette-grid,
+  .st-toggle-grid, .st-winsize, .st-appearance-modes,
   .st-bg-grid, .st-bg-import-grid, .st-data-paths, .st-clear-panel,
   .st-log-list, .st-about-banner, .st-about-links, .st-glossary,
   .st-model-panel, .st-altpaste, .st-backup-panel, .st-data-log-head
@@ -1714,13 +1730,8 @@ html[data-theme] .settings-window .st-block-body .st-log-list { padding: 0; }
 html[data-theme] .settings-window .st-block-body .st-backup-panel {
   padding: var(--sp-4) 0;
 }
-html[data-theme] .settings-window .st-block-body .st-palette-grid,
 html[data-theme] .settings-window .st-block-body .st-bg-grid {
   padding: var(--sp-4) 0;
-}
-/* 配色 13 项按 5 列排 5+5+3，避免末行孤卡 */
-html[data-theme] .settings-window .st-palette-grid {
-  grid-template-columns: repeat(5, minmax(0, 1fr));
 }
 html[data-theme] .settings-window .st-row-altpaste .st-row-label { display: none; }
 html[data-theme] .settings-window .st-row-altpaste .st-row-control { width: 100%; }
@@ -1798,7 +1809,7 @@ html[data-theme] .settings-window :is(
   .st-model-ver-actions button, .st-model-import-actions button
 ):hover {
   background: var(--surface-2) !important;
-  border-color: var(--muted) !important;
+  border-color: var(--accent) !important;
 }
 html[data-theme] .settings-window :is(.st-model-actions button.ghost,
   .st-model-ver-actions button.ghost):hover {
@@ -1909,7 +1920,7 @@ html[data-theme] .settings-window :is(
   .btn, .btn-secondary, .st-wm-add, .st-altpaste-reset
 ):hover:not(:disabled) {
   background: var(--surface-2) !important;
-  border-color: var(--muted) !important;
+  border-color: var(--accent) !important;
 }
 html[data-theme] .settings-window :is(.btn-primary, .btn.primary):not(:disabled),
 html[data-theme] .settings-window .st-wm-add.btn-primary:not(:disabled) {
@@ -1919,8 +1930,8 @@ html[data-theme] .settings-window .st-wm-add.btn-primary:not(:disabled) {
 }
 html[data-theme] .settings-window :is(.btn-primary, .btn.primary):hover:not(:disabled),
 html[data-theme] .settings-window .st-wm-add.btn-primary:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--accent) 88%, #000) !important;
-  border-color: color-mix(in srgb, var(--accent) 88%, #000) !important;
+  background: color-mix(in srgb, var(--accent) 88%, var(--n0)) !important;
+  border-color: color-mix(in srgb, var(--accent) 88%, var(--n0)) !important;
   color: var(--on-accent) !important;
 }
 html[data-theme] .settings-window .btn.btn-danger:not(:disabled) {
@@ -1950,19 +1961,18 @@ html[data-theme] .settings-window .st-block-body :is(
   .st-data-path-row .btn-primary, .st-about-link-card .btn-primary
 ):hover {
   background: var(--surface-2) !important;
-  border-color: var(--muted) !important;
+  border-color: var(--accent) !important;
 }
 
-/* ── 配色 / 背景选项卡：hover 悬浮放大 + 对应主题色边框 ───────── */
+/* ── 背景选项卡：hover 悬浮放大 + 对应主题色边框 ───────── */
 html[data-theme] .settings-window :is(
-  .st-palette-card, .st-bg-card, .st-bg-import-grid .st-bg-gallery-item
+  .st-bg-card, .st-bg-import-grid .st-bg-gallery-item, .st-bg-import-card
 ):hover {
   transform: scale(1.04) !important;
   z-index: 2;
   border-color: var(--hover-border, var(--accent)) !important;
   box-shadow: 0 6px 18px -8px color-mix(in srgb, var(--hover-border, var(--accent)) 45%, transparent) !important;
 }
-html[data-theme] .settings-window .st-palette-card:hover,
 html[data-theme] .settings-window .st-bg-card:hover {
   border-color: var(--hover-border, var(--accent)) !important;
 }
@@ -2023,6 +2033,8 @@ html[data-theme] .settings-window .st-bg-import-card {
   background: var(--surface-2) !important;
   color: var(--fg) !important;
   font-weight: var(--p-fw-medium);
+  transition: transform var(--dur) var(--ease), box-shadow var(--dur) var(--ease),
+    border-color var(--dur) var(--ease), background var(--dur) var(--ease);
 }
 html[data-theme] .settings-window .st-bg-import-card .st-bg-import-icon {
   display: inline-flex; align-items: center; justify-content: center;
@@ -2043,9 +2055,56 @@ html[data-theme] .settings-window .st-bg-import-card:hover {
 }
 html[data-theme] .settings-window .st-bg-import-grid .st-bg-gallery-item {
   min-height: 118px; padding: 6px; border-radius: 10px !important;
+  transition: transform var(--dur) var(--ease), box-shadow var(--dur) var(--ease),
+    border-color var(--dur) var(--ease), background var(--dur) var(--ease);
 }
 html[data-theme] .settings-window .st-bg-import-grid .st-bg-gallery-thumb {
   height: 64px; border-radius: 6px;
+}
+/* 默认选项：不用图片。2026-12-28 方案 C「迷你窗口预览」：
+   当前主题纯色底（发丝描边）+ 居中迷你窗口剪影（顶栏小点 + 左侧栏 + 内容线），
+   预览「纯色作背景时主界面的样子」，不再使用斜纹/通用图片图标/半明半暗图标。 */
+html[data-theme] .settings-window .st-bg-default-thumb {
+  display: flex; align-items: center; justify-content: center;
+  background: var(--n0) !important;
+  color: var(--muted);
+  border: 1px solid var(--n3);
+}
+html[data-theme] .settings-window .st-bg-default-miniwin {
+  display: flex; flex-direction: column;
+  width: 62px; height: 38px; border-radius: 8px; overflow: hidden;
+  background: var(--n1); border: 1px solid var(--n3);
+  box-shadow: 0 3px 8px rgba(0, 0, 0, .12);
+}
+html[data-theme="dark"] .settings-window .st-bg-default-miniwin {
+  box-shadow: 0 3px 10px rgba(0, 0, 0, .42);
+}
+html[data-theme] .settings-window .st-bg-default-mw-bar {
+  display: flex; align-items: center; gap: 3px;
+  height: 11px; padding-left: 5px; flex: none;
+  background: var(--n2); border-bottom: 1px solid var(--n3);
+}
+html[data-theme] .settings-window .st-bg-default-mw-bar i {
+  display: block; width: 2.5px; height: 2.5px; border-radius: 50%; background: var(--n4);
+}
+html[data-theme] .settings-window .st-bg-default-mw-body {
+  display: flex; flex: 1; min-height: 0;
+}
+html[data-theme] .settings-window .st-bg-default-mw-side {
+  width: 12px; flex: none; background: var(--n2); border-right: 1px solid var(--n3);
+}
+html[data-theme] .settings-window .st-bg-default-mw-main {
+  flex: 1; display: flex; flex-direction: column; justify-content: center; gap: 3px;
+  padding: 0 6px;
+}
+html[data-theme] .settings-window .st-bg-default-mw-main b {
+  display: block; width: 100%; height: 2.5px; border-radius: 2px; background: var(--n4);
+}
+html[data-theme] .settings-window .st-bg-default-mw-main b:nth-child(2) { width: 74%; }
+html[data-theme] .settings-window .st-bg-default-mw-main b:nth-child(3) { width: 44%; opacity: .65; }
+html[data-theme] .settings-window .st-bg-default-name {
+  padding-right: 0 !important;
+  cursor: default;
 }
 html[data-theme] .settings-window .st-bg-gallery-tools {
   top: 4px; right: 4px; gap: 3px;
@@ -2122,7 +2181,6 @@ html[data-theme] .settings-window .st-block-head-toggle .st-row-toggle {
   border: 0 !important; border-radius: var(--radius-md) !important;
   background: transparent !important; cursor: pointer;
 }
-html[data-theme] .settings-window .st-block-head-toggle .st-row-toggle:hover { background: var(--card) !important; }
 html[data-theme] .settings-window .st-block-head-toggle .st-row-label {
   font-size: var(--p-fs-xs); color: var(--muted); white-space: nowrap;
 }
@@ -2157,14 +2215,14 @@ html[data-theme] .settings-window .st-wm-add-row .st-wm-add {
   font-weight: var(--p-fw-medium); white-space: nowrap;
 }
 html[data-theme] .settings-window .st-wm-add-row .st-wm-add:hover {
-  background: var(--surface-2) !important; border-color: var(--muted) !important;
+  background: var(--surface-2) !important; border-color: var(--accent) !important;
 }
 html[data-theme] .settings-window .st-wm-add-row .st-wm-add.btn-primary {
   background: var(--accent) !important; border-color: var(--accent) !important; color: var(--on-accent) !important;
 }
 html[data-theme] .settings-window .st-wm-add-row .st-wm-add.btn-primary:hover {
-  background: color-mix(in srgb, var(--accent) 88%, #000) !important;
-  border-color: color-mix(in srgb, var(--accent) 88%, #000) !important;
+  background: color-mix(in srgb, var(--accent) 88%, var(--n0)) !important;
+  border-color: color-mix(in srgb, var(--accent) 88%, var(--n0)) !important;
 }
 html[data-theme] .settings-window .st-wm-add-row .st-wm-add.btn-primary:disabled {
   background: var(--surface-2) !important; border-color: var(--border) !important; color: var(--muted) !important;
@@ -2470,17 +2528,22 @@ html[data-theme] .settings-window .st-wm-badge {
   border: 1px solid var(--accent) !important;
   font-size: var(--p-fs-xs); font-weight: var(--p-fw-medium);
 }
-/* 中间缩略图：占卡片主体高度 */
+/* 中间缩略图：锁定高度保持卡片网格整齐，不因长文本撑高 */
 html[data-theme] .settings-window .st-wm-thumb {
-  position: relative; flex: 1 1 auto; width: 100%; min-height: 86px;
+  position: relative; flex: none; width: 100%; height: 86px; min-height: 86px; max-height: 86px;
   border: 1px solid var(--border); border-radius: 8px;
   background: var(--surface-2); overflow: hidden;
 }
 html[data-theme] .settings-window .st-wm-thumb img { width: 100%; height: 100%; object-fit: contain; }
 html[data-theme] .settings-window .st-wm-thumb-text {
-  width: 100%; height: 100%; display: flex; align-items: center; justify-content: center;
+  width: 100%; height: 100%; box-sizing: border-box;
+  display: flex; align-items: center; justify-content: center;
+  padding: 6px 8px;
   background: var(--surface-2); color: var(--fg);
-  font-size: 15px; letter-spacing: -.02em; font-weight: var(--p-fw-semibold);
+  text-align: center; line-height: 1.2;
+  white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word;
+  letter-spacing: -.01em; font-weight: var(--p-fw-semibold);
+  overflow: hidden;
 }
 /* 底部信息行：名称 + 编辑/删除 */
 html[data-theme] .settings-window .st-wm-meta { flex: none; padding: 0; }
@@ -3022,8 +3085,8 @@ html[data-theme] .settings-window :is(
   input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="color"]),
   textarea,
   select
-):hover {
-  border-color: var(--muted) !important;
+):hover:not(:disabled) {
+  border-color: var(--accent) !important;
 }
 html[data-theme] .settings-window :is(
   input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="color"]),
@@ -3590,11 +3653,11 @@ html[data-theme] .settings-window .st-ocr-update-result {
   font-size: var(--p-fs-xs); line-height: 1.55;
 }
 html[data-theme] .settings-window .st-ocr-update-result.is-ok {
-  border-color: color-mix(in srgb, var(--success, #2ea043) 40%, var(--border));
+  border-color: color-mix(in srgb, var(--success) 40%, var(--border));
 }
 html[data-theme] .settings-window .st-ocr-update-result.is-warn {
-  border-color: color-mix(in srgb, #d29922 55%, var(--border));
-  background: color-mix(in srgb, #d29922 8%, var(--card));
+  border-color: color-mix(in srgb, var(--warn) 55%, var(--border));
+  background: color-mix(in srgb, var(--warn) 8%, var(--card));
 }
 html[data-theme] .settings-window .st-ocr-update-result.is-error {
   border-color: color-mix(in srgb, var(--danger) 45%, var(--border));
@@ -3649,20 +3712,20 @@ html[data-theme] .settings-window .st-dl-tier {
   font-size: var(--p-fs-xs); font-weight: var(--p-fw-semibold);
 }
 html[data-theme] .settings-window .st-dl-tier.is-light {
-  border-color: color-mix(in srgb, #2ea043 45%, var(--border));
-  color: #2ea043;
+  border-color: color-mix(in srgb, var(--ok) 45%, var(--border));
+  color: var(--ok);
 }
 html[data-theme] .settings-window .st-dl-tier.is-balanced {
   border-color: color-mix(in srgb, var(--accent) 50%, var(--border));
   color: var(--accent);
 }
 html[data-theme] .settings-window .st-dl-tier.is-quality {
-  border-color: color-mix(in srgb, #8250df 50%, var(--border));
-  color: #8250df;
+  border-color: color-mix(in srgb, var(--accent) 50%, var(--border));
+  color: var(--accent);
 }
 html[data-theme] .settings-window .st-dl-tier.is-flagship {
-  border-color: color-mix(in srgb, #bf8700 55%, var(--border));
-  color: #bf8700;
+  border-color: color-mix(in srgb, var(--warn) 55%, var(--border));
+  color: var(--warn);
 }
 html[data-theme] .settings-window .st-dl-tier-hint {
   font-size: var(--p-fs-xs); color: var(--muted);
@@ -3683,10 +3746,10 @@ html[data-theme] .settings-window .st-model-fit-detail {
   overflow-wrap: anywhere;
 }
 html[data-theme] .settings-window .st-model-fit.is-full {
-  border-color: color-mix(in srgb, #2ea043 45%, var(--border));
-  background: color-mix(in srgb, #2ea043 6%, var(--card));
+  border-color: color-mix(in srgb, var(--ok) 45%, var(--border));
+  background: color-mix(in srgb, var(--ok) 6%, var(--card));
 }
-html[data-theme] .settings-window .st-model-fit.is-full .st-model-fit-label { color: #2ea043; }
+html[data-theme] .settings-window .st-model-fit.is-full .st-model-fit-label { color: var(--ok); }
 html[data-theme] .settings-window .st-model-fit.is-hybrid {
   border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
   background: color-mix(in srgb, var(--accent) 5%, var(--card));
@@ -3706,10 +3769,10 @@ html[data-theme] .settings-window .st-dl-model-hardware b {
 }
 html[data-theme] .settings-window .st-dl-disk-warn {
   padding: 6px 9px;
-  border: 1px solid color-mix(in srgb, #d29922 50%, var(--border));
+  border: 1px solid color-mix(in srgb, var(--warn) 50%, var(--border));
   border-radius: var(--radius-md);
-  background: color-mix(in srgb, #d29922 8%, var(--card));
-  color: #bf8700;
+  background: color-mix(in srgb, var(--warn) 8%, var(--card));
+  color: var(--warn);
   font-size: var(--p-fs-xs); line-height: 1.5;
 }
 html[data-theme] .settings-window .st-dl-model-links {
@@ -3741,24 +3804,24 @@ html[data-theme] .settings-window .st-wm-dir-tip {
 }
 html[data-theme] .settings-window .st-dir-warn {
   margin-top: 10px; padding: 8px 10px;
-  border: 1px solid color-mix(in srgb, #C99200 40%, transparent);
+  border: 1px solid color-mix(in srgb, var(--warn) 40%, transparent);
   border-radius: 8px;
-  background: color-mix(in srgb, #FFC53D 14%, transparent);
-  color: color-mix(in srgb, #7A5600 88%, var(--fg));
+  background: color-mix(in srgb, var(--warn) 14%, transparent);
+  color: color-mix(in srgb, var(--warn) 88%, var(--fg));
   font-size: var(--p-fs-xs); line-height: 1.55; word-break: break-all;
 }
 html[data-theme="dark"] .settings-window .st-dir-warn {
-  border-color: color-mix(in srgb, #FFC53D 34%, transparent);
-  background: color-mix(in srgb, #FFC53D 12%, transparent);
-  color: #F0C567;
+  border-color: color-mix(in srgb, var(--warn) 34%, transparent);
+  background: color-mix(in srgb, var(--warn) 12%, transparent);
+  color: var(--warn);
 }
 /* 反白版水印：白图形必须放在深底缩略图里才看得见 */
 html[data-theme] .settings-window .st-wm-thumb.is-inverse {
-  background: #2B2E33;
+  background: #2B2824;
   border-radius: var(--p-radius-sm, 8px);
 }
 html[data-theme="dark"] .settings-window .st-wm-thumb.is-inverse {
-  background: #0E0F11;
+  background: #201E1B;
 }
 /* 「打开文件夹 / 刷新」两者保持同一实心按钮样式；提示文案另起一行 */
 html[data-theme] .settings-window .st-folder-actions .btn-sm,
@@ -3803,3 +3866,546 @@ html[data-theme] .settings-window :is(.st-wm-card, .st-wm-card.is-default):focus
 /* ── 存储路径行的「导出」按钮 ──
    和其它按钮（打开 / 修改路径 / 恢复默认路径）用同一个次要按钮样式，
    不再刷强调色实心块：一排里只有它跳出来，用户明确不要（「和其他的样式保持一致」）。 */
+
+/* ══════════════════════════════════════════════════════════════
+   用户图片背景模式：整窗一层连续薄蒙层
+   ──────────────────────────────────────────────────────────────
+   标题栏 / 侧栏 / 搜索区 / 内容区共用 .settings-window 上的同一次
+   浅色同色蒙层（无 backdrop-filter 模糊，壁纸清晰可见），子区域全部
+   透明，只用发丝线分界；控件/卡片各自保留半透明填充保证可读。
+   不再按区域或板块分别叠色、分别模糊，避免出现多块不同颜色。
+   ══════════════════════════════════════════════════════════════ */
+html[data-bg="image"][data-theme] {
+  --st-img-window: color-mix(in srgb, var(--n1) 26%, transparent);
+  --st-img-control: color-mix(in srgb, var(--n9) 60%, transparent);
+  --st-img-chip: color-mix(in srgb, var(--n1) 48%, transparent);
+  --st-img-card: color-mix(in srgb, var(--n1) 28%, transparent);
+  --st-img-card-hover: color-mix(in srgb, var(--n1) 40%, transparent);
+  --st-img-overlay: color-mix(in srgb, var(--n1) 94%, transparent);
+  --st-img-border: color-mix(in srgb, var(--n3) 80%, transparent);
+  --st-img-border-strong: color-mix(in srgb, var(--n4) 94%, transparent);
+  --st-img-text-2: color-mix(in srgb, var(--n5) 32%, var(--n7));
+  --st-img-text-3: color-mix(in srgb, var(--n5) 58%, var(--n7));
+  --st-img-halo: color-mix(in srgb, var(--n1) 84%, transparent);
+}
+html[data-bg="image"][data-theme="dark"] {
+  --st-img-window: color-mix(in srgb, var(--n1) 34%, transparent);
+  --st-img-control: color-mix(in srgb, var(--n9) 66%, transparent);
+  --st-img-chip: color-mix(in srgb, var(--n1) 42%, transparent);
+  --st-img-card: color-mix(in srgb, var(--n1) 34%, transparent);
+  --st-img-card-hover: color-mix(in srgb, var(--n1) 46%, transparent);
+  --st-img-border: color-mix(in srgb, var(--n4) 74%, transparent);
+  --st-img-border-strong: color-mix(in srgb, var(--n5) 62%, transparent);
+  --st-img-text-2: color-mix(in srgb, var(--n5) 24%, var(--n7));
+  --st-img-text-3: color-mix(in srgb, var(--n5) 48%, var(--n7));
+}
+html[data-bg="image"][data-theme] body .settings-window {
+  --bg: transparent;
+  --surface: transparent;
+  --surface-2: var(--st-img-control);
+  --surface-3: var(--st-img-control);
+  --field: var(--st-img-control);
+  --card: transparent;
+  --muted: var(--st-img-text-2);
+  --border: var(--st-img-border);
+  --border-strong: var(--st-img-border-strong);
+  --accent-soft: color-mix(in srgb, var(--accent) 18%, transparent);
+  --danger-soft: color-mix(in srgb, var(--danger) 14%, transparent);
+  --text-2: var(--st-img-text-2);
+  --text-3: var(--st-img-text-3);
+  --solid-panel: transparent;
+  --solid-nav: transparent;
+  --solid-control: var(--st-img-chip);
+  --solid-field: var(--st-img-control);
+  --solid-edge: var(--st-img-border);
+  --solid-edge-strong: var(--st-img-border-strong);
+  --solid-transient: var(--st-img-overlay);
+  --solid-text-2: var(--st-img-text-2);
+  --solid-text-3: var(--st-img-text-3);
+  --ds-fill-control: var(--st-img-control);
+  --ds-fill-transient: var(--st-img-overlay);
+  --ds-veil: transparent;
+  --st-bg: transparent;
+  --st-surface: transparent;
+  --st-surface-2: var(--st-img-control);
+  --st-surface-3: var(--st-img-control);
+  --st-field: var(--st-img-control);
+  --st-fill: var(--st-img-chip);
+  --st-fill-hover: var(--st-img-control);
+  --st-l3-fill: var(--st-img-chip);
+  --st-l3-edge: var(--st-img-border);
+  --st-thumb: var(--st-img-card);
+  --settings-menu-bg: var(--st-img-overlay);
+  --settings-control-bg: var(--st-img-chip);
+  --settings-control-hover: var(--st-img-control);
+  background-color: var(--st-img-window) !important;
+  background-image: none !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
+/* Region backgrounds are completely transparent: one continuous sheet above. */
+html[data-bg="image"][data-theme] body .settings-window :is(
+  .st-titlebar,
+  .st-searchbar,
+  .st-sidebar,
+  .st-pane,
+  .st-scroll,
+  .st-pane-inner,
+  .st-section,
+  .st-block,
+  .st-block-head,
+  .st-block-body
+) {
+  background-color: transparent !important;
+  background-image: none !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  box-shadow: none !important;
+}
+html[data-bg="image"][data-theme] body .settings-window :is(.st-titlebar, .st-searchbar, .st-sidebar) {
+  border-color: var(--st-img-border) !important;
+}
+html[data-bg="image"][data-theme] body .settings-window .st-searchbar {
+  border-bottom: 1px solid var(--st-img-border) !important;
+}
+html[data-bg="image"][data-theme] body .settings-window .st-sidebar {
+  border-right: 1px solid var(--st-img-border) !important;
+}
+html[data-bg="image"][data-theme] body .settings-window :is(.st-block-head, .st-group-gap, .st-row, .st-winsize-row, .st-data-path-row) {
+  border-color: var(--st-img-border) !important;
+}
+
+/* Rows and flat containers stay on the shared sheet; only controls add fill. */
+html[data-bg="image"][data-theme] body .settings-window :is(
+  .st-row,
+  .st-row-toggle,
+  .st-theme-cell,
+  .st-winsize-row,
+  .st-data-path-row,
+  .st-toggle-grid,
+  .st-appearance-modes,
+  .st-winsize,
+  .st-data-paths,
+  .st-clear-panel,
+  .st-log-list,
+  .st-about-banner,
+  .st-altpaste,
+  .st-model-card,
+  .st-backup-panel,
+  .st-glossary
+) {
+  background-color: transparent !important;
+  background-image: none !important;
+  box-shadow: none !important;
+}
+/* 2026-12-28：图片壁纸模式下设置行 / 开关格的 hover 同样不再铺底色（反馈图 3） */
+
+/* Form controls: local glass fill; hover/focus border is handled at file end. */
+html[data-bg="image"][data-theme] body .settings-window :is(
+  .st-searchbar-input,
+  .st-input,
+  .input,
+  .st-color-hex,
+  .select-field-trigger,
+  .st-select,
+  textarea
+) {
+  background-color: var(--st-img-control) !important;
+  border-color: var(--st-img-border-strong) !important;
+  color: var(--fg) !important;
+}
+html[data-bg="image"][data-theme] body .settings-window :is(
+  .st-searchbar-input,
+  .st-input,
+  .input,
+  .st-color-hex,
+  .select-field-trigger,
+  .st-select,
+  textarea
+)::placeholder {
+  color: var(--st-img-text-2) !important;
+}
+html[data-bg="image"][data-theme] body .settings-window .st-seg {
+  background-color: var(--st-img-chip) !important;
+  border-color: var(--st-img-border) !important;
+}
+html[data-bg="image"][data-theme] body .settings-window .st-searchbar-icon,
+html[data-bg="image"][data-theme] body .settings-window .search-wrap > svg {
+  color: var(--st-img-text-2) !important;
+  stroke: var(--st-img-text-2) !important;
+}
+/* Shortcut keycaps: small translucent chips instead of opaque white blocks. */
+html[data-bg="image"][data-theme] body .settings-window :is(.kbd, .st-kbd) {
+  background-color: var(--st-img-chip) !important;
+  border-color: var(--st-img-border-strong) !important;
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--n1) 36%, transparent) !important;
+}
+
+/* Choice cards / watermark cards: a little more defined, still see-through. */
+html[data-bg="image"][data-theme] body .settings-window :is(
+  .st-bg-card,
+  .ds-choice-card,
+  .st-bg-import-card,
+  .st-bg-import-grid .st-bg-gallery-item,
+  .st-model-ver,
+  .st-wm-card,
+  .st-about-link-card,
+  .st-clear-option
+) {
+  background-color: var(--st-img-card) !important;
+  border-color: var(--st-img-border) !important;
+  box-shadow: none !important;
+}
+html[data-bg="image"][data-theme] body .settings-window :is(
+  .st-bg-card,
+  .ds-choice-card,
+  .st-bg-import-card,
+  .st-bg-import-grid .st-bg-gallery-item,
+  .st-model-ver,
+  .st-wm-card,
+  .st-about-link-card.is-clickable,
+  .st-clear-option
+):hover {
+  background-color: var(--st-img-card-hover) !important;
+  border-color: var(--accent) !important;
+}
+html[data-bg="image"][data-theme] body .settings-window :is(
+  .st-bg-card.active,
+  .st-bg-card.is-active,
+  .ds-choice-card.active,
+  .st-bg-import-grid .st-bg-gallery-item.is-active,
+  .st-model-ver.is-active,
+  .st-wm-card.is-default,
+  .st-clear-option.is-selected
+) {
+  background-color: color-mix(in srgb, var(--accent) 20%, var(--st-img-card)) !important;
+  border-color: var(--accent) !important;
+}
+html[data-bg="image"][data-theme] body .settings-window :is(
+  .st-bg-card.active,
+  .st-bg-card.is-active,
+  .ds-choice-card.active,
+  .st-bg-import-grid .st-bg-gallery-item.is-active,
+  .st-model-ver.is-active,
+  .st-wm-card.is-default,
+  .st-clear-option.is-selected
+):hover {
+  background-color: color-mix(in srgb, var(--accent) 28%, var(--st-img-card)) !important;
+  border-color: var(--accent) !important;
+}
+html[data-bg="image"][data-theme] body .settings-window :is(
+  .st-wm-thumb,
+  .st-wm-thumb-text,
+  .st-wm-type-tag,
+  .st-wm-actions button,
+  .st-bg-gallery-tools button
+) {
+  background-color: var(--st-img-chip) !important;
+  border-color: var(--st-img-border) !important;
+}
+html[data-bg="image"][data-theme] body .settings-window .st-bg-default-thumb {
+  background: linear-gradient(135deg,
+    color-mix(in srgb, var(--n0) 26%, transparent) 0 50%,
+    color-mix(in srgb, var(--n1) 26%, transparent) 50% 100%) !important;
+}
+html[data-bg="image"][data-theme] body .settings-window .st-wm-actions button:hover,
+html[data-bg="image"][data-theme] body .settings-window .st-bg-gallery-tools button:hover {
+  background-color: var(--st-img-control) !important;
+  border-color: var(--accent) !important;
+}
+
+/* Buttons: local glass fill; primary keeps the accent fill. */
+html[data-bg="image"][data-theme] body .settings-window :is(
+  .btn,
+  .btn-secondary,
+  .st-wm-add,
+  .st-shortcut-reset,
+  .st-altpaste-reset
+):not(.btn-ghost):not(.ghost):not(.btn-primary):not(.primary):not(.btn-danger) {
+  background-color: var(--st-img-chip) !important;
+  border-color: var(--st-img-border-strong) !important;
+}
+html[data-bg="image"][data-theme] body .settings-window :is(
+  .btn,
+  .btn-secondary,
+  .st-wm-add,
+  .st-altpaste-reset
+):hover:not(:disabled):not(.btn-primary):not(.primary):not(.btn-danger) {
+  background-color: var(--st-img-control) !important;
+  border-color: var(--accent) !important;
+}
+html[data-bg="image"][data-theme] body .settings-window :is(.btn-primary, .btn.primary, .st-wm-add.btn-primary):not(:disabled) {
+  background-color: color-mix(in srgb, var(--accent) 88%, transparent) !important;
+  border-color: var(--accent) !important;
+}
+html[data-bg="image"][data-theme] body .settings-window :is(.btn-primary, .btn.primary):hover:not(:disabled) {
+  background-color: var(--accent) !important;
+  border-color: var(--accent) !important;
+}
+html[data-bg="image"][data-theme] body .settings-window .btn.btn-danger:not(:disabled) {
+  background-color: color-mix(in srgb, var(--danger) 14%, transparent) !important;
+  border-color: color-mix(in srgb, var(--danger) 60%, transparent) !important;
+}
+html[data-bg="image"][data-theme] body .settings-window .btn.btn-danger:hover:not(:disabled) {
+  background-color: color-mix(in srgb, var(--danger) 26%, transparent) !important;
+  border-color: var(--danger) !important;
+}
+
+/* Secondary copy gets a stronger text tone on glass. */
+html[data-bg="image"][data-theme] body .settings-window :is(
+  .st-row-sub,
+  .st-hint,
+  .st-block-head > span,
+  .st-wm-dir-tip,
+  .st-slider-value,
+  .st-search-empty,
+  .st-nav-label,
+  .st-wm-filter-chip:not(.active)
+) {
+  color: var(--st-img-text-2) !important;
+  opacity: 1 !important;
+}
+
+/* Image-mode readability: stronger label tones + a soft theme halo so text
+   stays legible over both bright and dark wallpaper areas (no blur added).
+   2026-12-28：白色光晕只在暗色主题保留；明亮主题 --n1 是 #FFFFFF，会变成
+   一圈发光的白边（反馈：明亮模式下文字发虚），所以这里只作用于暗色主题。 */
+html[data-bg="image"][data-theme="dark"] body .settings-window :is(
+  .st-title,
+  .titlebar h1,
+  .st-block-head h3,
+  .st-row-label,
+  .st-winsize-label,
+  .st-winsize-field > span,
+  .st-winsize-field i,
+  .st-winsize-x,
+  .st-hint,
+  .st-row-sub,
+  .st-wm-dir-tip,
+  .st-slider-value
+) {
+  text-shadow: 0 1px 2px var(--st-img-halo), 0 0 10px color-mix(in srgb, var(--n1) 52%, transparent);
+}
+html[data-bg="image"][data-theme] body .settings-window :is(
+  .st-title,
+  .titlebar h1,
+  .st-block-head h3,
+  .st-row-label,
+  .st-winsize-label,
+  .st-winsize-field > span
+) {
+  color: var(--n7) !important;
+}
+html[data-bg="image"][data-theme] body .settings-window :is(
+  .st-winsize-field,
+  .st-winsize-field i,
+  .st-winsize-x,
+  .st-winsize-status
+) {
+  color: var(--st-img-text-2) !important;
+  opacity: 1 !important;
+}
+html[data-bg="image"][data-theme] body .settings-window .st-searchbar-input::placeholder {
+  color: var(--st-img-text-2) !important;
+  opacity: 1 !important;
+}
+html[data-bg="image"][data-theme] body .settings-window .st-block-head h3 em {
+  color: var(--st-img-text-2) !important;
+  background-color: var(--st-img-chip) !important;
+  border-color: var(--st-img-border-strong) !important;
+  text-shadow: none !important;
+}
+
+/* Sidebar navigation: readable idle text, accent fill for the current page. */
+html[data-bg="image"][data-theme] body .settings-window .st-nav-item {
+  color: var(--st-img-text-2) !important;
+}
+html[data-bg="image"][data-theme="dark"] body .settings-window .st-nav-item {
+  text-shadow: 0 1px 2px var(--st-img-halo), 0 0 8px color-mix(in srgb, var(--n1) 46%, transparent);
+}
+html[data-bg="image"][data-theme] body .settings-window .st-nav-item:hover {
+  background-color: var(--st-img-chip) !important;
+  color: var(--n7) !important;
+}
+html[data-bg="image"][data-theme] body .settings-window :is(.st-nav-item.is-active, .st-nav-item[aria-current="page"]) {
+  background-color: var(--accent) !important;
+  border-left-color: var(--accent) !important;
+  color: var(--accent-text) !important;
+  text-shadow: none !important;
+  box-shadow: 0 2px 8px -3px color-mix(in srgb, var(--accent) 62%, transparent) !important;
+}
+html[data-bg="image"][data-theme] body .settings-window :is(.st-nav-item.is-active, .st-nav-item[aria-current="page"]):hover {
+  background-color: var(--accent) !important;
+  color: var(--accent-text) !important;
+}
+html[data-bg="image"][data-theme] body .settings-window .st-nav-item:active {
+  transform: scale(.97);
+}
+
+/* Preset size panels: legible status chip, solid accent Save button. */
+html[data-bg="image"][data-theme] body .settings-window .st-winsize-status {
+  background-color: var(--st-img-chip) !important;
+  border-color: var(--st-img-border-strong) !important;
+  color: var(--n7) !important;
+  font-weight: 600 !important;
+  text-shadow: none !important;
+}
+html[data-bg="image"][data-theme] body .settings-window .st-winsize-row .st-winsize-save:not(.btn-ghost):not(.ghost):not(.btn-primary):not(.primary):not(.btn-danger) {
+  background-color: var(--accent) !important;
+  border-color: var(--accent) !important;
+  color: var(--accent-text) !important;
+  box-shadow: 0 1px 4px color-mix(in srgb, var(--accent) 38%, transparent) !important;
+}
+html[data-bg="image"][data-theme] body .settings-window .st-winsize-row .st-winsize-save:not(.btn-ghost):not(.ghost):not(.btn-primary):not(.primary):not(.btn-danger):hover:not(:disabled) {
+  background-color: color-mix(in srgb, var(--accent) 88%, var(--n0)) !important;
+  border-color: var(--accent) !important;
+  color: var(--accent-text) !important;
+}
+html[data-bg="image"][data-theme] body .settings-window .st-winsize-row .st-winsize-save:active:not(:disabled) {
+  transform: scale(.96);
+}
+
+/* Segmented control: darker idle labels, solid accent thumb keeps white text. */
+html[data-bg="image"][data-theme] body .settings-window .st-seg-btn:not(.active) {
+  color: var(--st-img-text-2) !important;
+}
+html[data-bg="image"][data-theme="dark"] body .settings-window .st-seg-btn:not(.active) {
+  text-shadow: 0 1px 1px var(--st-img-halo);
+}
+html[data-bg="image"][data-theme] body .settings-window .st-seg-btn.active {
+  color: var(--accent-text) !important;
+  text-shadow: none !important;
+}
+
+/* Switches: visible off track/knob, accent on state. */
+html[data-bg="image"][data-theme] body .settings-window .switch {
+  background-color: color-mix(in srgb, var(--n5) 32%, var(--st-img-control)) !important;
+  border-color: var(--st-img-border-strong) !important;
+}
+html[data-bg="image"][data-theme] body .settings-window .switch i {
+  background-color: var(--n1) !important;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, .28) !important;
+}
+html[data-bg="image"][data-theme] body .settings-window .switch.on {
+  background-color: var(--accent) !important;
+  border-color: var(--accent) !important;
+  box-shadow: 0 1px 4px color-mix(in srgb, var(--accent) 40%, transparent) !important;
+}
+html[data-bg="image"][data-theme] body .settings-window .switch.on i {
+  background-color: var(--accent-text) !important;
+  box-shadow: none !important;
+}
+
+/* Filter chips in the watermark/resources block: solid accent when selected. */
+html[data-bg="image"][data-theme] body .settings-window .st-wm-filter-chip.active {
+  background-color: var(--accent) !important;
+  border-color: var(--accent) !important;
+  color: var(--accent-text) !important;
+}
+html[data-bg="image"][data-theme] body .settings-window .st-wm-filter-chip.active span {
+  color: var(--accent-text) !important;
+}
+
+/* Buttons: short press feedback; secondary labels stay crisp. */
+html[data-bg="image"][data-theme] body .settings-window :is(
+  .btn,
+  .btn-secondary,
+  .btn-primary,
+  .st-wm-add,
+  .st-shortcut-reset,
+  .st-altpaste-reset
+):not(:disabled):active {
+  transform: scale(.97);
+}
+html[data-bg="image"][data-theme] body .settings-window :is(
+  .btn,
+  .btn-secondary,
+  .st-wm-add,
+  .st-shortcut-reset,
+  .st-altpaste-reset
+):not(:disabled):not(.btn-ghost):not(.ghost):not(.btn-primary):not(.primary):not(.btn-danger) {
+  color: var(--n7) !important;
+}
+
+/* Popovers / menus above settings stay near-solid so they never bleed. */
+html[data-bg="image"][data-theme] body .settings-window :is(
+  .st-popover,
+  .select-field-menu,
+  .stash-pop,
+  .modal
+) {
+  background-color: var(--st-img-overlay) !important;
+  -webkit-backdrop-filter: blur(22px) saturate(140%);
+  backdrop-filter: blur(22px) saturate(140%);
+  border-color: var(--st-img-border-strong) !important;
+}
+
+/* ── Form control hover / focus: theme accent border in every surface mode ── */
+html[data-theme] .settings-window :is(
+  .st-searchbar-input,
+  .st-input,
+  .input,
+  .st-color-hex,
+  .select-field-trigger,
+  .st-select,
+  textarea
+):not(:disabled):hover {
+  border-color: var(--accent) !important;
+}
+html[data-theme] .settings-window :is(
+  .st-searchbar-input,
+  .st-input,
+  .input,
+  .st-color-hex,
+  .select-field-trigger,
+  .st-select,
+  textarea
+):not(:disabled):focus,
+html[data-theme] .settings-window :is(
+  .st-searchbar-input,
+  .st-input,
+  .input,
+  .st-color-hex,
+  .select-field-trigger,
+  .st-select,
+  textarea
+):not(:disabled):focus-visible {
+  outline: none !important;
+  border-color: var(--accent) !important;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent) !important;
+}
+/* Image mode uses the same accent feedback; this selector outranks the glass fills above. */
+html[data-bg="image"][data-theme] body .settings-window :is(
+  .st-searchbar-input,
+  .st-input,
+  .input,
+  .st-color-hex,
+  .select-field-trigger,
+  .st-select,
+  textarea
+):not(:disabled):hover {
+  border-color: var(--accent) !important;
+}
+html[data-bg="image"][data-theme] body .settings-window :is(
+  .st-searchbar-input,
+  .st-input,
+  .input,
+  .st-color-hex,
+  .select-field-trigger,
+  .st-select,
+  textarea
+):not(:disabled):focus,
+html[data-bg="image"][data-theme] body .settings-window :is(
+  .st-searchbar-input,
+  .st-input,
+  .input,
+  .st-color-hex,
+  .select-field-trigger,
+  .st-select,
+  textarea
+):not(:disabled):focus-visible {
+  outline: none !important;
+  border-color: var(--accent) !important;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent) !important;
+}

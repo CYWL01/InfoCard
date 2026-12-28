@@ -150,13 +150,10 @@ svg {
 .btn-danger {
   background: transparent;
   color: var(--err);
-  border: 1px solid rgba(201, 74, 94, 0.3);
   border: 1px solid color-mix(in srgb, var(--err) 30%, transparent);
 }
 .btn-danger:hover {
-  background: rgba(201, 74, 94, 0.12);
   background: color-mix(in srgb, var(--err) 12%, transparent);
-  box-shadow: 0 6px 20px -8px rgba(201, 74, 94, 0.5);
   box-shadow: 0 6px 20px -8px color-mix(in srgb, var(--err) 50%, transparent);
 }
 
@@ -180,10 +177,8 @@ svg {
   box-shadow: inset 0 0 0 1px var(--border);
 }
 .icon-btn.close-btn:hover {
-  background: rgba(201, 74, 94, 0.16);
   background: color-mix(in srgb, var(--err) 16%, transparent);
   color: var(--err);
-  box-shadow: inset 0 0 0 1px rgba(201, 74, 94, 0.4);
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--err) 40%, transparent);
 }
 .icon-btn.active {
@@ -413,37 +408,60 @@ label.field-label {
 
 /* ---------- 空态 ---------- */
 .empty-state {
+  position: relative;
   display: flex;
   flex: 1;
+  width: 100%;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 10px;
-  padding: 40px 20px;
+  gap: 7px;
+  padding: 32px 20px;
   color: var(--text-3);
   text-align: center;
   min-height: 0;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+}
+/* Empty panes become flex columns only while empty so the compact prompt centers vertically. */
+.card-list-pane:has(> .empty-state),
+.card-editor-pane:has(> .empty-state),
+.stash-body:has(> .empty-state) {
+  display: flex;
+  flex-direction: column;
 }
 .empty-state .empty-icon {
-  width: 64px;
-  height: 64px;
-  border-radius: var(--ds-radius-panel);
+  width: 44px;
+  height: 44px;
+  margin-bottom: 2px;
+  border-radius: 14px;
   display: flex;
   align-items: center;
   justify-content: center;
-  background: var(--accent-grad);
-  color: var(--accent-text);
-  opacity: 0.9;
-  box-shadow: var(--shadow-brand);
+  background: color-mix(in srgb, var(--accent) 11%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent) 22%, transparent);
+  color: var(--accent);
+  opacity: 1;
+  box-shadow: none;
+}
+.empty-state .empty-icon svg {
+  width: 22px;
+  height: 22px;
 }
 .empty-state .empty-title {
+  font-family: inherit;
   font-size: 14px;
   font-weight: 600;
-  color: var(--text-2);
+  line-height: 1.4;
+  color: var(--text-1);
 }
 .empty-state .empty-sub {
-  font-size: 12px;
-  max-width: 260px;
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.65;
+  max-width: min(300px, 100%);
+  color: var(--text-2);
 }
 
 /* ---------- 弹窗 ---------- */
@@ -568,7 +586,7 @@ kbd {
   content: "";
   position: fixed;
   inset: 0;
-  background: var(--bg, #0b0c0f);
+  background: var(--bg, #1D1B18);
 }
 #root:empty::after {
   content: "";
@@ -579,8 +597,8 @@ kbd {
   height: 26px;
   margin: -13px 0 0 -13px;
   border-radius: 50%;
-  border: 2px solid var(--border, rgba(148, 163, 184, 0.25));
-  border-top-color: var(--jade, #3b82f6);
+  border: 2px solid var(--border, rgba(0, 0, 0, 0.22));
+  border-top-color: var(--jade, #007AFF);
   animation: ic-boot-spin 0.8s linear infinite;
 }
 @keyframes ic-boot-spin {
@@ -600,8 +618,8 @@ kbd {
   gap: 10px;
   padding: 24px;
   box-sizing: border-box;
-  background: var(--bg, #0b0c0f);
-  color: var(--text-1, #e6e8ec);
+  background: var(--bg, #1D1B18);
+  color: var(--text-1, #2B2620);
   text-align: center;
 }
 .boot-fallback-title {
@@ -611,7 +629,7 @@ kbd {
 }
 .boot-fallback-sub {
   font-size: 12px;
-  color: var(--text-2, #a0a7b4);
+  color: var(--text-2, #6F665A);
 }
 .boot-fallback-btn {
   margin-top: 4px;
@@ -713,27 +731,26 @@ body {
 }
 
 /* Logo 底色：html[data-logo] 由「设置 → 外观 → Logo 底色」写入 */
-/* 默认（brand）：固定品牌蓝，不随主题色变化 */
+/* 默认（brand）：固定品牌 Logo 蓝，不随主题色变化 */
 html[data-logo="brand"] .brand-mark {
-  background: #0A84FF;
-  color: #FFFFFF;
-  --brand-dot: #64D2FF;
+  background: var(--brand-b, #007AFF);
+  color: var(--brand-fg, #FFFFFF);
 }
-/* 跟随主题色：沿用各配色的 --brand-b / --brand-fg */
+/* 跟随主题色：沿用 --brand-b / --brand-fg */
 html[data-logo="accent"] .brand-mark {
   background: var(--brand-b, #007AFF);
   color: var(--brand-fg, #FFFFFF);
 }
 /* 中性深色：不与强调色抢眼，暗色主题下换成更浅一档保证笔画可读 */
 html[data-logo="dark"] .brand-mark {
-  background: #2E3238;
-  color: #FFFFFF;
-  --brand-dot: #A8B6C4;
+  background: #3A342D;
+  color: #FFF9F0;
+  --brand-dot: #C9B8A4;
 }
 html[data-theme="dark"][data-logo="dark"] .brand-mark {
-  background: #3C424B;
-  color: #F2F5F8;
-  --brand-dot: #9FB0BF;
+  background: #4A443C;
+  color: #F5F0E8;
+  --brand-dot: #BDB2A2;
 }
 
 /* 衬线仅保留给正文标题 h1-h3；窗口标题栏与设置标题用无衬线（布局规范 §11.1） */
@@ -752,19 +769,6 @@ h3 {
   z-index: 1;
 }
 
-/* 不支持背景模糊时的可读降级 */
-@supports not (backdrop-filter: blur(8px)) {
-  .titlebar,
-  .clipboard-footer,
-  .list-slot .card,
-  .search-input,
-  .cardpage .card,
-  .settings-window .st-section,
-  .settings-window .st-titlebar {
-    background: var(--bg);
-  }
-}
-
 /* 暗色下降低光斑强度，保持墨色纵深 */
 html[data-theme="dark"] .app-shell::before {
   opacity: 0.30;
@@ -773,99 +777,12 @@ html[data-theme="dark"] .app-shell::after {
   opacity: 0.24;
 }
 
-/* 空态：玻璃容器 + 有机光斑，不再用一块纯色渐变方块 */
-.empty-state {
-  position: relative;
-}
-.empty-state::before {
-  content: "";
-  position: absolute;
-  width: 190px;
-  height: 150px;
-  border-radius: 48% 52% 44% 56% / 56% 44% 56% 44%;
-  background: var(--blob-1);
-  filter: blur(24px);
-  opacity: 0.75;
-  pointer-events: none;
-  z-index: -1;
-}
-.empty-state .empty-icon {
-  width: 68px;
-  height: 68px;
-  border-radius: var(--ds-radius-panel);
-  background: var(--glass);
-  border: 1px solid var(--glass-border);
-  color: var(--accent);
-  opacity: 1;
-  box-shadow: var(--shadow-inset), var(--panel-shadow);
-}
-.empty-state .empty-title {
-  font-family: var(--font-display);
-  font-size: 17px;
-  font-weight: 600;
-  color: var(--text-1);
-}
-.empty-state .empty-sub {
-  font-size: 12px;
-  line-height: 1.7;
-  color: var(--text-2);
-  max-width: 280px;
-}
-
 /* 弹窗是专注层：高不透明度毛玻璃，文字不能被下层穿透 */
 .modal {
-  background: var(--glass-modal, var(--glass-content, rgba(255, 252, 246, 0.9)));
+  background: var(--glass-modal, var(--n1));
   border-color: var(--glass-border);
 }
 .modal-backdrop {
-}
-
-/* Optical Liquid Glass：边缘高光、大圆角、冷光 */
-html[data-palette="liquid"] .titlebar,
-html[data-palette="liquid"] .clipboard-footer,
-html[data-palette="liquid"] .list-slot .card,
-html[data-palette="liquid"] .search-input,
-html[data-palette="liquid"] .cardpage-toolbar,
-html[data-palette="liquid"] .settings-window .st-titlebar,
-html[data-palette="liquid"] .settings-window .st-section,
-html[data-palette="liquid"] .card-editor-pane,
-html[data-palette="liquid"] .detail-sticky,
-html[data-palette="liquid"] .modal,
-html[data-palette="liquid"] .editor-app-main,
-html[data-palette="liquid"] .tag-column,
-html[data-palette="liquid"] .editor-tabs {
-  border-radius: var(--ds-radius-panel);
-  border: 1px solid var(--glass-border);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, .55),
-    inset 0 -1px 0 rgba(134, 187, 255, .12),
-    0 22px 56px -34px rgba(20, 43, 83, .32),
-    0 0 42px -22px rgba(134, 187, 255, .45);
-}
-html[data-theme="dark"][data-palette="liquid"] .titlebar,
-html[data-theme="dark"][data-palette="liquid"] .clipboard-footer,
-html[data-theme="dark"][data-palette="liquid"] .list-slot .card,
-html[data-theme="dark"][data-palette="liquid"] .search-input,
-html[data-theme="dark"][data-palette="liquid"] .cardpage-toolbar,
-html[data-theme="dark"][data-palette="liquid"] .settings-window .st-titlebar,
-html[data-theme="dark"][data-palette="liquid"] .settings-window .st-section,
-html[data-theme="dark"][data-palette="liquid"] .card-editor-pane,
-html[data-theme="dark"][data-palette="liquid"] .detail-sticky,
-html[data-theme="dark"][data-palette="liquid"] .modal,
-html[data-theme="dark"][data-palette="liquid"] .editor-app-main,
-html[data-theme="dark"][data-palette="liquid"] .tag-column,
-html[data-theme="dark"][data-palette="liquid"] .editor-tabs {
-  border-color: rgba(207, 239, 255, .24);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, .14),
-    0 22px 56px -34px rgba(0, 0, 0, .72),
-    0 0 38px -20px rgba(134, 187, 255, .42);
-}
-html[data-palette="liquid"] .list-slot .card {
-  border-radius: var(--ds-radius-panel);
-}
-html[data-palette="liquid"] .modal {
-  border-radius: var(--ds-radius-panel);
 }
 
 /* 全分辨率/高 DPI 适配：内容最大宽度 + 窄屏折叠，避免超高分辨率无限拉伸/低分辨率挤压 */
@@ -934,7 +851,7 @@ body::after {
   inset: 0;
   z-index: 9000;
   pointer-events: none;
-  opacity: .045;
+  opacity: .06;
   mix-blend-mode: soft-light;
   background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='200' height='200'><filter id='g'><feTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='3' stitchTiles='stitch'/><feColorMatrix type='saturate' values='0'/></filter><rect width='200' height='200' filter='url(%23g)'/></svg>");
   background-size: 200px 200px;
@@ -969,16 +886,16 @@ body::before {
   pointer-events: none;
   background-image:
     var(--bg-plant, none),
-    radial-gradient(118% 96% at 50% 42%, transparent 58%, rgba(30, 26, 22, .12) 100%),
-    linear-gradient(var(--bg-scrim, rgba(250, 247, 242, .28)), var(--bg-scrim, rgba(250, 247, 242, .28)));
+    radial-gradient(118% 96% at 50% 42%, transparent 58%, rgba(0, 0, 0, .08) 100%),
+    linear-gradient(var(--bg-scrim, rgba(242, 242, 240, .28)), var(--bg-scrim, rgba(242, 242, 240, .28)));
   background-position: left bottom, center, center;
   background-size: min(130vmin, 700px) auto, auto, auto;
   background-repeat: no-repeat, no-repeat, no-repeat;
 }
 html[data-theme="dark"] body::before {
   background:
-    radial-gradient(118% 96% at 50% 42%, transparent 52%, rgba(0, 0, 0, .34) 100%),
-    var(--bg-scrim, rgba(10, 12, 16, .50));
+    radial-gradient(118% 96% at 50% 42%, transparent 52%, rgba(0, 0, 0, .40) 100%),
+    var(--bg-scrim, rgba(15, 15, 17, .55));
 }
 /* 功能例外窗口不叠噪点与底图蒙版，避免透明窗口边界出现方块 */
 html[data-window="pin"] body::after,

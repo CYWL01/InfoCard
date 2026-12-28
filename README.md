@@ -37,6 +37,7 @@
   ↓ 8.   模型与 llama.cpp 运行时放进 src-tauri\resources\   （约 3.5 GB，来源见第 8 步）
   ↓ 9.   npm run installer -- --lite    → 轻量版（发 GitHub 用这个）
          npm run installer             → 完整版（多了 1.49 GB 翻译模型，不能传 Release）
+         npm run installer -- --minimal → 极简版（仅本体 + 说明，不含任何模型与运行时）
 ```
 
 产物固定落在 `dist-installer\`，同时复制一份到桌面：
@@ -45,6 +46,7 @@
 | --- | --- | --- | --- |
 | `InfoCard_2.1.0_x64_setup_lite.exe` | 软件本体 + OCR 模型 + 推理运行时 | 约 1.1 GB | 发 GitHub Release，普通用户装 |
 | `InfoCard_2.1.0_x64_setup.exe` | 上一行全部 + 翻译 / 智能整理模型 | 约 2.6 GB | 本地留存或另找渠道分发 |
+| `InfoCard_2.1.0_x64_setup_minimal.exe` | 仅软件本体 + 使用说明（不含 OCR / 翻译模型与推理运行时） | 约 30～50 MB（实测为准） | 开发自用 / 已有模型的机器覆盖更新 / 极简安装；不传 GitHub Release |
 
 全程约 40～90 分钟，绝大部分时间在下载和首次编译（Rust 首编 5～15 分钟）。
 
@@ -274,6 +276,53 @@ src-tauri\resources\
 tools\环境自检.exe --no-pause   # 三项（vlm 模型 / 运行时 / textai 模型）应变绿，退出码 0
 ```
 
+#### 8.4 安装版 / 极简版怎么补模型（不进源码目录）
+
+上面 8.1 的 `src-tauri\resources\` 是**源码构建时的打包来源**；装好的应用只从**安装目录**找模型（默认 `C:\InfoCard`）：
+
+```
+C:\InfoCard\
+├─ infocard.exe
+├─ vlm\bin\        llama-server.exe 与 CPU / Vulkan / CUDA 运行库
+├─ vlm\models\     Xiaomi-OCR-0.Q4_K_M.gguf + Xiaomi-OCR-0.mmproj-bf16.gguf
+└─ textai\models\  MiniCPM5-2B-Q4_K_M.gguf
+```
+
+- **注意 zip 包内部层级**：`vlm.zip` 的根是 `bin/`、`models/`，`textai.zip` 的根是 `models/`，均**没有** `vlm\` / `textai\` 这一层。手动补模型时要先建好目标文件夹再解压：
+  - 把 `vlm.zip` 解压到 `C:\InfoCard\vlm\`（最终得到 `vlm\bin\llama-server.exe`、`vlm\models\*.gguf`）；
+  - 把 `textai.zip` 解压到 `C:\InfoCard\textai\`（最终得到 `textai\models\MiniCPM5-2B-Q4_K_M.gguf`）。
+  - 直接解压到 `C:\InfoCard\` 根下会变成 `C:\InfoCard\bin`、`C:\InfoCard\models`，应用找不到。
+- `vlm.zip` 必须放：它同时提供 OCR 模型和 `llama-server` 运行时，翻译 / 智能整理也共用 `vlm\bin` 运行时；只放 `textai.zip` 翻译仍然不可用。
+- 放好后重启应用，在「设置 → 模型」应看到 OCR「已就位 · 未加载」、文本模型「已就位 · 未加载」，首次使用自动加载。
+- 更省事的办法：**在「设置 → 模型 → 下载与管理模型」里直接下载**（见 8.5）；极简版下载「默认版 OCR 包」会自动解压到安装目录 `vlm\`，不需要手动解压。
+- 覆盖安装轻量版 / 完整版也会保留原有 `vlm\`、`textai\`、`data\`（安装器不会删除它们）；卸载则会按既有策略彻底清理。
+
+#### 8.5 模型中心下载源、社区新版 OCR 的优劣与版本责任
+
+**下载源（官方 + 国内高速镜像，界面可切换）**
+
+| 下载项 | 官方源 | 国内高速镜像 / 加速源 |
+| --- | --- | --- |
+| OCR 默认包 `vlm.zip`（含运行时，约 1.47 GB） | GitHub Release `v2.1.0/vlm.zip` | `ghfast.top`、`gh-proxy.com`、`ghproxy.net` 前缀加速（同一份官方资产） |
+| 默认文本 MiniCPM5-2B（约 1.49 GB） | 魔搭 ModelScope `OpenBMB/MiniCPM5-2B-GGUF`；HuggingFace 官方 | `hf-mirror.com` 同路径 |
+| 其他文本档位（MiniCPM5-1B、Qwen3-4B/8B/14B/30B-A3B） | 魔搭 ModelScope；HuggingFace 官方 | `hf-mirror.com` 同路径 |
+| 社区新版 OCR 权重（约 754 MB，不含运行时） | HuggingFace `prithivMLmods/Xiaomi-OCR-0-GGUF` | `hf-mirror.com` 同路径 |
+
+所有自动下载都会校验文件大小；`vlm.zip` 与社区新版其中两个 GGUF 还会校验 SHA-256，校验失败即拒绝落位并提示换源。下载失败可换源重试，断点续传的 `.part` 按来源隔离。
+
+**社区新版 OCR 与内置默认版的区别 / 优劣**
+
+- 内置默认版：`vlm.zip` 里的 `Xiaomi-OCR-0.Q4_K_M.gguf`（529,297,664 字节）+ `mmproj-bf16`，固定哈希、随应用验证过，**一键补齐模型与运行时**；量化配方较旧、没有 MTP 层。
+- 社区新版：`prithivMLmods/Xiaomi-OCR-0-GGUF` 在 2026-12-16 重新上传的 `Q4_K_M`（547,314,592 字节）+ `mmproj-bf16`（与内置文件 SHA-256 相同）；新版转换器（合并张量、含 MTP 层）、量化配方较新；**仅权重，需要已有 `vlm\bin` 运行时**；本版固定到 revision `56526c91071fc46988e9083bd6aa4c673e5b473d`，国内可用 hf-mirror 下载。
+- 实测（本应用同款 `llama-server`、CUDA、官方 4 张样图、`max_tokens 1024`）：**速度基本持平**（生成都约 175 tok/s）；**识别质量互有胜负**——receipt、qianziwen 输出完全一致；dense-equations 新版略贴近参考排版；handwrite-formula 内置版更接近参考答案（新版把多处 `ρ` 识成 `p`/`P`）。MTP 层当前应用未启用，没有看到加速。
+- 结论：默认保持内置版；社区新版只作为**可选**（已有运行时的机器尝鲜 / 对比），不满意可一键「恢复内置」。下载到 `data\models\ocr-community\`，不覆盖 `vlm\models\` 里的默认权重。
+
+**版本不同 / 版本不对时的责任**
+
+- 社区新版与内置默认版**不是同一份模型文件（版本不同）**；应用在模型中心明确标注，默认始终是内置版。
+- 社区源**锁定本次验证的 revision 与 SHA-256**；如果上游改动、镜像缓存异常导致大小/哈希不符，判为「版本不对」，**拒绝启用**并提示换源 / 恢复内置，不会静默覆盖默认模型。
+- **后续上游再更新、或未来运行时 / 接口变化导致不兼容，由后续版本负责适配与更新**（重新验证、更新固定 revision 与哈希、更新优劣说明）；本版只对本次锁定的社区版本负责，不自动跟随上游 `main`。
+
 **不影响前端编译和 `npm run tauri:dev` 开发调试**；但默认 `npm run installer` 会在打包前核对模型与运行时，缺了直接报错拦截（轻量版只核对 `vlm`，不要求 textai 模型），只有加 `--allow-missing-models` 才能跳过检查。缺模型时「截图/图片文字识别」「资料夹 → 智能整理」「编辑器翻译」这三处会提示模型不可用。
 
 **暂时拿不到 textai 模型也没关系**：不影响前端编译与 `npm run tauri:dev`，但完整版打包前需要补齐（`--lite` 不要求 textai）。装好应用后可在「设置 → 模型 → 下载与管理模型」按轻量 / 均衡 / 高质量 / 旗舰档位下载 MiniCPM5-1B、Qwen3-4B、Qwen3-8B、Qwen3-14B、Qwen3-30B-A3B（内置 MiniCPM5-2B；走 ModelScope 国内镜像或 HuggingFace，支持断点续传），下载完点「使用」即可承担翻译与智能整理。面板会按当前机器显存与内存动态评估整卡 / 混合 / 纯 CPU / 内存可能不足；旗舰模型只列出、不内置、不限制下载。HuggingFace 与 GitHub 相关功能在部分网络环境下可能需要自备代理或加速工具，界面均提供手动链接与提示。
@@ -294,31 +343,34 @@ npm run installer    # 构建 + Inno 打包 + 自动复制一份到桌面
 - 想换输出目录：`npm run installer -- --out "D:\xxx"`；
 - 只想开发调试、不打包：`npm run tauri:dev`。
 
-**构建链会检查的东西**：打包前会核对模型权重、`llama-server.exe` 以及 Vulkan / CUDA 运行时 DLL 是否齐全，缺了**直接失败**并告诉你要放哪——这样不会产出一个「装完 OCR / 翻译用不了」的安装包（轻量版只核对 `vlm`，不要求翻译模型）。
+**构建链会检查的东西**：打包前会核对模型权重、`llama-server.exe` 以及 Vulkan / CUDA 运行时 DLL 是否齐全，缺了**直接失败**并告诉你要放哪——这样不会产出一个「装完 OCR / 翻译用不了」的安装包（轻量版只核对 `vlm`，不要求翻译模型；极简版不核对也不打包任何模型/运行时）。
 
-两个产物形态：
+三个产物形态：
 
 | 形态 | 命令 | 产物 | 含什么 |
 | --- | --- | --- | --- |
 | 完整版（默认） | `npm run installer` | `InfoCard_2.1.0_x64_setup.exe`（约 2.6 GB） | 本体 + OCR + 翻译两套模型 + CPU/Vulkan/CUDA 运行时，装完即全离线全功能 |
 | 轻量版 | `npm run installer -- --lite` | `InfoCard_2.1.0_x64_setup_lite.exe`（约 1.1 GB） | 本体 + OCR + 运行时，不含 1.49 GB 翻译模型 |
+| **极简版** | `npm run installer -- --minimal` | `InfoCard_2.1.0_x64_setup_minimal.exe`（约 30～50 MB，实测为准） | **仅本体 + 使用说明**；不含 `vlm\`（OCR 模型与运行时）和 `textai\`（翻译模型）；即使 `resources\` 里有模型也不打进包 |
 
 - 完整版**超过 GitHub Release 单文件 2 GiB 上限**，只能本地留存或另找渠道分发。
 - 轻量版装完截图识别直接可用；翻译 / 智能整理在「设置 → 模型 → 下载与管理模型」按档位下载（或导入本地模型），也可把 `textai.zip` 解压到安装目录。**发版到 GitHub 用这个。**
+- 极简版装完只有本体；OCR 在「设置 → 模型 → 下载与管理模型 → OCR 模型」下载「默认版（含运行时）」（或安装轻量版/完整版）；翻译 / 智能整理在模型中心下载默认 2B 或其他档位。**极简版不发 GitHub Release**，定位是开发自用 / 已有模型的机器 / 只更新本体。
 
 Release 页（`v2.1.0`）只放三个资产，与上表一一对应：
 
 | 资产 | 是什么 | 体积 | 使用者怎么用 |
 | --- | --- | --- | --- |
 | `InfoCard_2.1.0_x64_setup_lite.exe` | 轻量版安装包（内置 OCR） | 约 1.1 GB | 普通用户直接装 |
-| `vlm.zip` | OCR 模型 + llama.cpp 运行时 | 约 1.4 GB | 从源码构建的人解压到 `src-tauri\resources\vlm\` |
-| `textai.zip` | 翻译 / 智能整理模型（不压缩） | 约 1.45 GB | 同上，解压到 `src-tauri\resources\textai\`；装好的轻量版也可解压到安装目录 |
+| `vlm.zip` | OCR 模型 + llama.cpp 运行时 | 约 1.4 GB | 从源码构建的人解压到 `src-tauri\resources\vlm\`；极简版 / 安装版用户解压到安装目录形成 `<安装目录>\vlm\`（或直接在模型中心下载默认 OCR 包） |
+| `textai.zip` | 翻译 / 智能整理模型（不压缩） | 约 1.45 GB | 同上，解压到 `src-tauri\resources\textai\`；安装版也可解压到 `<安装目录>\textai\`，或在模型中心直接下载默认 2B / 其他档位 |
 
 完整版安装包超过 GitHub 单文件上限，不上传。
 
-三个开关：
+四个开关：
 
 - `--lite`：出轻量版（如上）；
+- `--minimal`：出极简版（仅本体 + 使用说明，不含任何模型与运行时；与 `--lite` 互斥；无需再叠加 `--allow-missing-models`，日志会明确跳过模型核对；即使 `src-tauri\resources\` 里模型齐全也不会打进包）；
 - `--allow-missing-models`：只想验证构建链路、暂时不放模型时用（打出的包没有 OCR 和翻译）；
 - `--offline`：确实断网、且本机 cargo 缓存已经齐了，才加这个；默认是联网构建。
 
@@ -339,6 +391,7 @@ npm run build                   # 只构建前端产物（含 KaTeX CSS 生成 +
 npm run installer               # 构建 + 打包 + 复制到桌面
 npm run installer -- --out "D:\xxx"
 npm run installer -- --lite                   # 轻量版：不内置翻译模型（约 1.1 GB）
+npm run installer -- --minimal                # 极简版：仅本体 + 使用说明，不含任何模型与运行时
 npm run installer -- --allow-missing-models   # 没放模型时只验证链路
 npm run installer -- --offline                # 已缓存 crates、断网构建
 
@@ -419,6 +472,7 @@ Node 下限同时写在 `package.json` 的 `engines` 里（`npm` 会在不满足
 3. **清理旧版残留**：旧 NSIS 的 `uninstall.exe`、旧说明书、已下线的 `ocr\` 目录。
 4. **说明书随包安装**，开始菜单有「使用说明」入口；程序内「设置 → 关于 → 使用说明」是同一份文件。
 5. 检测 WebView2，缺失时提示先装。
+6. **三种形态**：完整版 / 轻量版按上表带入对应模型；极简版只装 `infocard.exe` 与使用说明，装完弹窗提示怎么补 OCR / 翻译模型。覆盖安装不会删除已有的 `vlm\`、`textai\`、`data\`（所以极简版覆盖到已有模型的机器上可直接复用）；卸载仍按第 2 条彻底清理，包括 `vlm\`、`textai\`（即使模型是后来手动放入的）。
 
 压缩用 `lzma2/max`，但 `.gguf` 标了 `nocompression`（压缩收益极小、耗时很长）。
 
@@ -441,7 +495,8 @@ Node 下限同时写在 `package.json` 的 `engines` 里（`npm` 会在不满足
 - `Win+V` 会接管系统剪贴板面板，不习惯可在设置里关掉。
 - 剪贴板历史默认全部保留、不自动清理，长期使用数据库会变大；备份是**明文 JSON**，里面可能有密码，别放公共网盘。
 - 界面只有中文（`src/store/i18n.ts` 是单语中文词典，仅个别数据保留 `nameEn` 之类的英文字段，没有切换入口）。
-- 翻译与智能整理默认使用 MiniCPM5-2B（完整版随包内置，轻量版可在线下载或导入本地 GGUF），可在「设置 → 模型 → 下载与管理模型」下载 MiniCPM5-1B / Qwen3-4B / Qwen3-8B / Qwen3-14B / Qwen3-30B-A3B 或导入本地 GGUF 替换；模型质量、速度与硬件要求随模型不同，整体属于「本地机翻」水平，正式文本请人工复核。
+- 翻译与智能整理默认使用 MiniCPM5-2B（完整版随包内置；轻量版 / 极简版可在「设置 → 模型 → 下载与管理模型」下载默认 2B，也可在线下载 MiniCPM5-1B / Qwen3-4B / Qwen3-8B / Qwen3-14B / Qwen3-30B-A3B 或导入本地 GGUF 替换）；模型质量、速度与硬件要求随模型不同，整体属于「本地机翻」水平，正式文本请人工复核。
+- OCR 默认使用 Xiaomi-OCR-0：轻量版 / 完整版内置；极简版在模型中心下载「默认版（含运行时）」即可补齐。模型中心另提供可选的社区新版 OCR 权重（仅权重，需已有运行时；与内置默认不是同一份文件，实测速度基本持平、质量互有胜负，详见第 8.5 节）；不满意可随时「恢复内置」。
 
 ---
 
@@ -457,7 +512,10 @@ Node 下限同时写在 `package.json` 的 `engines` 里（`npm` 会在不满足
 | `npm ci` 卡住 / 下载失败 | npm 官方源在国内慢 | `npm config set registry https://registry.npmmirror.com`，或换热点 |
 | cargo 拉包超时 | crates.io 直连慢 | 按第 7 步配 rsproxy 镜像 |
 | 打包报找不到 `ISCC.exe` | 没装 Inno Setup 6，或没重开终端 | 按第 5 步装，重开终端 |
-| 打包报「模型或运行时没放齐，拒绝打包」 | 第 8 步的目录或文件名不对 | `vlm\models\` 两个 gguf 都要在，`textai\models\` 要有 `MiniCPM5-2B-Q4_K_M.gguf`，`vlm\bin\llama-server.exe` 也要在；只想验链路加 `--allow-missing-models` |
+| 打包报「模型或运行时没放齐，拒绝打包」 | 第 8 步的目录或文件名不对 | `vlm\models\` 两个 gguf 都要在，`textai\models\` 要有 `MiniCPM5-2B-Q4_K_M.gguf`，`vlm\bin\llama-server.exe` 也要在；只想验链路加 `--allow-missing-models`，或出仅本体的极简版 `--minimal` |
+| 极简版装完 OCR / 翻译提示模型缺失 | 极简版本来就不含任何模型与运行时 | 打开「设置 → 模型 → 下载与管理模型」：OCR 下「默认版（含运行时）」，翻译下默认 2B 或其他档位；已有运行时再考虑社区新版 OCR 权重 |
+| 手动解压 `vlm.zip` / `textai.zip` 后模型仍不生效 | 解压层级不对（zip 根是 `bin/`、`models/`，没有 `vlm\` / `textai\` 层） | 解压到 `<安装目录>\vlm\` 与 `<安装目录>\textai\`，确认最终路径是 `vlm\bin\llama-server.exe`、`textai\models\MiniCPM5-2B-Q4_K_M.gguf`，然后重启 |
+| `--minimal` 与 `--lite` 同时传报错 | 两者互斥 | 极简版已不含任何模型，不要再与 `--lite` 同时使用 |
 | 编译到一半磁盘满了 | `src-tauri\target` 会长到 15～20 GB | 清掉重来，留 25 GB 以上 |
 | OCR 卡片显示「未安装（模型文件缺失）」/ 智能整理提示模型不可用 | 编译时没放模型，或层级放错 | 目录应是 `resources\vlm\models\…`，不是 `resources\vlm\vlm\models\…` |
 | 按 `Win+V` 没反应 | 组合键被别的软件占用，或设置里关掉了 | 到「设置 → 快捷键」检查开关与键位 |

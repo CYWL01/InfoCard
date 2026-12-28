@@ -6,6 +6,7 @@
  */
 import type { ExportDoc, ExportOptions, ExportResult, InlineNode, TableCell, TextAlign } from "./types";
 import { buildMath } from "./docx-math";
+import { borderColorHex, parseBorder } from "../table-border";
 
 type DocxNS = typeof import("docx");
 type ConverterNS = typeof import("@micromatrix.org/docx-math-converter");
@@ -29,6 +30,7 @@ async function buildInlines(
   mathState: { count: number; imageIndices: number[] },
   imageMode: boolean,
   mathImageEnabled: boolean,
+  cellColor?: string,
 ): Promise<InstanceType<DocxNS["TextRun"]>[]> {
   const out: InstanceType<DocxNS["TextRun"]>[] = [];
   for (const n of inlines) {
@@ -44,7 +46,8 @@ async function buildInlines(
         if (m.sub) opts.subscript = true;
         if (m.sup) opts.superscript = true;
         if (m.highlight) opts.highlight = "yellow";
-        if (m.color) opts.color = m.color.replace(/^#/, "");
+        const runColor = m.color || cellColor;
+        if (runColor) opts.color = runColor.replace(/^#/, "");
         if (m.fontSize) opts.size = m.fontSize;
       }
       out.push(new d.TextRun(opts as ConstructorParameters<DocxNS["TextRun"]>[0]));
@@ -104,7 +107,7 @@ async function buildTableCell(
   mathImageEnabled: boolean,
   widthDxa: number,
 ): Promise<InstanceType<DocxNS["TableCell"]>> {
-  const children = await buildInlines(cell.inlines, d, converter, doc, mathState, imageMode, mathImageEnabled);
+  const children = await buildInlines(cell.inlines, d, converter, doc, mathState, imageMode, mathImageEnabled, cell.fg);
   const cellDxa = cell.width && cell.width > 0 ? Math.round(cell.width * 15) : widthDxa;
   const align = cell.align === "center" ? d.AlignmentType.CENTER : cell.align === "right" ? d.AlignmentType.RIGHT : d.AlignmentType.LEFT;
   const para = new d.Paragraph({
@@ -117,7 +120,28 @@ async function buildTableCell(
   };
   if (cell.colSpan > 1) opts.columnSpan = cell.colSpan;
   if (cell.rowSpan > 1) opts.rowSpan = cell.rowSpan;
-  if (cell.isHeader) opts.shading = { fill: "F2F2F2", type: d.ShadingType.CLEAR, color: "auto" };
+  if (cell.bg) opts.shading = { fill: borderColorHex(cell.bg), type: d.ShadingType.CLEAR, color: "auto" };
+  else if (cell.isHeader) opts.shading = { fill: "F2F2F2", type: d.ShadingType.CLEAR, color: "auto" };
+  if (cell.borders) {
+    const borders: Record<string, unknown> = {};
+    for (const side of ["top", "right", "bottom", "left"] as const) {
+      const parsed = parseBorder(cell.borders[side]);
+      if (!parsed) continue;
+      const styleMap = {
+        solid: d.BorderStyle.SINGLE,
+        dashed: d.BorderStyle.DASHED,
+        dotted: d.BorderStyle.DOTTED,
+        double: d.BorderStyle.DOUBLE,
+        none: d.BorderStyle.NONE,
+      } as const;
+      borders[side] = {
+        style: styleMap[parsed.style],
+        size: parsed.style === "none" ? 0 : Math.max(2, Math.round(parsed.width * 6)),
+        color: borderColorHex(parsed.color),
+      };
+    }
+    if (Object.keys(borders).length) opts.borders = borders;
+  }
   return new d.TableCell(opts as ConstructorParameters<DocxNS["TableCell"]>[0]);
 }
 

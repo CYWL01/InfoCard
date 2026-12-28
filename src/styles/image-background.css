@@ -1,0 +1,577 @@
+/* ==========================================================================
+   Image background material (custom uploaded wallpaper)
+   --------------------------------------------------------------------------
+   The wallpaper is the window canvas on every regular page. Surfaces stay
+   lightly tinted so the picture stays crisp and visible through toolbars and
+   cards; readability comes from theme-tinted fills and hairline separators.
+   Only floating overlays (menus / dialogs) add blur and a near-solid fill.
+
+   Roles:
+     chrome   - title bars, toolbars, footers (thin tint, crisp image)
+     panel    - cards, editors, list items (translucent tint, crisp image)
+     control  - inputs, buttons, chips (slightly denser for affordance)
+     overlay  - menus / dialogs (near-solid + blur so content never bleeds)
+
+   Transparent utility windows (pin / shot / toast) are intentionally excluded:
+   they float over other apps and must not receive the app wallpaper.
+   ========================================================================== */
+
+html[data-bg="image"][data-theme] {
+  --img-chrome: color-mix(in srgb, var(--n1) 12%, transparent);
+  --img-panel: color-mix(in srgb, var(--n1) 40%, transparent);
+  --img-panel-soft: color-mix(in srgb, var(--n1) 28%, transparent);
+  --img-control: color-mix(in srgb, var(--n1) 44%, transparent);
+  --img-field: color-mix(in srgb, var(--n9) 42%, transparent);
+  --img-chip: color-mix(in srgb, var(--n1) 30%, transparent);
+  --img-overlay: color-mix(in srgb, var(--n1) 94%, transparent);
+  --img-border: color-mix(in srgb, var(--n3) 72%, transparent);
+  --img-border-strong: color-mix(in srgb, var(--n4) 86%, transparent);
+  --img-text-2: color-mix(in srgb, var(--n5) 58%, var(--n7));
+  --img-text-3: color-mix(in srgb, var(--n5) 78%, var(--n7));
+  --img-blur: 14px;
+  --img-chrome-blur: 0px;
+  --img-saturate: 130%;
+  --img-highlight: inset 0 1px 0 color-mix(in srgb, var(--n1) 26%, transparent);
+  --img-shadow: 0 14px 34px -24px rgba(0, 0, 0, .42);
+
+  /* Re-point the shared material tokens so untouched components inherit the
+     same image-compatible glass instead of their solid defaults. */
+  --solid-panel: var(--img-panel);
+  --solid-nav: var(--img-chrome);
+  --solid-control: var(--img-control);
+  --solid-transient: var(--img-overlay);
+  --solid-field: var(--img-field);
+  --solid-bg: transparent;
+  --solid-edge: var(--img-border);
+  --solid-edge-strong: var(--img-border-strong);
+  --solid-text-2: var(--img-text-2);
+  --solid-text-3: var(--img-text-3);
+  --surface: var(--img-panel);
+  --surface-2: var(--img-control);
+  --surface-hover: var(--img-control);
+  --surface-3: var(--img-control);
+  --surface-raised: var(--img-panel);
+  --surface-sunken: var(--img-panel-soft);
+  --surface-content: var(--img-panel);
+  --surface-content-raised: var(--img-panel);
+  --surface-nav: var(--img-chrome);
+  --surface-transient: var(--img-overlay);
+  --surface-material-border: var(--img-border);
+  --sticky-bg: var(--img-panel);
+  --field: var(--img-field);
+  --card: var(--img-panel);
+  --hover: var(--img-control);
+  --hover-border: var(--img-border-strong);
+  --border: var(--img-border);
+  --border-strong: var(--img-border-strong);
+  --border-card: var(--img-border);
+  --border-subtle: var(--img-border);
+  --glass: var(--img-panel);
+  --glass-content: var(--img-panel);
+  --glass-modal: var(--img-overlay);
+  --glass-solid: var(--img-panel);
+  --glass-border: var(--img-border);
+  --text-2: var(--img-text-2);
+  --text-3: var(--img-text-3);
+  --muted: var(--img-text-2);
+  --settings-glass-bg: var(--img-panel);
+  --settings-glass-edge: var(--img-border);
+  --settings-menu-bg: var(--img-overlay);
+  --settings-control-bg: var(--img-control);
+  --settings-control-hover: var(--img-control);
+  --ds-fill-content: var(--img-panel);
+  --ds-fill-nav: var(--img-chrome);
+  --ds-fill-control: var(--img-control);
+  --ds-fill-transient: var(--img-overlay);
+  --ds-veil: transparent;
+  --ds-text-on-glass: var(--img-text-2);
+}
+
+html[data-bg="image"][data-theme="dark"] {
+  --img-chrome: color-mix(in srgb, var(--n1) 16%, transparent);
+  --img-panel: color-mix(in srgb, var(--n1) 44%, transparent);
+  --img-panel-soft: color-mix(in srgb, var(--n1) 32%, transparent);
+  --img-control: color-mix(in srgb, var(--n1) 48%, transparent);
+  --img-field: color-mix(in srgb, var(--n9) 44%, transparent);
+  --img-chip: color-mix(in srgb, var(--n1) 34%, transparent);
+}
+
+/* ---------- 1. Canvas: every structural shell is transparent ---------- */
+html[data-bg="image"][data-theme] body :is(
+  .app-shell,
+  .clipboard-page,
+  .stash-view,
+  .stash-body,
+  .stash-cards,
+  .list-viewport,
+  .list-virtual,
+  .cardpage,
+  .cardpage-body,
+  .card-list-pane,
+  .card-editor-pane,
+  .card-detail,
+  .info-card-detail,
+  .ee-root,
+  .ee-rich-scroll,
+  .ee-paper,
+  .ocr-canvas,
+  .ocr-stage
+) {
+  background-color: transparent !important;
+  background-image: none !important;
+}
+
+/* ---------- 2. Chrome: clear wallpaper with a thin tint, no frosted blur ---------- */
+html[data-bg="image"][data-theme] body :is(
+  .titlebar,
+  .clipboard-toolbar,
+  .clipboard-footer,
+  .cardpage-toolbar,
+  .ee-titlebar,
+  .ee-toolbar,
+  .ee-view-switch,
+  .ee-footer,
+  .ocr-titlebar,
+  .ocr-toolbar,
+  .ocr-footer
+) {
+  background-color: var(--img-chrome) !important;
+  background-image: none !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  border-color: var(--img-border) !important;
+}
+
+html[data-bg="image"][data-theme] body .clipboard-toolbar {
+  box-shadow: inset 0 -1px 0 var(--img-border) !important;
+}
+html[data-bg="image"][data-theme] body :is(.titlebar, .cardpage-toolbar) {
+  box-shadow: inset 0 -1px 0 var(--img-border) !important;
+}
+
+/* Titlebar icon buttons: a visible pill by default, accent fill when active,
+   so selected/clipboard/pin states read clearly over bright or busy artwork. */
+html[data-bg="image"][data-theme] body .titlebar .icon-btn {
+  background-color: var(--img-chip) !important;
+  border: 1px solid var(--img-border-strong) !important;
+  color: var(--text-1) !important;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, .10) !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  transition: background-color var(--dur-fast) ease, border-color var(--dur-fast) ease,
+    color var(--dur-fast) ease, transform var(--dur-fast) ease, box-shadow var(--dur-fast) ease;
+}
+html[data-bg="image"][data-theme] body .titlebar .icon-btn:hover {
+  background-color: var(--img-control) !important;
+  border-color: var(--accent) !important;
+  color: var(--n7) !important;
+}
+html[data-bg="image"][data-theme] body .titlebar .icon-btn:active:not(:disabled) {
+  transform: scale(.92);
+  background-color: color-mix(in srgb, var(--accent) 18%, var(--img-control)) !important;
+  border-color: var(--accent) !important;
+}
+html[data-bg="image"][data-theme] body .titlebar .icon-btn.active {
+  background-color: var(--accent) !important;
+  border-color: var(--accent) !important;
+  color: var(--accent-text) !important;
+  box-shadow: 0 2px 8px -2px color-mix(in srgb, var(--accent) 62%, transparent) !important;
+}
+html[data-bg="image"][data-theme] body .titlebar .icon-btn.active:hover {
+  background-color: var(--accent) !important;
+  color: var(--accent-text) !important;
+  box-shadow: 0 3px 10px -2px color-mix(in srgb, var(--accent) 72%, transparent) !important;
+}
+
+/* Toolbar child controls use a light fill on the thin chrome tint and drop
+   their own backdrop blur, so the wallpaper stays crisp behind them. */
+html[data-bg="image"][data-theme] body :is(.clipboard-toolbar, .cardpage-toolbar) .search-input {
+  background-color: var(--img-control) !important;
+  border-color: var(--img-border-strong) !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+html[data-bg="image"][data-theme] body :is(.clipboard-toolbar, .cardpage-toolbar) :is(
+  .scroll-jump-btn,
+  .icon-btn,
+  .btn:not(.btn-primary)
+) {
+  background-color: var(--img-chip) !important;
+  border: 1px solid var(--img-border-strong) !important;
+  color: var(--text-1) !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  box-shadow: none !important;
+  transition: background-color var(--dur-fast) ease, border-color var(--dur-fast) ease,
+    color var(--dur-fast) ease, transform var(--dur-fast) ease;
+}
+html[data-bg="image"][data-theme] body :is(.clipboard-toolbar, .cardpage-toolbar) :is(
+  .scroll-jump-btn,
+  .icon-btn,
+  .btn:not(.btn-primary)
+):hover {
+  background-color: var(--img-control) !important;
+  border-color: var(--accent) !important;
+}
+html[data-bg="image"][data-theme] body :is(.clipboard-toolbar, .cardpage-toolbar) :is(
+  .scroll-jump-btn,
+  .icon-btn,
+  .btn:not(.btn-primary)
+):active:not(:disabled) {
+  transform: scale(.94);
+  background-color: color-mix(in srgb, var(--accent) 20%, var(--img-control)) !important;
+  border-color: var(--accent) !important;
+}
+
+/* "New card" primary action: tinted light glass with dark text in light/image mode
+   (light text in dark mode), instead of inheriting the pale toolbar button fill. */
+html[data-bg="image"][data-theme] body .cardpage-toolbar .btn-primary {
+  background-color: color-mix(in srgb, var(--accent) 18%, var(--n1)) !important;
+  border-color: color-mix(in srgb, var(--accent) 48%, transparent) !important;
+  color: var(--n7) !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, .08) !important;
+}
+html[data-bg="image"][data-theme] body .cardpage-toolbar .btn-primary:hover {
+  background-color: color-mix(in srgb, var(--accent) 26%, var(--n1)) !important;
+  border-color: var(--accent) !important;
+  color: var(--n7) !important;
+}
+html[data-bg="image"][data-theme="dark"] body .cardpage-toolbar .btn-primary {
+  background-color: color-mix(in srgb, var(--accent) 26%, var(--n1)) !important;
+  border-color: color-mix(in srgb, var(--accent) 56%, transparent) !important;
+}
+html[data-bg="image"][data-theme="dark"] body .cardpage-toolbar .btn-primary:hover {
+  background-color: color-mix(in srgb, var(--accent) 36%, var(--n1)) !important;
+  border-color: var(--accent) !important;
+}
+
+/* ---------- 3. Content cards / panes: translucent tint over a crisp wallpaper ---------- */
+html[data-bg="image"][data-theme] body :is(
+  .list-slot .card,
+  .stash-card,
+  .cardpage .card-list-item
+) {
+  background-color: var(--img-panel) !important;
+  background-image: none !important;
+  border-color: var(--img-border) !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  box-shadow: var(--img-highlight), var(--img-shadow) !important;
+}
+
+html[data-bg="image"][data-theme] body .cardpage .card-list-item {
+  border-radius: 10px !important;
+}
+html[data-bg="image"][data-theme] body .cardpage .card-list-item:hover {
+  background-color: var(--img-control) !important;
+  border-color: var(--img-border-strong) !important;
+}
+html[data-bg="image"][data-theme] body .cardpage .card-list-item.active {
+  background-color: color-mix(in srgb, var(--accent) 18%, var(--img-panel)) !important;
+  border-color: var(--accent) !important;
+  box-shadow: inset 3px 0 0 var(--accent), var(--img-highlight), var(--img-shadow) !important;
+}
+/* Right pane shares the same transparent canvas as the list pane (no nested sheet). */
+html[data-bg="image"][data-theme] body .cardpage .card-editor-pane {
+  background: transparent !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+html[data-bg="image"][data-theme] body :is(
+  .cardpage .card-view,
+  .cardpage .editor,
+  .cardpage .detail-sticky,
+  .cardpage .detail-filter-card,
+  .cardpage .detail-content-card,
+  .cardpage .editor-sec,
+  .cardpage .row-card
+) {
+  background: transparent !important;
+  background-image: none !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  box-shadow: none !important;
+}
+
+html[data-bg="image"][data-theme] body .list-slot .card:hover {
+  background-color: var(--img-control) !important;
+  border-color: var(--img-border-strong) !important;
+}
+html[data-bg="image"][data-theme] body .stash-card:hover {
+  background-color: var(--img-control) !important;
+  border-color: var(--img-border-strong) !important;
+}
+html[data-bg="image"][data-theme] body .stash-card.selected {
+  background-color: color-mix(in srgb, var(--accent) 18%, var(--img-panel)) !important;
+  border-color: var(--accent) !important;
+}
+
+/* Stash action row lives inside the toolbar glass (via portal), so it needs no
+   card of its own; only its buttons get a light fill. Batch bars stay thin strips. */
+html[data-bg="image"][data-theme] body :is(.stash-batchbar, .stash-movebar) {
+  background-color: var(--img-chrome) !important;
+  background-image: none !important;
+  border: 1px solid var(--img-border) !important;
+  border-radius: 10px;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  color: var(--img-text-2) !important;
+}
+html[data-bg="image"][data-theme] body :is(
+  .stash-head .stash-tool,
+  .stash-batchbar .stash-tool,
+  .stash-movebar .stash-tool
+):not(.primary):not(.danger) {
+  background-color: var(--img-chip) !important;
+  border-color: var(--img-border) !important;
+  color: var(--text-1) !important;
+}
+html[data-bg="image"][data-theme] body :is(
+  .stash-head .stash-tool,
+  .stash-batchbar .stash-tool,
+  .stash-movebar .stash-tool
+):not(.primary):not(.danger):hover:not(:disabled) {
+  background-color: var(--img-control) !important;
+  border-color: var(--img-border-strong) !important;
+}
+html[data-bg="image"][data-theme] body :is(.stash-batchbar, .stash-movebar) .stash-tool.primary {
+  background-color: color-mix(in srgb, var(--accent) 84%, transparent) !important;
+  border-color: var(--accent) !important;
+  color: var(--accent-text) !important;
+}
+html[data-bg="image"][data-theme] body :is(.stash-batchbar, .stash-movebar) .stash-tool.danger {
+  background-color: color-mix(in srgb, var(--err) 12%, transparent) !important;
+  border-color: color-mix(in srgb, var(--err) 42%, transparent) !important;
+  color: var(--err) !important;
+}
+html[data-bg="image"][data-theme] body :is(.stash-batchbar, .stash-movebar) .stash-tool.danger:hover:not(:disabled) {
+  background-color: color-mix(in srgb, var(--err) 22%, transparent) !important;
+  border-color: var(--err) !important;
+}
+
+/* Empty states stay compact on the canvas: no sheet, no blob, just a soft icon
+   tile and a light text halo so the wallpaper remains visible behind the copy. */
+html[data-bg="image"][data-theme] body .empty-state {
+  background: transparent !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  box-shadow: none !important;
+  color: var(--img-text-2) !important;
+}
+html[data-bg="image"][data-theme] body .empty-state .empty-icon {
+  background-color: color-mix(in srgb, var(--accent) 16%, var(--img-chip)) !important;
+  border-color: color-mix(in srgb, var(--accent) 34%, var(--img-border)) !important;
+  color: color-mix(in srgb, var(--accent) 82%, var(--n7)) !important;
+  box-shadow: none !important;
+}
+html[data-bg="image"][data-theme] body .empty-state .empty-title {
+  color: var(--n7) !important;
+  text-shadow: 0 1px 2px color-mix(in srgb, var(--n1) 82%, transparent), 0 0 12px color-mix(in srgb, var(--n1) 62%, transparent);
+}
+html[data-bg="image"][data-theme] body .empty-state .empty-sub {
+  color: color-mix(in srgb, var(--n5) 45%, var(--n7)) !important;
+  text-shadow: 0 1px 2px color-mix(in srgb, var(--n1) 78%, transparent), 0 0 10px color-mix(in srgb, var(--n1) 52%, transparent);
+}
+
+/* ---------- 4. Controls inside the chrome and on glass ---------- */
+html[data-bg="image"][data-theme] body :is(
+  .search-input,
+  .st-input,
+  .st-color-hex,
+  .select-field-trigger,
+  .st-select,
+  .ee-toolbar-btn,
+  .ocr-tool-btn
+) {
+  background-color: var(--img-field) !important;
+  border-color: var(--img-border-strong) !important;
+}
+html[data-bg="image"][data-theme] body :is(
+  .search-input,
+  .st-input,
+  .st-color-hex,
+  .select-field-trigger,
+  .st-select
+)::placeholder {
+  color: var(--img-text-2) !important;
+}
+html[data-bg="image"][data-theme] body :is(
+  .scroll-jump-btn,
+  .cardpage-toolbar .icon-btn,
+  .clipboard-toolbar .icon-btn,
+  .ee-toolbar-btn,
+  .ocr-tool-btn,
+  .btn-secondary
+) {
+  background-color: var(--img-chip) !important;
+  border-color: var(--img-border-strong) !important;
+  color: var(--text-1) !important;
+}
+html[data-bg="image"][data-theme] body :is(.scroll-jump-btn, .cardpage-toolbar .icon-btn, .clipboard-toolbar .icon-btn):hover {
+  background-color: var(--img-control) !important;
+  border-color: var(--accent) !important;
+}
+html[data-bg="image"][data-theme] body :is(.scroll-jump-btn, .cardpage-toolbar .icon-btn, .clipboard-toolbar .icon-btn):active:not(:disabled) {
+  transform: scale(.92);
+}
+
+/* Filter chips: light glass when idle; solid accent + white text when active,
+   hover deepens and press gives a short scale feedback. */
+html[data-bg="image"][data-theme] body :is(.st-filter-chip, .sec-nav-chip, .chip):not(.active):not([aria-pressed="true"]):not([aria-selected="true"]) {
+  background-color: var(--img-chip) !important;
+  border-color: var(--img-border-strong) !important;
+  color: var(--text-1) !important;
+}
+html[data-bg="image"][data-theme] body :is(.st-filter-chip, .sec-nav-chip, .chip):not(.active):not([aria-pressed="true"]):not([aria-selected="true"]):hover {
+  background-color: var(--img-control) !important;
+  border-color: var(--accent) !important;
+  color: var(--n7) !important;
+}
+html[data-bg="image"][data-theme] body :is(.st-filter-chip, .sec-nav-chip, .chip):is(.active, [aria-pressed="true"], [aria-selected="true"]) {
+  background-color: var(--accent) !important;
+  border-color: var(--accent) !important;
+  color: var(--accent-text) !important;
+  box-shadow: 0 2px 8px -2px color-mix(in srgb, var(--accent) 60%, transparent) !important;
+}
+html[data-bg="image"][data-theme] body :is(.st-filter-chip, .sec-nav-chip, .chip):is(.active, [aria-pressed="true"], [aria-selected="true"]):hover {
+  background-color: color-mix(in srgb, var(--accent) 88%, var(--n7)) !important;
+  border-color: var(--accent) !important;
+  color: var(--accent-text) !important;
+}
+html[data-bg="image"][data-theme="dark"] body :is(.st-filter-chip, .sec-nav-chip, .chip):is(.active, [aria-pressed="true"], [aria-selected="true"]):hover {
+  background-color: color-mix(in srgb, var(--accent) 86%, white) !important;
+}
+html[data-bg="image"][data-theme] body :is(.st-filter-chip, .sec-nav-chip, .chip):is(.active, [aria-pressed="true"], [aria-selected="true"]) .chip-count {
+  background: color-mix(in srgb, var(--accent-text) 24%, transparent) !important;
+  color: var(--accent-text) !important;
+}
+html[data-bg="image"][data-theme] body :is(.st-filter-chip, .sec-nav-chip, .chip):not(:disabled):active {
+  transform: scale(.95);
+}
+html[data-bg="image"][data-theme] body :is(.st-filter-chip, .sec-nav-chip, .chip):is(.active, [aria-pressed="true"], [aria-selected="true"]):active {
+  background-color: color-mix(in srgb, var(--accent) 82%, black) !important;
+}
+
+/* ---------- 5. Secondary copy stays readable on the glass ---------- */
+html[data-bg="image"][data-theme] body :is(
+  .result-line,
+  .entry-meta,
+  .entry-source,
+  .entry-more,
+  .clipboard-count,
+  .cards-count,
+  .cli-sub,
+  .cli-sh,
+  .cli-foot,
+  .st-row-sub,
+  .st-hint,
+  .cv-label,
+  .stash-count,
+  .ee-kind,
+  .ee-export-hint
+) {
+  color: var(--img-text-2) !important;
+  opacity: 1 !important;
+}
+html[data-bg="image"][data-theme] body :is(
+  .entry-meta,
+  .entry-source,
+  .entry-more,
+  .clipboard-count,
+  .st-hint,
+  .cv-label
+) {
+  color: var(--img-text-3) !important;
+}
+
+/* ---------- 6. Menus, popovers and dialogs: near-solid ---------- */
+html[data-bg="image"][data-theme] body :is(
+  .ctx-menu,
+  .paste-menu,
+  .skin-pop,
+  .date-panel,
+  .cmd-palette,
+  .prefs-box,
+  .st-popover,
+  .select-field-menu,
+  .rich-table-menu,
+  .ee-export-menu,
+  .ee-list-menu,
+  .ee-quick-menu,
+  .stash-pop,
+  .stash-dlg,
+  .modal
+) {
+  background-color: var(--img-overlay) !important;
+  -webkit-backdrop-filter: blur(22px) saturate(var(--img-saturate));
+  backdrop-filter: blur(22px) saturate(var(--img-saturate));
+  border-color: var(--img-border-strong) !important;
+}
+
+/* ---------- 7. Entry editor window ---------- */
+html[data-bg="image"][data-theme] body .ee-root {
+  background: transparent !important;
+}
+html[data-bg="image"][data-theme] body .ee-body {
+  background-color: var(--img-panel) !important;
+  background-image: none !important;
+  border-color: var(--img-border) !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  box-shadow: none !important;
+}
+html[data-bg="image"][data-theme] body .ee-body :is(.ee-rich-scroll, .ee-paper) {
+  background-color: transparent !important;
+  background-image: none !important;
+}
+/* Line-number gutter: no opaque sheet over the image, just a hairline + tinted digits. */
+html[data-bg="image"][data-theme] body .ee-rich-scroll .ee-rich-zoom::before {
+  background-color: transparent !important;
+  border-right-color: var(--img-border-strong) !important;
+}
+html[data-bg="image"][data-theme] body .ee-rich-scroll .editor-prosemirror > *::before {
+  background-color: transparent !important;
+  border-right-color: var(--img-border) !important;
+  color: var(--img-text-3) !important;
+}
+html[data-bg="image"][data-theme] body .ee-root {
+  --surface: var(--img-panel);
+  --surface-hover: var(--img-control);
+}
+
+/* ---------- 8. Stash composer window ---------- */
+html[data-bg="image"][data-theme] body .sn-root {
+  background-color: var(--img-panel) !important;
+  background-image: none !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+html[data-bg="image"][data-theme] body :is(.sn-input, .sn-textarea, .sn-root input, .sn-root textarea, .sn-root select) {
+  background-color: var(--img-field) !important;
+  border-color: var(--img-border-strong) !important;
+}
+
+/* ---------- 9. Math keyboard window: one continuous glass sheet ---------- */
+html[data-bg="image"][data-theme] body .mk-root {
+  --mk-bg: transparent;
+  --mk-card: var(--img-control);
+  --mk-edge: var(--img-border);
+  --mk-hover: var(--img-overlay);
+  --mk-dim: var(--img-text-2);
+  background: var(--img-panel) !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  border-color: var(--img-border) !important;
+}
+
+/* ---------- 10. Focus / hover accents remain crisp over artwork ---------- */
+html[data-bg="image"][data-theme] body :is(.search-input, .cardpage-search .search-input):focus,
+html[data-bg="image"][data-theme] body :is(.ee-toolbar-btn, .ocr-tool-btn):focus-visible {
+  border-color: var(--accent) !important;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent) !important;
+}

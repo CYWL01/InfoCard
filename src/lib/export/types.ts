@@ -48,6 +48,12 @@ export interface TableCell {
   isHeader: boolean;
   /** 单元格/列宽（px），来自 TipTap tableCell colwidth */
   width?: number;
+  /** 单元格底色（如 #EAF1FB），来自 data-bg */
+  bg?: string;
+  /** 单元格文字颜色（如 #1F2328），来自 data-fg */
+  fg?: string;
+  /** 单元格逐边边框（{width}px {style} {color}），来自 data-bd-* */
+  borders?: Partial<Record<"top" | "right" | "bottom" | "left", string>>;
   /** 该格在合并矩阵中的占位（由解析阶段标记，导出器据此跳过） */
   spanned?: boolean;
 }

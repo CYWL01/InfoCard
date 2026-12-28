@@ -180,7 +180,15 @@ function parseTable(table: HTMLTableElement, ctx: ParseContext): Block {
       const align = alignOf(td);
       const rawWidth = (td.getAttribute("colwidth") || td.style.width || "").split(",")[0];
       const width = parseFloat(rawWidth) || undefined;
-      const inlines = parseInlines(td, {}, ctx);
+      const bg = td.getAttribute("data-bg") || undefined;
+      const fg = td.getAttribute("data-fg") || undefined;
+      const borders: NonNullable<TableCell["borders"]> = {};
+      for (const side of ["top", "right", "bottom", "left"] as const) {
+        const v = td.getAttribute(`data-bd-${side}`);
+        if (v) borders[side] = v;
+      }
+      // data-fg 作为单元格文字的默认颜色传给行内解析；行内 span 的 color 可覆盖它
+      const inlines = parseInlines(td, fg ? { color: fg } : {}, ctx);
       if (width && !colWidths.has(c)) colWidths.set(c, width);
       for (let dr = 0; dr < rowSpan; dr++) {
         for (let dc = 0; dc < colSpan; dc++) {
@@ -188,7 +196,12 @@ function parseTable(table: HTMLTableElement, ctx: ParseContext): Block {
           occupied[r + dr][c + dc] = true;
         }
       }
-      row.push({ inlines, colSpan, rowSpan, align, isHeader, width });
+      row.push({
+        inlines, colSpan, rowSpan, align, isHeader, width,
+        bg: bg || undefined,
+        fg: fg || undefined,
+        borders: Object.keys(borders).length ? borders : undefined,
+      });
       c += colSpan;
     }
     grid.push(row);

@@ -134,6 +134,12 @@ export function buildHtml(doc: ExportDoc, options: ExportOptions = {}): ExportRe
             const tag = ri === 0 || c.isHeader ? "th" : "td";
             const styles = [`text-align:${c.align ?? "center"}`];
             if (c.width && c.width > 0) styles.push(`width:${c.width}px`);
+            if (c.bg) styles.push(`background-color:${c.bg}`);
+            if (c.fg) styles.push(`color:${c.fg}`);
+            for (const side of ["top", "right", "bottom", "left"] as const) {
+              const bd = c.borders?.[side];
+              if (bd) styles.push(`border-${side}:${bd}`);
+            }
             return `<${tag}${span} style="${styles.join(";")}">${inlinesToHtml(c.inlines, doc)}</${tag}>`;
           }).join("");
           const rh = b.rowHeights?.[ri];

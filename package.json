@@ -15,10 +15,12 @@
     "tauri": "tauri",
     "tauri:dev": "tauri dev",
     "installer": "node scripts/inno.mjs",
+    "guide:pull": "node scripts/guide.mjs pull",
+    "guide:check": "node scripts/guide.mjs check",
     "verify:export": "python scripts/verify_export.py",
     "icon": "tauri icon",
     "icon:gen": "node scripts/gen-brand-icons.mjs",
-    "check": "tsc --noEmit && node scripts/verify-export.mjs && vitest run",
+    "check": "tsc --noEmit && node scripts/verify-export.mjs && node scripts/guide.mjs check && vitest run",
     "check:rust": "cd src-tauri && cargo test",
     "check:all": "npm run check && npm run check:rust",
     "test:unit": "vitest run"

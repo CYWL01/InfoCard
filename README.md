@@ -46,7 +46,7 @@
 | --- | --- | --- | --- |
 | `InfoCard_2.1.0_x64_setup_lite.exe` | 软件本体 + OCR 模型 + 推理运行时 | 约 1.1 GB | 发 GitHub Release，普通用户装 |
 | `InfoCard_2.1.0_x64_setup.exe` | 上一行全部 + 翻译 / 智能整理模型 | 约 2.6 GB | 本地留存或另找渠道分发 |
-| `InfoCard_2.1.0_x64_setup_minimal.exe` | 仅软件本体 + 使用说明（不含 OCR / 翻译模型与推理运行时） | 约 30～50 MB（实测为准） | 开发自用 / 已有模型的机器覆盖更新 / 极简安装；不传 GitHub Release |
+| `InfoCard_2.1.0_x64_setup_minimal.exe` | 仅软件本体 + 使用说明（不含 OCR / 翻译模型与推理运行时） | 约 30～50 MB（实测为准） | 已有模型的机器覆盖更新 / 极简安装；也发 GitHub Release |
 
 全程约 40～90 分钟，绝大部分时间在下载和首次编译（Rust 首编 5～15 分钟）。
 
@@ -334,7 +334,7 @@ C:\InfoCard\
 ### 第 9 步：构建并出包
 
 ```
-npm run check        # 类型检查 + 导出回归 + 单元测试（可选，但建议先跑）
+npm run check        # 类型检查 + 导出回归 + 说明书同步校验 + 单元测试（可选，但建议先跑）
 npm run installer    # 构建 + Inno 打包 + 自动复制一份到桌面
 ```
 
@@ -355,13 +355,14 @@ npm run installer    # 构建 + Inno 打包 + 自动复制一份到桌面
 
 - 完整版**超过 GitHub Release 单文件 2 GiB 上限**，只能本地留存或另找渠道分发。
 - 轻量版装完截图识别直接可用；翻译 / 智能整理在「设置 → 模型 → 下载与管理模型」按档位下载（或导入本地模型），也可把 `textai.zip` 解压到安装目录。**发版到 GitHub 用这个。**
-- 极简版装完只有本体；OCR 在「设置 → 模型 → 下载与管理模型 → OCR 模型」下载「默认版（含运行时）」（或安装轻量版/完整版）；翻译 / 智能整理在模型中心下载默认 2B 或其他档位。**极简版不发 GitHub Release**，定位是开发自用 / 已有模型的机器 / 只更新本体。
+- 极简版装完只有本体；OCR 在「设置 → 模型 → 下载与管理模型 → OCR 模型」下载「默认版（含运行时）」（或安装轻量版/完整版）；翻译 / 智能整理在模型中心下载默认 2B 或其他档位。**极简版也发 GitHub Release**（体积只有几十 MB，适合已有模型的机器覆盖更新 / 只更新本体）。
 
-Release 页（`v2.1.0`）只放三个资产，与上表一一对应：
+Release 页（`v2.1.0`）放四个资产，与上表一一对应：
 
 | 资产 | 是什么 | 体积 | 使用者怎么用 |
 | --- | --- | --- | --- |
 | `InfoCard_2.1.0_x64_setup_lite.exe` | 轻量版安装包（内置 OCR） | 约 1.1 GB | 普通用户直接装 |
+| `InfoCard_2.1.0_x64_setup_minimal.exe` | 极简版安装包（仅本体 + 使用说明） | 约 30～50 MB | 已有 `vlm\` / `textai\` 的机器覆盖更新，或只想换本体 |
 | `vlm.zip` | OCR 模型 + llama.cpp 运行时 | 约 1.4 GB | 从源码构建的人解压到 `src-tauri\resources\vlm\`；极简版 / 安装版用户解压到安装目录形成 `<安装目录>\vlm\`（或直接在模型中心下载默认 OCR 包） |
 | `textai.zip` | 翻译 / 智能整理模型（不压缩） | 约 1.45 GB | 同上，解压到 `src-tauri\resources\textai\`；安装版也可解压到 `<安装目录>\textai\`，或在模型中心直接下载默认 2B / 其他档位 |
 
@@ -381,11 +382,14 @@ Release 页（`v2.1.0`）只放三个资产，与上表一一对应：
 ```bash
 npm ci                          # 按 lock 装依赖（首次）
 npm run tauri:dev               # 开发模式，改前端热更新
-npm run check                   # tsc + 导出回归 + 前端单测（vitest，48 个用例）
+npm run check                   # tsc + 导出回归 + 说明书同步校验 + 前端单测（vitest，59 个用例）
 npm run check:rust              # Rust 后端单测
 npm run check:all               # 两者一起
 npm run test:unit               # 只跑前端单测
 npm run verify:export           # 只跑导出回归（Python 标准库）
+
+npm run guide:pull              # 从官网仓库生成 infocard-guide.html（说明书唯一来源）
+npm run guide:check             # 只校验说明书是否与官网版一致
 
 npm run build                   # 只构建前端产物（含 KaTeX CSS 生成 + 导出回归）
 npm run installer               # 构建 + 打包 + 复制到桌面
@@ -414,7 +418,7 @@ git --no-pager log --oneline -5  # 看当前版本
 ```
 .
 ├─ src/                     前端（React 18 + TypeScript + Vite 6）
-│  ├─ pages/                各窗口，按目录分：clipboard / stash / editor / infocard / shot / pin / settings，另有 ToastWindow
+│  ├─ pages/                各窗口，按目录分：clipboard / stash / editor / infocard / shot / pin / settings / mathkbd（公式键盘），另有 ToastWindow
 │  ├─ components/           通用组件（含 rich/ 富文本节点、annotation/ 标注）
 │  ├─ lib/                  API 封装（api.ts）、导出（export/ 下 docx/xlsx/pdf…）、结构化翻译（docTranslate.ts）、OCR 富文本
 │  ├─ store/                Zustand 状态（clipboard / window / theme / i18n …）
@@ -427,10 +431,10 @@ git --no-pager log --oneline -5  # 看当前版本
 │  ├─ capabilities/         Tauri 权限声明
 │  ├─ icons/                应用图标（由 src/assets/brand 生成）
 │  └─ tauri.conf.json       窗口、CSP、打包配置
-├─ public/                  静态资源：壁纸（wallpaper\preset-*.jpg）、植物纹样（plants\*.svg，跟随壁纸预设）、
-│                           手写公式模型（models\comer 下的 ONNX）、MathJax 单文件（mathjax\，内置不进打包图）、favicon
-├─ scripts/                 inno.mjs（打包）、gen-brand-icons、gen-katex-css、verify_export.py + verify-export.mjs（导出回归）、make-wizard-images.ps1（向导图）、fixtures/（回归素材）
-├─ installer/               infocard.iss + wizard-*.bmp 向导图
+├─ public/                  静态资源：手写公式模型（models\comer 下的 ONNX）、MathJax 单文件（mathjax\，内置不进打包图）、
+│                           favicon（内置预设壁纸与植物纹样已下线；背景只剩实色与用户导入图片，示例图编在 exe 里）
+├─ scripts/                 inno.mjs（打包）、guide.mjs（说明书同步）、gen-brand-icons、gen-katex-css、verify_export.py + verify-export.mjs（导出回归）、make-wizard-images.ps1（向导图）、fixtures/（回归素材）
+├─ installer/               infocard.iss + wizard-*.bmp 向导图 + guide-assets/（说明书自带的字体与图标）
 ├─ tools/                   环境自检（源码 + 单文件 exe + 编译脚本）
 ├─ patches/                 patch-package 补丁
 ├─ index.html               前端入口（Vite 根页面，同步加载 public\mathjax）
@@ -470,7 +474,8 @@ Node 下限同时写在 `package.json` 的 `engines` 里（`npm` 会在不满足
 1. **安装目录沿用旧版**：读注册表 `HKLM\...\Uninstall\InfoCard` 的 `InstallLocation` 原样装回去（一般 `C:\InfoCard`），全新机器落在系统盘根目录 `InfoCard`，不进 `Program Files`。
 2. **卸载彻底清理、不留残留**：卸载时一并删除程序目录、`data\` 本地数据（剪贴板历史、资料夹、卡片、设置、日志、WebView 缓存）、自定义数据目录、开机自启注册表项，以及旧版本遗留在 AppData / LocalAppData 的目录。
 3. **清理旧版残留**：旧 NSIS 的 `uninstall.exe`、旧说明书、已下线的 `ocr\` 目录。
-4. **说明书随包安装**，开始菜单有「使用说明」入口；程序内「设置 → 关于 → 使用说明」是同一份文件。
+4. **说明书随包安装**，开始菜单有「使用说明」入口；程序内「设置 → 关于 → 使用说明」是同一份文件。说明书依赖的字体（`assets\fonts\*.woff2`）与图标（`icon-infocard.svg`、`favicon.ico`）也一并装到程序目录，离线打开不丢样式。
+   - 正文**唯一来源是官网仓库**的 `infocard-guide.html`：只改官网那份，然后在项目里 `npm run guide:pull` 生成。脚本自动加两处随包补丁——把指向 `infocard.html` / `index.html` 的站内链接收回到 `#top`，并补回「打开即定位快捷键」脚本；`npm run check` 里带 `guide:check`，两边漂移会直接报错。
 5. 检测 WebView2，缺失时提示先装。
 6. **三种形态**：完整版 / 轻量版按上表带入对应模型；极简版只装 `infocard.exe` 与使用说明，装完弹窗提示怎么补 OCR / 翻译模型。覆盖安装不会删除已有的 `vlm\`、`textai\`、`data\`（所以极简版覆盖到已有模型的机器上可直接复用）；卸载仍按第 2 条彻底清理，包括 `vlm\`、`textai\`（即使模型是后来手动放入的）。
 

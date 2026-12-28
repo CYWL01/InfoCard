@@ -83,6 +83,11 @@ Source: "{#SrcRes}\textai\models\*.gguf"; DestDir: "{app}\textai\models"; Flags:
 Source: "{#SrcRes}\vlm\models\*.gguf"; DestDir: "{app}\vlm\models"; Flags: ignoreversion nocompression skipifsourcedoesntexist
 #endif
 Source: "..\infocard-guide.html"; DestDir: "{app}"; Flags: ignoreversion
+; 说明书自带资源：品牌字体与站点图标，放在 {app}\ 下就能被 infocard-guide.html 的相对路径找到
+; （guide-assets 里保持站点的目录层级：assets\fonts\*.woff2 与根目录的图标）
+Source: "guide-assets\assets\fonts\*.woff2"; DestDir: "{app}\assets\fonts"; Flags: ignoreversion
+Source: "guide-assets\icon-infocard.svg"; DestDir: "{app}"; Flags: ignoreversion
+Source: "guide-assets\favicon.ico"; DestDir: "{app}"; Flags: ignoreversion
 
 [InstallDelete]
 ; 旧版 NSIS 留下的：旧卸载器、旧说明书、已下线的 PP-OCRv5 资源
@@ -111,6 +116,10 @@ Filename: "{code:MakeDesktopLink}"; Parameters: "/c exit"; Description: "创建�
 [UninstallDelete]
 ; 程序文件与说明书
 Type: files; Name: "{app}\infocard-guide.html"
+; 说明书自带的字体与图标（只在安装目录内使用，卸载一并清掉）
+Type: filesandordirs; Name: "{app}\assets"
+Type: files; Name: "{app}\icon-infocard.svg"
+Type: files; Name: "{app}\favicon.ico"
 ; 运行时在安装目录内生成的数据 / 缓存 / 日志 / WebView 配置（不在安装清单里，需递归清掉）
 Type: filesandordirs; Name: "{app}\data"
 Type: filesandordirs; Name: "{app}\vlm"

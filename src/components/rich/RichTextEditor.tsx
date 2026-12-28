@@ -12,7 +12,8 @@ import OrderedList from "@tiptap/extension-ordered-list";
 import BulletList from "@tiptap/extension-bullet-list";
 import { Mathematics } from "@tiptap/extension-mathematics";
 import TiptapImage from "@tiptap/extension-image";
-import { CellSelection, cellAround } from "@tiptap/pm/tables";
+import { CellSelection, cellAround, selectedRect } from "@tiptap/pm/tables";
+import { TextSelection } from "@tiptap/pm/state";
 import { api, readEditorImage, saveEditorImage } from "../../lib/api";
 import { stripClipboardHeader, stripPlainHeader } from "../../lib/html";
 import "katex/dist/katex.min.css";
@@ -116,6 +117,25 @@ const WrapTable = Table.extend({
   },
 });
 
+/** 表格外侧快捷选择按钮的 SVG 符号：全表 / 行 / 列 */
+function TableSelectGlyph({ kind }: { kind: "all" | "row" | "col" }) {
+  const cells: [number, number][] =
+    kind === "all"
+      ? [[0, 0], [1, 0], [2, 0], [0, 1], [1, 1], [2, 1], [0, 2], [1, 2], [2, 2]]
+      : kind === "row"
+        ? [[0, 1], [1, 1], [2, 1]]
+        : [[1, 0], [1, 1], [1, 2]];
+  return (
+    <svg width={13} height={13} viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <rect x={1.5} y={1.5} width={13} height={13} rx={1.5} stroke="currentColor" strokeWidth={1.2} opacity={0.55} />
+      <path d="M5.83 1.5v13M10.17 1.5v13M1.5 5.83h13M1.5 10.17h13" stroke="currentColor" strokeWidth={0.7} opacity={0.35} />
+      {cells.map(([c, r]) => (
+        <rect key={`${c}-${r}`} x={2.2 + c * 4.33} y={2.2 + r * 4.33} width={3.6} height={3.6} rx={0.5} fill="currentColor" />
+      ))}
+    </svg>
+  );
+}
+
 /** 单元格底色：选中单元格设背景色（"无"= 清空），与边框颜色一起走同一套色板。 */
 const cellBgAttrs = {
   bg: {
@@ -162,11 +182,20 @@ function cellBorderStyle(attrs: CellBorderAttrs): Record<string, string> {
   }
   return out;
 }
+/** 单元格文字颜色：作用在单元格内全部文字，与底色/边框同构落库并导出 */
+const cellTextColorAttrs = {
+  fg: {
+    default: null as string | null,
+    parseHTML: (el: HTMLElement) => el.getAttribute("data-fg"),
+    renderHTML: () => ({}),
+  },
+};
+
 /** 用同一套属性扩展现有 cell/header 扩展，只在 HTML 标签上区分 td / th */
 function makeCellNode(Base: typeof TableCell, tag: "td" | "th") {
   return Base.extend({
     addAttributes() {
-      return { ...this.parent?.(), ...cellBgAttrs, ...cellBorderAttrs };
+      return { ...this.parent?.(), ...cellBgAttrs, ...cellBorderAttrs, ...cellTextColorAttrs };
     },
     renderHTML({ node, HTMLAttributes }) {
       const attrs = node.attrs as Record<string, string | null>;
@@ -178,8 +207,10 @@ function makeCellNode(Base: typeof TableCell, tag: "td" | "th") {
       });
       const styles: string[] = [];
       if (attrs.bg) styles.push(`background-color:${attrs.bg}`);
+      if (attrs.fg) styles.push(`color:${attrs.fg}`);
       if (border.style) styles.push(border.style);
       const merged: Record<string, unknown> = { ...HTMLAttributes, ...border };
+      if (attrs.fg) merged["data-fg"] = attrs.fg;
       if (styles.length) merged.style = styles.join(";");
       else delete merged.style;
       return [tag, merged, 0];
@@ -189,6 +220,20 @@ function makeCellNode(Base: typeof TableCell, tag: "td" | "th") {
 
 const FillTableCell = makeCellNode(TableCell, "td");
 const FillTableHeader = makeCellNode(TableHeader, "th");
+
+/** 全选整张表时返回 {rows:true, cols:true}，用于统一调整行高与列宽 */
+function wholeTableScope(editor: Editor | null): { rows: boolean; cols: boolean } | null {
+  if (!editor || !(editor.state.selection instanceof CellSelection)) return null;
+  try {
+    const rect = selectedRect(editor.state);
+    return {
+      rows: rect.top === 0 && rect.bottom === rect.map.height,
+      cols: rect.left === 0 && rect.right === rect.map.width,
+    };
+  } catch {
+    return null;
+  }
+}
 /** 当前光标所在 tableRow 设置行高（px；0/null 表示自动） */
 export function setCurrentRowHeight(editor: Editor | null, value: number | null): boolean {
   if (!editor) return false;
@@ -365,8 +410,14 @@ export type RichEditorProps = {
  */
 type EdgeHint = {
   kind: "row" | "col";
-  /** 作为插入锚点的单元格（插入行时用它定位是哪一排） */
-  cell: HTMLElement;
+  /**
+   * 插入锚点单元格在 ProseMirror 文档里的起点位置（不是 DOM 引用）。
+   * 悬停时仅修改光标样式就可能触发 ProseMirror 重建单元格 DOM，保存 HTMLElement
+   * 会在点击「＋」时拿到已脱离文档的旧节点（rect 为 0、posAtDOM=-1）。
+   */
+  cellPos: number;
+  /** 相对锚点单元格的插入方向：before / after —— 两个「＋」都插在同一条边界上 */
+  place: "before" | "after";
   buttons: { side: "before" | "after"; left: number; top: number; title: string }[];
 };
 
@@ -378,12 +429,61 @@ type MenuState = {  /** 视口坐标（portal 到 body 后以窗口为基准） 
   pos: number | null;
   inTable: boolean;
   cellTag: string;
+  /** 右键点在当前 CellSelection 内：结构命令直接按整个选区执行，不塌缩成单格 */
+  keepSelection: boolean;
 } | null;
 
-/** 取右键命中单元格在 ProseMirror 文档中的起点位置 */
+/** 把文档里的任意位置收敛成「单元格起点位置」（cellAround 返回的 $cell.pos） */
+function cellPosAtDocPos(editor: Editor, pos: number): number | null {
+  try {
+    const $pos = editor.state.doc.resolve(Math.max(0, Math.min(pos, editor.state.doc.content.size)));
+    const $cell = cellAround($pos);
+    return $cell ? $cell.pos : null;
+  } catch {
+    return null;
+  }
+}
+
+/** 把光标/选区稳定放进某个单元格（cellPos 为单元格节点起点），不依赖 posAtDOM */
+function focusCellPos(editor: Editor, cellPos: number): boolean {
+  try {
+    const doc = editor.state.doc;
+    const inside = Math.max(0, Math.min(cellPos + 1, doc.content.size));
+    const sel = TextSelection.near(doc.resolve(inside), 1);
+    editor.view.dispatch(editor.state.tr.setSelection(sel));
+    editor.view.focus();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * 取 DOM 单元格对应的 ProseMirror 单元格起点位置。
+ * 优先用视口坐标 posAtCoords（中心点 → 角落 → 底角），不再依赖 posAtDOM(cell, 0)：
+ * 后者在空单元格 / 嵌套结构 / 合并单元格上容易返回边界位置或 -1，导致加号点错行列。
+ */
 function cellPosFromDom(editor: Editor, el: HTMLElement): number | null {
   try {
-    return editor.view.posAtDOM(el, 0);
+    const r = el.getBoundingClientRect();
+    const probes: [number, number][] = [
+      [r.left + r.width / 2, r.top + r.height / 2],
+      [r.left + Math.min(6, r.width / 4), r.top + Math.min(6, r.height / 4)],
+      [r.right - Math.min(6, r.width / 4), r.bottom - Math.min(6, r.height / 4)],
+    ];
+    for (const [left, top] of probes) {
+      const at = editor.view.posAtCoords({ left, top });
+      if (!at) continue;
+      const pos = cellPosAtDocPos(editor, at.pos);
+      if (pos != null) return pos;
+      if (at.inside >= 0) {
+        const inner = cellPosAtDocPos(editor, at.inside);
+        if (inner != null) return inner;
+      }
+    }
+    // 最后兜底：DOM 位置也统一收敛到 cellAround
+    const domPos = editor.view.posAtDOM(el, 0);
+    return cellPosAtDocPos(editor, domPos);
   } catch {
     return null;
   }
@@ -531,13 +631,22 @@ export default function RichTextEditor({
       // 菜单 portal 到 window body，用视口坐标定位；靠近底部时向上翻转，避免被状态栏截断。
       const MENU_H = inTable ? 400 : 60;
       const flipUp = ev.clientY + MENU_H > window.innerHeight - 8;
+      const pos = cell ? cellPosFromDom(editor, cell) : null;
+      let keepSelection = false;
+      const sel = editor.state.selection;
+      if (cell && pos != null && sel instanceof CellSelection) {
+        sel.forEachCell((node, cellPos) => {
+          if (pos >= cellPos && pos < cellPos + node.nodeSize) keepSelection = true;
+        });
+      }
       setMenu({
         vx: ev.clientX,
         vy: flipUp ? ev.clientY - MENU_H + 8 : ev.clientY,
         flipUp,
-        pos: cell ? cellPosFromDom(editor, cell) : null,
+        pos,
         inTable,
         cellTag: cell?.tagName.toLowerCase() ?? "",
+        keepSelection,
       });
     },
     [editor, editable, tableMenu]
@@ -560,31 +669,38 @@ export default function RichTextEditor({
     };
   }, [menu]);
 
-  /** 先把选区放到右键命中的单元格，再执行命令 */
-  const focusCell = useCallback(() => {
-    if (!editor || menu?.pos == null) return false;
-    try {
-      editor.commands.setTextSelection(menu.pos);
-      return true;
-    } catch {
-      return false;
-    }
-  }, [editor, menu]);
+  /** 先把选区放到右键命中的单元格；若右键点在已有 CellSelection 内则保留整个选区 */
+  const focusCell = useCallback(
+    (keepSelection: boolean) => {
+      if (!editor) return false;
+      if (keepSelection && editor.state.selection instanceof CellSelection) return true;
+      if (menu?.pos == null) return false;
+      try {
+        // menu.pos 是单元格节点起点；把选区稳定放进该单元格文字位置
+        return focusCellPos(editor, menu.pos);
+      } catch {
+        return false;
+      }
+    },
+    [editor, menu],
+  );
 
   const runTable = useCallback(
     (fn: (e: Editor) => void) => {
-      if (!editor || !focusCell()) return;
+      if (!editor) return;
+      const keep = !!menu?.keepSelection && editor.state.selection instanceof CellSelection;
+      if (!focusCell(keep)) return;
       fn(editor);
       setMenu(null);
     },
-    [editor, focusCell]
+    [editor, menu, focusCell]
   );
 
   const selectCells = useCallback(
     (kind: "col" | "row" | "table") => {
       if (!editor || menu?.pos == null) return;
       try {
-        const $pos = editor.state.doc.resolve(menu.pos);
+        const $pos = editor.state.doc.resolve(Math.min(menu.pos + 1, editor.state.doc.content.size));
         const cell = cellAround($pos);
         if (!cell) return;
         const sel =
@@ -605,7 +721,7 @@ export default function RichTextEditor({
   const copyCells = useCallback(    (kind: "col" | "row") => {
       if (!editor || menu?.pos == null) return;
       try {
-        const $pos = editor.state.doc.resolve(menu.pos);
+        const $pos = editor.state.doc.resolve(Math.min(menu.pos + 1, editor.state.doc.content.size));
         const cell = cellAround($pos);
         if (!cell) return;
         const sel = kind === "col" ? CellSelection.colSelection(cell) : CellSelection.rowSelection(cell);
@@ -626,18 +742,159 @@ export default function RichTextEditor({
   const edgeRef = useRef<EdgeHint | null>(null);
   edgeRef.current = edge;
   const edgeRaf = useRef(0);
-  /** 光标反馈直接写在鼠标下的元素上（内联样式），不吃任何 CSS 优先级 */
-  const cursorElRef = useRef<HTMLElement | null>(null);
-  const setHoverCursor = useCallback((el: HTMLElement | null, kind: "col" | "row" | null) => {
-    const prev = cursorElRef.current;
-    if (prev && prev !== el) prev.style.cursor = "";
-    if (!el || !kind) {
-      if (el) el.style.cursor = "";
-      cursorElRef.current = null;
+  /** 拖拽行高/列宽期间锁住加号：绝不在拖尺寸时误插入行列 */
+  const dragLockRef = useRef(false);
+  const edgeHideTimer = useRef<number | null>(null);
+  const cancelEdgeHide = useCallback(() => {
+    if (edgeHideTimer.current != null) {
+      window.clearTimeout(edgeHideTimer.current);
+      edgeHideTimer.current = null;
+    }
+  }, []);
+  const scheduleEdgeHide = useCallback(() => {
+    cancelEdgeHide();
+    edgeHideTimer.current = window.setTimeout(() => {
+      edgeHideTimer.current = null;
+      setEdge(null);
+    }, 180);
+  }, [cancelEdgeHide]);
+  useEffect(() => cancelEdgeHide, [cancelEdgeHide]);
+  /** 表格快捷选择条：全表按钮固定在左上角外侧，选行/选列跟随当前行/列定位 */
+  type SelectBar = {
+    allLeft: number; allTop: number;
+    rowLeft: number; rowTop: number; rowPos: number | null;
+    colLeft: number; colTop: number; colPos: number | null;
+    firstPos: number | null; lastPos: number | null;
+  };
+  const [selectBar, setSelectBar] = useState<SelectBar | null>(null);
+  const selectBarRef = useRef<SelectBar | null>(null);
+  selectBarRef.current = selectBar;
+  /** 选择按钮位于表格外侧：离开表格/经过加号时延时收起，给鼠标留出移动路径 */
+  const selectBarHideTimer = useRef<number | null>(null);
+  const cancelSelectBarHide = useCallback(() => {
+    if (selectBarHideTimer.current != null) {
+      window.clearTimeout(selectBarHideTimer.current);
+      selectBarHideTimer.current = null;
+    }
+  }, []);
+  const scheduleSelectBarHide = useCallback(() => {
+    cancelSelectBarHide();
+    selectBarHideTimer.current = window.setTimeout(() => {
+      selectBarHideTimer.current = null;
+      setSelectBar(null);
+    }, 260);
+  }, [cancelSelectBarHide]);
+  useEffect(() => cancelSelectBarHide, [cancelSelectBarHide]);
+
+  const updateSelectBar = useCallback((ev: React.MouseEvent<HTMLDivElement>) => {
+    if (!editor || !editable) return;
+    const host = hostRef.current;
+    const t = ev.target as HTMLElement;
+    // 鼠标进入选择按钮时保持不动；进入加号或正在显示加号时让位给加号
+    if (t.closest?.(".rich-table-select-btn")) {
+      cancelSelectBarHide();
       return;
     }
-    el.style.cursor = kind === "col" ? "col-resize" : "row-resize";
-    cursorElRef.current = el;
+    if (t.closest?.(".rich-table-edge-btn")) {
+      scheduleSelectBarHide();
+      return;
+    }
+    const table = t.closest("table") as HTMLElement | null;
+    if (!host || !table || !host.contains(table)) {
+      scheduleSelectBarHide();
+      return;
+    }
+    // 与加号互斥：贴近行/列边界（±10px）时让位给加号，单元格中部才显示选择按钮
+    const edgeRows = Array.from(table.querySelectorAll("tr")) as HTMLElement[];
+    const nearRowEdge = edgeRows.some((r) => {
+      const rr = r.getBoundingClientRect();
+      return Math.abs(ev.clientY - rr.top) <= 10 || Math.abs(ev.clientY - rr.bottom) <= 10;
+    });
+    const rowUnder = edgeRows.find((r) => {
+      const rr = r.getBoundingClientRect();
+      return ev.clientY >= rr.top && ev.clientY <= rr.bottom;
+    }) ?? edgeRows[0];
+    const nearColEdge = rowUnder
+      ? Array.from(rowUnder.querySelectorAll("th,td")).some((c) => {
+          const cr = c.getBoundingClientRect();
+          return Math.abs(ev.clientX - cr.left) <= 10 || Math.abs(ev.clientX - cr.right) <= 10;
+        })
+      : false;
+    if (nearRowEdge || nearColEdge) {
+      scheduleSelectBarHide();
+      return;
+    }
+    // 已回到单元格中部：主动收掉可能残留的加号，立即恢复选择按钮
+    cancelEdgeHide();
+    if (edgeRef.current) setEdge(null);
+    cancelSelectBarHide();
+    const tr = table.getBoundingClientRect();
+    const cells = Array.from(table.querySelectorAll("th,td")) as HTMLElement[];
+    const cell = t.closest("th,td") as HTMLElement | null;
+    let rowPos: number | null = null;
+    let rowTop = tr.top;
+    let colLeft = tr.left;
+    if (cell) {
+      rowPos = cellPosFromDom(editor, cell);
+      rowTop = (cell.closest("tr") ?? cell).getBoundingClientRect().top;
+      colLeft = cell.getBoundingClientRect().left;
+    }
+    const allLeft = Math.max(4, tr.left - 28);
+    const allTop = Math.max(4, tr.top - 28);
+    const rowLeft = Math.max(4, tr.left - 28);
+    let rowTopFinal = Math.max(4, rowTop + 1);
+    let colLeftFinal = Math.max(4, colLeft + 1);
+    const colTop = Math.max(4, tr.top - 28);
+    // 贴近视口顶/左边缘被 clamp 后，保证全表 / 行 / 列按钮仍保持至少 26px 间距，绝不重叠
+    if (Math.abs(rowLeft - allLeft) < 24 && Math.abs(rowTopFinal - allTop) < 26) {
+      rowTopFinal = allTop + 26;
+    }
+    if (Math.abs(colTop - allTop) < 24 && Math.abs(colLeftFinal - allLeft) < 26) {
+      colLeftFinal = allLeft + 26;
+    }
+    const next: SelectBar = {
+      allLeft,
+      allTop,
+      rowLeft,
+      rowTop: rowTopFinal,
+      rowPos,
+      colLeft: colLeftFinal,
+      colTop,
+      colPos: rowPos,
+      firstPos: cells.length ? cellPosFromDom(editor, cells[0]) : null,
+      lastPos: cells.length ? cellPosFromDom(editor, cells[cells.length - 1]) : null,
+    };
+    if (JSON.stringify(selectBarRef.current) !== JSON.stringify(next)) setSelectBar(next);
+  }, [editor, editable, cancelSelectBarHide, scheduleSelectBarHide]);
+
+  const applyTableSelect = useCallback((kind: "all" | "row" | "col") => {
+    if (!editor) return;
+    const bar = selectBarRef.current;
+    if (!bar) return;
+    const doc = editor.state.doc;
+    // CellSelection 要求 $anchorCell 指向单元格节点本身（pointsAtCell），不能 +1 进到单元格内部
+    const resolveCell = (pos: number | null) =>
+      pos == null ? null : doc.resolve(Math.min(pos, doc.content.size));
+    let sel: CellSelection | null = null;
+    if (kind === "all") {
+      const a = resolveCell(bar.firstPos);
+      const b = resolveCell(bar.lastPos);
+      if (a && b) sel = new CellSelection(a, b);
+    } else {
+      const $cell = resolveCell(kind === "row" ? bar.rowPos : bar.colPos);
+      if ($cell) sel = kind === "row" ? CellSelection.rowSelection($cell) : CellSelection.colSelection($cell);
+    }
+    if (!sel) return;
+    editor.view.dispatch(editor.state.tr.setSelection(sel));
+    editor.view.focus();
+  }, [editor]);
+
+  /** 光标反馈写在宿主 data 属性上（CSS 生效），绝不改 ProseMirror 管理的单元格内联样式 */
+  const setHoverCursor = useCallback((kind: "col" | "row" | null) => {
+    const host = hostRef.current;
+    if (!host) return;
+    if (kind) host.dataset.edgeCursor = kind;
+    else delete host.dataset.edgeCursor;
   }, []);
   /** 正在拖行高的目标（就地监听，不再用 ref 中转） */
   /**
@@ -655,19 +912,32 @@ export default function RichTextEditor({
     widths: number[];
     /** 表格自带的 <colgroup><col>：固定布局下真正决定列宽的是它们 */
     colEls: HTMLElement[];
+    /** 全选整表：所有列统一跟随同一个宽度 */
+    uniform: boolean;
   } | null>(null);
+  const releaseDragLock = useCallback(() => {
+    window.setTimeout(() => { dragLockRef.current = false; }, 120);
+  }, []);
 
-  const applyEdge = useCallback((side: "before" | "after") => {
+  const applyEdge = useCallback((_side: "before" | "after") => {
     const hint = edgeRef.current;
-    if (!editor || !hint) return;
+    if (!editor || !hint || dragLockRef.current) return;
     try {
-      const pos = editor.view.posAtDOM(hint.cell, 0);
-      const chain = editor.chain().focus().setTextSelection(pos);
-      if (hint.kind === "row") {
-        if (side === "before") chain.addRowBefore().run();
-        else chain.addRowAfter().run();
-      } else if (side === "before") chain.addColumnBefore().run();
-      else chain.addColumnAfter().run();
+      // 不依赖 DOM 引用（悬停改光标会让 ProseMirror 重建单元格 DOM）：
+      // 悬停时已解析出单元格在文档里的真实起点，这里直接使用。
+      const cellPos = hint.cellPos;
+      if (!Number.isFinite(cellPos)) throw new Error("cell pos not found");
+      // 把光标稳定放进锚点单元格，再按边界插行/列
+      if (!focusCellPos(editor, cellPos)) throw new Error("focus cell failed");
+      const ok =
+        hint.kind === "row"
+          ? hint.place === "before"
+            ? editor.chain().focus().addRowBefore().run()
+            : editor.chain().focus().addRowAfter().run()
+          : hint.place === "before"
+            ? editor.chain().focus().addColumnBefore().run()
+            : editor.chain().focus().addColumnAfter().run();
+      if (!ok) void api.logLine(`[rich-editor] edge insert refused kind=${hint.kind} place=${hint.place}`);
     } catch (e) {
       void api.logLine(`[rich-editor] edge insert fail: ${e}`);
     }
@@ -677,27 +947,37 @@ export default function RichTextEditor({
   const trackEdge = useCallback((ev: React.MouseEvent<HTMLDivElement>) => {
     const host = hostRef.current;
     if (!host || !editor || !editable) return;
-    if (document.body.classList.contains("rich-row-resizing")) return;   // 正在拖行高，不弹「＋」
+    if (dragLockRef.current || document.body.classList.contains("rich-row-resizing") || document.body.classList.contains("rich-col-resizing")) {
+      setHoverCursor(null);
+      if (edgeRef.current) setEdge(null);
+      return;
+    }
     if (edgeRaf.current) return;
     edgeRaf.current = requestAnimationFrame(() => { edgeRaf.current = 0; });
     const target = ev.target as HTMLElement;
     // 手指停在「＋」上时保持不动，点下去才生效
-    if (target.closest(".rich-table-edge-btn")) return;
+    if (target.closest(".rich-table-edge-btn")) {
+      cancelEdgeHide();
+      return;
+    }
+    // 鼠标在选择按钮上时不弹加号，两套浮层互斥
+    if (target.closest(".rich-table-select-btn")) {
+      scheduleEdgeHide();
+      return;
+    }
     const table = target.closest("table") as HTMLElement | null;
     if (!table || !host.contains(table)) {
-      setHoverCursor(null, null);
-      if (edgeRef.current) setEdge(null);
+      setHoverCursor(null);
+      if (edgeRef.current) scheduleEdgeHide();
       return;
     }
     const hostRect = host.getBoundingClientRect();
-    const tableRect = table.getBoundingClientRect();
     const rows = Array.from(table.querySelectorAll("tr")) as HTMLElement[];
     if (!rows.length) return;
-    const THRESH = 8;
+    const THRESH = 10;
     const BTN = 18;
-    /* 两个「＋」离线的距离：留出比 THRESH 更宽的空档，
-       这样鼠标压在线上时不会被按钮接走事件 —— 列宽拖拽和 resize 光标都要在线上生效 */
-    const GAP = 10;
+    /* 两个「＋」离线的距离：宽于拖拽容差（6px），按住线拖动尺寸时不会被按钮接走事件 */
+    const GAP = 14;
 
     // 竖线（插入列）：看光标所在那一排单元格的左右边界；两个「＋」左右分列，贴着鼠标所在高度
     const rowUnder = rows.find((r) => {
@@ -708,35 +988,53 @@ export default function RichTextEditor({
     let best: { dist: number; hint: EdgeHint } | null = null;
     const clampX = (n: number) => Math.max(2, Math.min(n, hostRect.width - BTN - 2));
     const clampY = (n: number) => Math.max(2, Math.min(n, hostRect.height - BTN - 2));
-    const colHint = (cell: HTMLElement, lineX: number): EdgeHint => ({
-      kind: "col",
-      cell,
-      buttons: [
-        { side: "before", left: clampX(lineX - hostRect.left - BTN - GAP), top: clampY(ev.clientY - hostRect.top - BTN / 2), title: "在左侧插入一列" },
-        { side: "after", left: clampX(lineX - hostRect.left + GAP), top: clampY(ev.clientY - hostRect.top - BTN / 2), title: "在右侧插入一列" },
-      ],
-    });
-    for (const cell of cells) {
+    const colHint = (cell: HTMLElement, lineX: number, place: "before" | "after"): EdgeHint | null => {
+      // 悬停当下就解析单元格文档位置，不能留 DOM 引用到点击时再用（会被重建）
+      const cellPos = cellPosFromDom(editor, cell);
+      if (cellPos == null) return null;
+      return {
+        kind: "col",
+        cellPos,
+        place,
+        buttons: [
+          { side: "before", left: clampX(lineX - hostRect.left - BTN - GAP), top: clampY(ev.clientY - hostRect.top - BTN / 2), title: "在此处插入一列" },
+          { side: "after", left: clampX(lineX - hostRect.left + GAP), top: clampY(ev.clientY - hostRect.top - BTN / 2), title: "在此处插入一列" },
+        ],
+      };
+    };
+    for (let i = 0; i < cells.length; i++) {
+      const cell = cells[i];
       const cr = cell.getBoundingClientRect();
+      // 每条竖线左侧的格子就是这条边界的「after 锚点 / 下一格 before」，
+      // 统一用 boundary 右侧格子的 before（左外框）或左侧格子的 after：
       const d = Math.abs(ev.clientX - cr.left);
-      if (d <= THRESH && (!best || d < best.dist)) best = { dist: d, hint: colHint(cell, cr.left) };
+      if (d <= THRESH && (!best || d < best.dist)) {
+        const hint = colHint(cell, cr.left, "before");
+        if (hint) best = { dist: d, hint };
+      }
     }
     const lastCell = cells[cells.length - 1];
     if (lastCell) {
       const cr = lastCell.getBoundingClientRect();
       const d = Math.abs(ev.clientX - cr.right);
-      if (d <= THRESH && (!best || d < best.dist)) best = { dist: d, hint: colHint(lastCell, cr.right) };
+      if (d <= THRESH && (!best || d < best.dist)) {
+        const hint = colHint(lastCell, cr.right, "after");
+        if (hint) best = { dist: d, hint };
+      }
     }
 
-    // 横线（插入行）：看每一排的上边界，最后一排下边界也算一条；两个「＋」上下分列，落在表格左侧
+    // 横线（插入行）：每一排的上边界 + 最后一排下边界；anchor 一律取该边界下方那一排的首格，
+    // before = 插到该排上方（即边界本身），最后一排下边界用 after。
     for (let i = 0; i < rows.length; i++) {
       const rr = rows[i].getBoundingClientRect();
       const firstCell = rows[i].querySelector("th,td") as HTMLElement | null;
       if (!firstCell) continue;
-      const lines: number[] = [rr.top];
-      if (i === rows.length - 1) lines.push(rr.bottom);
-      for (const y of lines) {
-        const d = Math.abs(ev.clientY - y);
+      const firstPos = cellPosFromDom(editor, firstCell);
+      if (firstPos == null) continue;
+      const lines: { y: number; place: "before" | "after" }[] = [{ y: rr.top, place: "before" }];
+      if (i === rows.length - 1) lines.push({ y: rr.bottom, place: "after" });
+      for (const line of lines) {
+        const d = Math.abs(ev.clientY - line.y);
         if (d > THRESH || (best && d >= best.dist)) continue;
         // 两个「＋」上下分列，且贴着鼠标所在横向位置（不再固定挂在表格左边框）
         const left = clampX(ev.clientX - hostRect.left - BTN / 2);
@@ -744,10 +1042,11 @@ export default function RichTextEditor({
           dist: d,
           hint: {
             kind: "row",
-            cell: firstCell,
+            cellPos: firstPos,
+            place: line.place,
             buttons: [
-              { side: "before", left, top: clampY(y - hostRect.top - BTN - GAP), title: "在上方插入一行" },
-              { side: "after", left, top: clampY(y - hostRect.top + GAP), title: "在下方插入一行" },
+              { side: "before", left, top: clampY(line.y - hostRect.top - BTN - GAP), title: "在此处插入一行" },
+              { side: "after", left, top: clampY(line.y - hostRect.top + GAP), title: "在此处插入一行" },
             ],
           },
         };
@@ -756,9 +1055,14 @@ export default function RichTextEditor({
     const next = best ? best.hint : null;
     const prev = edgeRef.current;
     // 光标反馈跟着命中结果走：竖线→左右箭头，横线→上下箭头，离开线立刻恢复
-    setHoverCursor(next ? (ev.target as HTMLElement) : null, next ? next.kind : null);
-    if (!next) { if (prev) setEdge(null); return; }
-    if (prev && prev.kind === next.kind && prev.cell === next.cell) {
+    setHoverCursor(next ? next.kind : null);
+    if (!next) {
+      if (prev) scheduleEdgeHide();
+      return;
+    }
+    cancelEdgeHide();
+    scheduleSelectBarHide();
+    if (prev && prev.kind === next.kind && prev.cellPos === next.cellPos && prev.place === next.place) {
       const same = prev.buttons.every((b, i) => {
         const n = next.buttons[i];
         return n && n.side === b.side && Math.abs(b.left - n.left) < 1 && Math.abs(b.top - n.top) < 1;
@@ -766,20 +1070,20 @@ export default function RichTextEditor({
       if (same) return;
     }
     setEdge(next);
-  }, [editor, editable, setHoverCursor]);
+  }, [editor, editable, setHoverCursor, cancelEdgeHide, scheduleEdgeHide]);
 
   useEffect(() => {
     const host = hostRef.current;
     if (!host) return;
     // 滚动/窗口尺寸变化后坐标失效，直接收掉
-    const hide = () => setEdge(null);
+    const hide = () => { cancelEdgeHide(); setHoverCursor(null); setEdge(null); scheduleSelectBarHide(); };
     host.addEventListener("scroll", hide, true);
     window.addEventListener("resize", hide);
     return () => {
       host.removeEventListener("scroll", hide, true);
       window.removeEventListener("resize", hide);
     };
-  }, []);
+  }, [cancelEdgeHide, setHoverCursor, scheduleSelectBarHide]);
 
   useEffect(() => {
     const host = hostRef.current;
@@ -853,14 +1157,26 @@ export default function RichTextEditor({
       const drag = colDragRef.current;
       if (!drag) return;
       const next = Math.max(42, Math.round(drag.startW + (ev.clientX - drag.startX)));
-      drag.widths[drag.col] = next;
-      // 固定布局下以 <col> 为准，只改被抓的那一列；没有 colgroup 才退回单元格内联宽度
-      if (drag.colEls.length === drag.widths.length) {
-        drag.colEls[drag.col].style.width = `${next}px`;
+      if (drag.uniform) {
+        drag.widths.fill(next);
+        if (drag.colEls.length === drag.widths.length) {
+          drag.colEls.forEach((c) => { c.style.width = `${next}px`; });
+        } else {
+          drag.cols.forEach((col) => col.forEach((cell) => {
+            cell.style.width = `${next}px`;
+            cell.style.minWidth = `${next}px`;
+          }));
+        }
       } else {
-        for (const cell of drag.cols[drag.col] ?? []) {
-          cell.style.width = `${next}px`;
-          cell.style.minWidth = `${next}px`;
+        drag.widths[drag.col] = next;
+        // 固定布局下以 <col> 为准，只改被抓的那一列；没有 colgroup 才退回单元格内联宽度
+        if (drag.colEls.length === drag.widths.length) {
+          drag.colEls[drag.col].style.width = `${next}px`;
+        } else {
+          for (const cell of drag.cols[drag.col] ?? []) {
+            cell.style.width = `${next}px`;
+            cell.style.minWidth = `${next}px`;
+          }
         }
       }
       drag.table.style.width = `${drag.widths.reduce((a, b) => a + b, 0)}px`;
@@ -870,6 +1186,7 @@ export default function RichTextEditor({
       const drag = colDragRef.current;
       colDragRef.current = null;
       document.body.classList.remove("rich-col-resizing");
+      releaseDragLock();
       if (!drag) return;
       const { table, widths, colEls } = drag;
       // 拖拽期的临时内联宽度清掉，最终宽度交给 colwidth 属性（.is-col-sized 用它排版）
@@ -890,59 +1207,59 @@ export default function RichTextEditor({
       window.removeEventListener("mousemove", onMove);
       window.removeEventListener("mouseup", onUp);
     };
-  }, [editor, editable, commitColWidths]);
+  }, [editor, editable, commitColWidths, releaseDragLock]);
 
-  /* ---------- 行高落库：把拖出来的高度写进 tableRow 的 height 属性 ---------- */
-  const commitRowHeight = useCallback(
-    (tr: HTMLElement, height: number) => {
-      if (!editor) return;
-      try {
-        const view = editor.view;
-        /* posAtDOM(tr, 0) 对 <tr> 经常返回 -1（ProseMirror 只登记单元格，不登记行），
-           所以先用行内第一格定位，再退回按坐标命中。 */
-        let pos = -1;
-        const firstCell = tr.querySelector("th,td");
-        try {
-          pos = view.posAtDOM((firstCell ?? tr) as Node, 0);
-        } catch {
-          pos = -1;
+  /* ---------- 行高落库：走 ProseMirror 事务写 tableRow.height ----------
+     不写 DOM style 做预览：ProseMirror 的 DOMObserver 会把未受管理的 style 清掉，
+     直接 dispatch 才能所见即所得，并与导出链路的 data-row-height 实时一致。 */
+  const resolveRowPositions = useCallback((trs: HTMLElement[]): number[] => {
+    if (!editor) return [];
+    const view = editor.view;
+    const out: number[] = [];
+    for (const rowEl of trs) {
+      const firstCell = rowEl.querySelector("th,td") as HTMLElement | null;
+      const pos = firstCell ? cellPosFromDom(editor, firstCell) : null;
+      if (pos == null) continue;
+      const $pos = view.state.doc.resolve(Math.min(pos + 1, view.state.doc.content.size));
+      for (let depth = $pos.depth; depth > 0; depth--) {
+        if ($pos.node(depth).type.name === "tableRow") {
+          out.push($pos.before(depth));
+          break;
         }
-        if (pos < 0) {
-          const r = tr.getBoundingClientRect();
-          const hit = view.posAtCoords({ left: r.left + 8, top: r.top + Math.min(10, r.height / 2) });
-          pos = hit ? hit.pos : -1;
-        }
-        if (pos < 0) return;
-        const $pos = view.state.doc.resolve(pos);
-        for (let depth = $pos.depth; depth > 0; depth--) {
-          const node = $pos.node(depth);
-          if (node.type.name === "tableRow") {
-            view.dispatch(
-              view.state.tr.setNodeMarkup($pos.before(depth), undefined, { ...node.attrs, height })
-            );
-            return;
-          }
-        }
-      } catch (e) {
-        void api.logLine(`[rich-editor] row height fail: ${String(e)}`);
       }
-    },
-    [editor]
-  );
+    }
+    return out;
+  }, [editor]);
+
+  const setRowHeights = useCallback((positions: number[], height: number) => {
+    if (!editor || !positions.length) return;
+    try {
+      const view = editor.view;
+      const pmTr = view.state.tr;
+      for (const pos of positions) {
+        const node = pmTr.doc.nodeAt(pos);
+        if (!node) continue;
+        pmTr.setNodeMarkup(pos, undefined, { ...node.attrs, height });
+      }
+      if (pmTr.docChanged) view.dispatch(pmTr);
+    } catch (e) {
+      void api.logLine(`[rich-editor] row height fail: ${String(e)}`);
+    }
+  }, [editor]);
 
   const startRowDrag = (ev: React.MouseEvent<HTMLDivElement>) => {
     if (!editable || ev.button !== 0) return;
     const host = hostRef.current;
     const target = ev.target as HTMLElement;
     if (!host) return;
-    /* 「＋」按钮正好压在横线/竖线上，之前这里直接 return，等于横线被按钮挡住抓不到，
-       行高永远拖不动（用户批注）。现在先按「离行线多近」判定：压在按钮上时把容差放大，
-       抓到行线就拖行高；没抓到行线才把事件让回按钮，保证插入行/列的点击照旧。 */
-    const onEdgeBtn = !!target.closest(".rich-table-edge-btn");
+    /* 加号按钮点击优先：拖拽捕获绝不抢它的 mousedown/click（否则点「＋」会先被当成拖行高）。
+       横线/竖线拖拽只在真正按在线附近且不在按钮上时启动。 */
+    if (target.closest(".rich-table-edge-btn")) return;
     const table = target.closest("table") as HTMLElement | null;
     if (!table || !host.contains(table)) return;
     const rows = Array.from(table.querySelectorAll("tr")) as HTMLElement[];
-    const TOL = onEdgeBtn ? 12 : 4;
+    const TOL = 6;
+    const scope = wholeTableScope(editor);
     let picked: { tr: HTMLElement; y: number; dist: number } | null = null;
     for (const tr of rows) {
       const r = tr.getBoundingClientRect();
@@ -950,8 +1267,6 @@ export default function RichTextEditor({
       if (d <= TOL && (!picked || d < picked.dist)) picked = { tr, y: ev.clientY, dist: d };
     }
     if (!picked) {
-      /* 压在「＋」上又没抓到行线：把事件让回按钮（插入行/列的点击不受影响）。 */
-      if (onEdgeBtn) return;
       /* 没抓到横线 → 试竖线：抓的是某一列单元格的右边界，拖它就改这一列，
          其它列宽冻结不动，总宽跟着变（用户勾定的口径）。 */
       const rowUnder =
@@ -1003,6 +1318,9 @@ export default function RichTextEditor({
           });
           ev.preventDefault();
           ev.stopPropagation();
+          cancelEdgeHide();
+          setEdge(null);
+          dragLockRef.current = true;
           colDragRef.current = {
             table,
             cols,
@@ -1011,6 +1329,7 @@ export default function RichTextEditor({
             startW: widths[col],
             widths,
             colEls,
+            uniform: !!scope?.cols,
           };
           document.body.classList.add("rich-col-resizing");
           return;
@@ -1020,31 +1339,30 @@ export default function RichTextEditor({
     if (!picked) return;
     ev.preventDefault();
     ev.stopPropagation();
-    /* 行高拖拽就地起监听：不依赖 ref/effect，抓到线就一定能拖，
-       拖动过程所见即所得（tr 与单元格同步写 px），松手落库到 height 属性。 */
+    cancelEdgeHide();
+    setEdge(null);
+    /* 行高拖拽就地起监听：直接走 ProseMirror 事务写 height，
+       拖动过程所见即所得，松手落库。全选整表时所有行统一跟随拖出的高度。 */
     const tr = picked.tr;
+    const targetRows = scope?.rows ? rows : [tr];
+    const rowPositions = resolveRowPositions(targetRows);
+    if (!rowPositions.length) return;
+    dragLockRef.current = true;
     const startY = picked.y;
     const startH = tr.getBoundingClientRect().height;
-    const cells = Array.from(tr.querySelectorAll("th,td")) as HTMLElement[];
     let last = Math.round(startH);
     const move = (e2: MouseEvent) => {
       const next = Math.max(24, Math.round(startH + (e2.clientY - startY)));
       last = next;
-      tr.style.height = `${next}px`;
-      cells.forEach((c) => {
-        c.style.height = `${next}px`;
-      });
+      setRowHeights(rowPositions, next);
       e2.preventDefault();
     };
     const up = () => {
       window.removeEventListener("mousemove", move);
       window.removeEventListener("mouseup", up);
       document.body.classList.remove("rich-row-resizing");
-      tr.style.height = "";
-      cells.forEach((c) => {
-        c.style.height = "";
-      });
-      commitRowHeight(tr, last);
+      releaseDragLock();
+      setRowHeights(rowPositions, last);
     };
     window.addEventListener("mousemove", move);
     window.addEventListener("mouseup", up);
@@ -1068,14 +1386,58 @@ export default function RichTextEditor({
         ref={hostRef}
         className={`rich-editor-host ${className}`}
         onContextMenu={onContextMenu}
-        onMouseMove={trackEdge}
+        onMouseMove={(ev) => { trackEdge(ev); updateSelectBar(ev); }}
         onMouseLeave={() => {
-          setHoverCursor(null, null);
+          cancelEdgeHide();
+          setHoverCursor(null);
           setEdge(null);
+          scheduleSelectBarHide();
         }}
         onMouseDownCapture={startRowDrag}
       >
         <EditorContent editor={editor} />
+        {/* 表格快捷选择：全表固定在左上角外侧，选行/选列贴着对应的行与列；SVG 符号、延时收起 */}
+        {editable && selectBar && (
+          <>
+            <button
+              type="button"
+              className="rich-table-select-btn is-all"
+              style={{ position: "fixed", left: selectBar.allLeft, top: selectBar.allTop }}
+              title="选中整个表格的所有单元格"
+              aria-label="选中整个表格的所有单元格"
+              onMouseEnter={cancelSelectBarHide}
+              onMouseLeave={scheduleSelectBarHide}
+              onMouseDown={(e) => { e.preventDefault(); e.stopPropagation(); }}
+              onClick={() => applyTableSelect("all")}
+            ><TableSelectGlyph kind="all" /></button>
+            {selectBar.rowPos != null && (
+              <button
+                type="button"
+                className="rich-table-select-btn is-row"
+                style={{ position: "fixed", left: selectBar.rowLeft, top: selectBar.rowTop }}
+                title="选中当前行"
+                aria-label="选中当前行"
+                onMouseEnter={cancelSelectBarHide}
+                onMouseLeave={scheduleSelectBarHide}
+                onMouseDown={(e) => { e.preventDefault(); e.stopPropagation(); }}
+                onClick={() => applyTableSelect("row")}
+              ><TableSelectGlyph kind="row" /></button>
+            )}
+            {selectBar.colPos != null && (
+              <button
+                type="button"
+                className="rich-table-select-btn is-col"
+                style={{ position: "fixed", left: selectBar.colLeft, top: selectBar.colTop }}
+                title="选中当前列"
+                aria-label="选中当前列"
+                onMouseEnter={cancelSelectBarHide}
+                onMouseLeave={scheduleSelectBarHide}
+                onMouseDown={(e) => { e.preventDefault(); e.stopPropagation(); }}
+                onClick={() => applyTableSelect("col")}
+              ><TableSelectGlyph kind="col" /></button>
+            )}
+          </>
+        )}
         {edge && edge.buttons.map((b) => (
           <button
             key={b.side}
@@ -1084,7 +1446,8 @@ export default function RichTextEditor({
             style={{ left: b.left, top: b.top }}
             title={b.title}
             aria-label={b.title}
-            onMouseDown={(e) => e.preventDefault()}
+            onMouseEnter={cancelEdgeHide}
+            onMouseDown={(e) => { e.stopPropagation(); e.preventDefault(); }}
             onClick={() => applyEdge(b.side)}
           >
             <svg width={12} height={12} viewBox="0 0 24 24" fill="none" stroke="currentColor"

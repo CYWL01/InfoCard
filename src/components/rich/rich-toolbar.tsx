@@ -1,13 +1,14 @@
 import type { ReactNode } from "react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Editor } from "@tiptap/react";
+import { CellSelection, selectedRect } from "@tiptap/pm/tables";
+import { formatBorder, parseBorder, toHexColor, type BorderSide4, type BorderStyleName } from "../../lib/table-border";
 import {
   Bold, Italic, Underline as UnderlineIcon, Strikethrough,
   Heading1, Heading2, Heading3, Paragraph,
   List, ListOrdered, Link as LinkIcon, Table as TableIcon,
   Undo2, Redo2, Eraser, ImagePlus,
 } from "../../lib/phosphor-icons";
-import { api } from "../../lib/api";
 import { handleImageFiles, setBulletVariant, setOrderedVariant, type BulletVariant, type OrderedVariant } from "./RichTextEditor";
 
 /** 列表样式备选：点列表按钮右侧的小箭头选，编号/符号直接换 */
@@ -49,12 +50,15 @@ function AlignIcon({ dir, size = 15 }: { dir: "left" | "center" | "right"; size?
   );
 }
 
-/** 富文本工具栏按钮：编辑条目窗口与 OCR 结果窗口共用同一套定义 */export type RichToolBtn = {
+/** 富文本工具栏按钮：编辑条目窗口与 OCR 结果窗口共用同一套定义 */
+export type RichToolBtn = {
   key: string;
   title: string;
+  label?: string;
   icon: ReactNode | null;
   run: (e: Editor) => void;
   active?: (e: Editor) => boolean;
+  disabled?: (e: Editor) => boolean;
 };
 
 const sep = (n: number): RichToolBtn => ({ key: `sep${n}`, title: "", icon: null, run: () => {} });
@@ -93,20 +97,104 @@ const insertLink = (e: Editor) => {
   }
 };
 
+/** 表格工具条统一 SVG 符号（纯单色图形，语义直觉清晰，不用文字） */
+function TableToolIcon({ name, size = 15 }: { name: string; size?: number }) {
+  const s = { width: size, height: size, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 1.8, strokeLinecap: "round" as const, strokeLinejoin: "round" as const, "aria-hidden": true };
+  switch (name) {
+    case "delRow":
+      return (
+        <svg {...s}>
+          {/* 表格三行，高亮中间行 + 明显删除符号 */}
+          <rect x="2.5" y="4" width="14" height="16" rx="1.5" opacity=".55" />
+          <path d="M2.5 9.3h14M2.5 14.7h14" opacity=".45" />
+          <rect x="2.5" y="9.3" width="14" height="5.4" fill="currentColor" fillOpacity=".24" stroke="currentColor" strokeWidth="1.6" />
+          <path d="M18.2 9.4l4 5.2M22.2 9.4l-4 5.2" strokeWidth="2.1" />
+        </svg>
+      );
+    case "delCol":
+      return (
+        <svg {...s}>
+          {/* 表格三列，高亮中间列 + 明显删除符号 */}
+          <rect x="4" y="2.5" width="16" height="14" rx="1.5" opacity=".55" />
+          <path d="M9.3 2.5v14M14.7 2.5v14" opacity=".45" />
+          <rect x="9.3" y="2.5" width="5.4" height="14" fill="currentColor" fillOpacity=".24" stroke="currentColor" strokeWidth="1.6" />
+          <path d="M9.4 18.4l5.2 3.8M14.6 18.4l-5.2 3.8" strokeWidth="2.1" />
+        </svg>
+      );
+    case "merge":
+      return (
+        <svg {...s}>
+          {/* 左右两格虚线合并缝 + 两枚向内合拢的实心感箭头 */}
+          <rect x="2.5" y="5" width="19" height="14" rx="2" />
+          <path d="M12 5.5v13" strokeDasharray="2.2 2.4" opacity=".45" strokeWidth="1.3" />
+          <path d="M5.5 12h4.2M7.8 9.6l2.4 2.4-2.4 2.4" strokeWidth="1.8" />
+          <path d="M18.5 12h-4.2M16.2 9.6l-2.4 2.4 2.4 2.4" strokeWidth="1.8" />
+        </svg>
+      );
+    case "split":
+      return (
+        <svg {...s}>
+          {/* 单格被实线从中拆开 + 两枚向外分开的箭头 */}
+          <rect x="2.5" y="5" width="19" height="14" rx="2" />
+          <path d="M12 5v14" strokeWidth="2" />
+          <path d="M9.8 12H5.6M7.6 9.6L5.2 12l2.4 2.4" strokeWidth="1.7" />
+          <path d="M14.2 12h4.2M16.4 9.6l2.4 2.4-2.4 2.4" strokeWidth="1.7" />
+        </svg>
+      );
+    case "wrap":
+      return (
+        <svg {...s}>
+          {/* 上行长线 + 右侧折返箭头回到下行 */}
+          <path d="M3.5 6.5h17" />
+          <path d="M3.5 12h13.5a3.2 3.2 0 0 1 0 6.4h-6.2" />
+          <path d="M13.2 15.8L10.4 18.4l2.8 2.6" strokeWidth="1.9" />
+          <path d="M3.5 18.4h4.2" />
+        </svg>
+      );
+    case "cellLeft":
+      return (
+        <svg {...s}>
+          {/* 单元格左边框高亮 + 三条左对齐文字线 */}
+          <rect x="3" y="4" width="18" height="16" rx="1.8" opacity=".4" />
+          <path d="M6.2 7v10" strokeWidth="1.3" opacity=".5" />
+          <path d="M6.5 8.5h11M6.5 12h6.8M6.5 15.5h9.2" strokeWidth="2" />
+        </svg>
+      );
+    case "cellCenter":
+      return (
+        <svg {...s}>
+          {/* 单元格 + 三条居中对齐文字线 */}
+          <rect x="3" y="4" width="18" height="16" rx="1.8" opacity=".4" />
+          <path d="M6.5 8.5h11M8.6 12h6.8M7.4 15.5h9.2" strokeWidth="2" />
+        </svg>
+      );
+    case "cellRight":
+      return (
+        <svg {...s}>
+          {/* 单元格右边框高亮 + 三条右对齐文字线 */}
+          <rect x="3" y="4" width="18" height="16" rx="1.8" opacity=".4" />
+          <path d="M17.8 7v10" strokeWidth="1.3" opacity=".5" />
+          <path d="M6.5 8.5h11M10.7 12h6.8M8.3 15.5h9.2" strokeWidth="2" />
+        </svg>
+      );
+    default:
+      return null;
+  }
+}
+
 /**
- * 光标进入表格时显示的专用工具行；每项都有完整 title 鼠标提示。
- * 插入行列不在这里放按钮：鼠标移到底线/竖线上会出现「＋」，点哪里就在哪里插。
- * 行高、列宽、自动列宽/行高一律去掉，表格完全自动排版；只留「自动换行」一个开关。
+ * 光标进入表格时显示的专用工具行（方案 2：图标 + 短中文标签，零理解成本）；
+ * 对齐 3 项保持纯图形，不可用操作自动置灰禁用。
  */
 export const TABLE_TOOLBAR: RichToolBtn[] = [
-  { key: "delRow", title: "删除当前行", icon: "删行", run: (e) => e.chain().focus().deleteRow().run() },
-  { key: "delCol", title: "删除当前列", icon: "删列", run: (e) => e.chain().focus().deleteColumn().run() },
+  { key: "delRow", label: "删行", title: "删除当前行", icon: <TableToolIcon name="delRow" size={16} />, run: (e) => e.chain().focus().deleteRow().run(), disabled: (e) => !e.can().deleteRow() },
+  { key: "delCol", label: "删列", title: "删除当前列", icon: <TableToolIcon name="delCol" size={16} />, run: (e) => e.chain().focus().deleteColumn().run(), disabled: (e) => !e.can().deleteColumn() },
   { key: "sep1", title: "", icon: null, run: () => {} },
-  { key: "merge", title: "合并选中单元格", icon: "合并", run: (e) => e.chain().focus().mergeCells().run() },
-  { key: "split", title: "拆分当前单元格", icon: "拆分", run: (e) => e.chain().focus().splitCell().run() },
+  { key: "merge", label: "合并", title: "合并选中单元格（先拖选多个单元格）", icon: <TableToolIcon name="merge" size={16} />, run: (e) => e.chain().focus().mergeCells().run(), disabled: (e) => !e.can().mergeCells() },
+  { key: "split", label: "拆分", title: "拆分当前合并单元格", icon: <TableToolIcon name="split" size={16} />, run: (e) => e.chain().focus().splitCell().run(), disabled: (e) => !e.can().splitCell() },
   { key: "sep2", title: "", icon: null, run: () => {} },
   {
-    key: "wrap", title: "自动换行：关闭后单元格内容不折行（整表生效）", icon: "换行",
+    key: "wrap", label: "换行", title: "自动换行：关闭后单元格内容不折行（整表生效）", icon: <TableToolIcon name="wrap" size={16} />,
     run: (e) => {
       const on = !e.getAttributes("table").nowrap;
       e.chain().focus().updateAttributes("table", { nowrap: on ? "1" : null }).run();
@@ -114,9 +202,9 @@ export const TABLE_TOOLBAR: RichToolBtn[] = [
     active: (e) => !e.getAttributes("table").nowrap,
   },
   { key: "sep3", title: "", icon: null, run: () => {} },
-  { key: "cellLeft", title: "单元格内容左对齐", icon: "左", run: (e) => e.chain().focus().setTextAlign("left").run() },
-  { key: "cellCenter", title: "单元格内容居中", icon: "中", run: (e) => e.chain().focus().setTextAlign("center").run() },
-  { key: "cellRight", title: "单元格内容右对齐", icon: "右", run: (e) => e.chain().focus().setTextAlign("right").run() },
+  { key: "cellLeft", title: "单元格内容左对齐", icon: <TableToolIcon name="cellLeft" size={16} />, run: (e) => e.chain().focus().setTextAlign("left").run() },
+  { key: "cellCenter", title: "单元格内容居中", icon: <TableToolIcon name="cellCenter" size={16} />, run: (e) => e.chain().focus().setTextAlign("center").run() },
+  { key: "cellRight", title: "单元格内容右对齐", icon: <TableToolIcon name="cellRight" size={16} />, run: (e) => e.chain().focus().setTextAlign("right").run() },
 ];
 
 export const RICH_TOOLBAR: RichToolBtn[] = [  { key: "bold", title: "加粗 (Ctrl+B)", icon: <Bold size={15} />, run: (e) => e.chain().focus().toggleBold().run(), active: (e) => e.isActive("bold") },
@@ -146,10 +234,14 @@ export const RICH_TOOLBAR: RichToolBtn[] = [  { key: "bold", title: "加粗 (Ctr
   { key: "redo", title: "重做 (Ctrl+Y)", icon: <Redo2 size={15} />, run: (e) => e.chain().focus().redo().run() },
 ];
 
-/** 边框可选颜色（默认灰绿，最深是墨黑，最后一个是强调红） */
-export const TABLE_BORDER_COLORS = ["#d9e2dc", "#8c9a93", "#111827", "#d96a5e"] as const;
-/** 单元格底色可选（浅到接近白，扣完「无」用） */
-export const TABLE_CELL_BG_COLORS = ["#f6f8f7", "#fdf6e3", "#eaf3ee", "#eaf1fb", "#fdecec"] as const;
+/** 边框预设色板（另支持取色器任意自定义色） */
+export const TABLE_BORDER_COLORS = [
+  "#d9e2dc", "#8c9a93", "#111827", "#007AFF", "#d96a5e", "#e0a03a", "#3f8f6b", "#ffffff",
+] as const;
+/** 单元格底色预设（另支持取色器任意自定义色） */
+export const TABLE_CELL_BG_COLORS = [
+  "#f6f8f7", "#ffffff", "#fdf6e3", "#eaf3ee", "#eaf1fb", "#fdecec", "#f3e8fb", "#e6f4fa",
+] as const;
 
 /**
  * 表格边框：直接在事务里改 table 节点的 borderCss 属性。
@@ -169,101 +261,102 @@ export function applyTableBorder(editor: Editor, css: string): boolean {
   return false;
 }
 
+const isCellName = (name: string) => name === "tableCell" || name === "tableHeader";
+
 /**
- * 单元格底色：光标所在格 / CellSelection 里所有格都刷上颜色。
+ * 收集当前选区覆盖的全部单元格起点位置：
+ * - CellSelection（拖拽 / Shift 区域 / 整行整列）：按 forEachCell 取矩形内所有格；
+ * - 普通光标 / 文字选区：起点格 + 跨越的中间格 + 终点格，去重。
+ */
+function selectedCellPositions(editor: Editor): number[] {
+  const { state } = editor;
+  const sel = state.selection;
+  const out: number[] = [];
+  const seen = new Set<number>();
+  const push = (pos: number | null) => {
+    if (pos == null || seen.has(pos)) return;
+    seen.add(pos);
+    out.push(pos);
+  };
+  if (sel instanceof CellSelection) {
+    sel.forEachCell((_node, pos) => push(pos));
+    return out;
+  }
+  const cellAt = ($p: typeof sel.$from): number | null => {
+    for (let d = $p.depth; d > 0; d--) {
+      if (isCellName($p.node(d).type.name)) return $p.before(d);
+    }
+    return null;
+  };
+  push(cellAt(sel.$from));
+  state.doc.nodesBetween(sel.from, sel.to, (node, pos) => {
+    if (isCellName(node.type.name)) {
+      push(pos);
+      return false;
+    }
+    return true;
+  });
+  push(cellAt(sel.$to));
+  return out;
+}
+
+/**
+ * 单元格底色：整格 / 文字选区 / CellSelection 区域内的所有单元格都刷上颜色。
  * 不用 editor.commands.setCellAttribute("bg", …)：那条命令要求选区必须是 CellSelection，
  * 普通光标（点进某个格子）直接返回 false，所以「底色选了不变」（用户批注）。
  */
 export function applyCellBg(editor: Editor, color: string | null): boolean {
   const { state, view } = editor;
-  const { from, to, empty } = state.selection;
-  const isCell = (name: string) => name === "tableCell" || name === "tableHeader";
+  const targets = selectedCellPositions(editor);
+  if (!targets.length) return false;
   const tr = state.tr;
-  let hits = 0;
-  if (empty) {
-    // 光标：只刷光标所在的那一格
-    const { $from } = state.selection;
-    for (let depth = $from.depth; depth > 0; depth--) {
-      const node = $from.node(depth);
-      if (isCell(node.type.name)) {
-        tr.setNodeMarkup($from.before(depth), undefined, { ...node.attrs, bg: color });
-        hits++;
-        break;
-      }
-    }
-  } else {
-    state.doc.nodesBetween(from, to, (node, pos) => {
-      if (isCell(node.type.name)) {
-        tr.setNodeMarkup(pos, undefined, { ...node.attrs, bg: color });
-        hits++;
-        return false;
-      }
-      return true;
-    });
+  for (const pos of targets) {
+    const node = tr.doc.nodeAt(pos);
+    if (!node || !isCellName(node.type.name)) continue;
+    tr.setNodeMarkup(pos, undefined, { ...node.attrs, bg: color });
   }
-  // 临时探针：底色到底打没打上（定位完删除）
-  const chain: string[] = [];
-  for (let d = state.selection.$from.depth; d > 0; d--) chain.push(state.selection.$from.node(d).type.name);
-  void api.logLine(
-    `[tbl-bg] color=${color ?? "null"} empty=${empty} from=${from} to=${to} hits=${hits} chain=${chain.join(">")}`,
-  );
-  if (!hits) return false;
   view.dispatch(tr);
-  try {
-    const $from = editor.state.selection.$from;
-    for (let d = $from.depth; d > 0; d--) {
-      const n = $from.node(d);
-      if (n.type.name === "tableCell" || n.type.name === "tableHeader") {
-        const dom = editor.view.nodeDOM($from.before(d)) as HTMLElement | null;
-        void api.logLine(
-          `[tbl-bg] after cell=${n.type.name} bg=${String(n.attrs.bg)} dom=${dom ? dom.tagName + " style=" + (dom.getAttribute("style") ?? "") : "none"}`,
-        );
-        break;
-      }
-    }
-  } catch (e) {
-    void api.logLine(`[tbl-bg] after probe fail ${String(e)}`);
+  return true;
+}
+
+/** 单元格文字颜色：作用于选区全部单元格，null 表示恢复默认字色 */
+export function applyCellTextColor(editor: Editor, color: string | null): boolean {
+  const { state, view } = editor;
+  const targets = selectedCellPositions(editor);
+  if (!targets.length) return false;
+  const tr = state.tr;
+  for (const pos of targets) {
+    const node = tr.doc.nodeAt(pos);
+    if (!node || !isCellName(node.type.name)) continue;
+    tr.setNodeMarkup(pos, undefined, { ...node.attrs, fg: color });
   }
+  view.dispatch(tr);
   return true;
 }
 
 /**
- * 单元格边框（WPS/Excel 语义）：只改**被选中的单元格**的指定边，
+ * 单元格边框（WPS/Excel 语义）：只改**被选中的所有单元格**的指定边，
  * 不是整张表统一改。side=all 刷四边、none 清四边。
  */
 export type BorderSide = "top" | "right" | "bottom" | "left" | "all" | "none";
 
-export function applyCellBorder(editor: Editor, side: BorderSide, width: number, color: string): boolean {
+export function applyCellBorder(
+  editor: Editor,
+  side: BorderSide,
+  width: number,
+  color: string,
+  style: BorderStyleName = "solid",
+): boolean {
   const { state, view } = editor;
-  const isCell = (n: string) => n === "tableCell" || n === "tableHeader";
-  const targets: number[] = [];
-  const { from, to, empty, $from } = state.selection;
-  if (empty) {
-    for (let d = $from.depth; d > 0; d--) {
-      if (isCell($from.node(d).type.name)) {
-        targets.push($from.before(d));
-        break;
-      }
-    }
-  } else {
-    state.doc.nodesBetween(from, to, (node, pos) => {
-      if (isCell(node.type.name)) {
-        targets.push(pos);
-        return false;
-      }
-      return true;
-    });
-  }
+  const targets = selectedCellPositions(editor);
   if (!targets.length) return false;
   const tr = state.tr;
-  const value = side === "none" ? null : `${width}px ${color}`;
+  const value = side === "none" || style === "none" ? "none" : formatBorder(width, style, color);
   for (const pos of targets) {
     const node = tr.doc.nodeAt(pos);
-    if (!node) continue;
+    if (!node || !isCellName(node.type.name)) continue;
     const attrs: Record<string, unknown> = { ...node.attrs };
-    const put = (key: string) => {
-      attrs[key] = value;
-    };
+    const put = (key: string) => { attrs[key] = value; };
     if (side === "all" || side === "none") {
       put("bdTop");
       put("bdRight");
@@ -278,15 +371,153 @@ export function applyCellBorder(editor: Editor, side: BorderSide, width: number,
   return true;
 }
 
+/** WPS / Excel 式边框预设：按选区矩形决定哪些边画、哪些边清空 */
+export type BorderPreset = {
+  id: string;
+  label: string;
+  outer?: boolean;
+  innerH?: boolean;
+  innerV?: boolean;
+  sides?: BorderSide4[];
+};
+
+export const BORDER_PRESETS: BorderPreset[] = [
+  { id: "none", label: "无框" },
+  { id: "all", label: "全部边框", outer: true, innerH: true, innerV: true },
+  { id: "outer", label: "外框", outer: true },
+  { id: "outer-h", label: "外框 + 内部横线", outer: true, innerH: true },
+  { id: "outer-v", label: "外框 + 内部竖线", outer: true, innerV: true },
+  { id: "inner-h", label: "仅内部横线", innerH: true },
+  { id: "inner-v", label: "仅内部竖线", innerV: true },
+  { id: "top", label: "上边框", sides: ["top"] },
+  { id: "bottom", label: "下边框", sides: ["bottom"] },
+  { id: "left", label: "左边框", sides: ["left"] },
+  { id: "right", label: "右边框", sides: ["right"] },
+  { id: "top-bottom", label: "上下边框", sides: ["top", "bottom"] },
+];
+
+export function applyBorderPreset(
+  editor: Editor,
+  preset: BorderPreset,
+  width: number,
+  style: BorderStyleName,
+  color: string,
+): boolean {
+  const { state, view } = editor;
+  const sel = state.selection;
+  if (!(sel instanceof CellSelection)) return false;
+  let rect;
+  try {
+    rect = selectedRect(state);
+  } catch {
+    return false;
+  }
+  const selRows = rect.bottom - rect.top;
+  const selCols = rect.right - rect.left;
+  const value = style === "none" ? "none" : formatBorder(width, style, color);
+  const tr = state.tr;
+  let changed = false;
+  sel.forEachCell((node, pos) => {
+    if (!isCellName(node.type.name)) return;
+    const cell = rect.map.findCell(pos - rect.tableStart);
+    if (!cell) return;
+    const r0 = cell.top - rect.top;
+    const c0 = cell.left - rect.left;
+    const r1 = cell.bottom - rect.top - 1;
+    const c1 = cell.right - rect.left - 1;
+    const sides = preset.sides ?? [];
+    const top = (r0 === 0 && (preset.outer || sides.includes("top"))) || (r0 > 0 && !!preset.innerH);
+    const bottom = (r1 === selRows - 1 && (preset.outer || sides.includes("bottom"))) || (r1 < selRows - 1 && !!preset.innerH);
+    const left = (c0 === 0 && (preset.outer || sides.includes("left"))) || (c0 > 0 && !!preset.innerV);
+    const right = (c1 === selCols - 1 && (preset.outer || sides.includes("right"))) || (c1 < selCols - 1 && !!preset.innerV);
+    tr.setNodeMarkup(pos, undefined, {
+      ...node.attrs,
+      bdTop: top ? value : "none",
+      bdBottom: bottom ? value : "none",
+      bdLeft: left ? value : "none",
+      bdRight: right ? value : "none",
+    });
+    changed = true;
+  });
+  if (!changed) return false;
+  view.dispatch(tr);
+  return true;
+}
+
+/** WPS / Excel 式边框预设的可视化小图标 */
+function BorderPresetIcon({ preset }: { preset: BorderPreset }) {
+  const s = { stroke: "currentColor", strokeWidth: 1.5, strokeLinecap: "square" as const };
+  return (
+    <svg width={20} height={20} viewBox="0 0 20 20" fill="none" aria-hidden="true">
+      <rect x={2} y={2} width={16} height={16} stroke="currentColor" strokeOpacity={0.16} strokeWidth={1} />
+      {preset.outer && <rect x={2.75} y={2.75} width={14.5} height={14.5} {...s} />}
+      {preset.innerH && <path d="M2.75 10h14.5" {...s} />}
+      {preset.innerV && <path d="M10 2.75v14.5" {...s} />}
+      {preset.sides?.includes("top") && <path d="M2.75 2.75h14.5" {...s} />}
+      {preset.sides?.includes("bottom") && <path d="M2.75 17.25h14.5" {...s} />}
+      {preset.sides?.includes("left") && <path d="M2.75 2.75v14.5" {...s} />}
+      {preset.sides?.includes("right") && <path d="M17.25 2.75v14.5" {...s} />}
+      {preset.id === "none" && <path d="M4 4l12 12M16 4L4 16" {...s} strokeOpacity={0.55} />}
+    </svg>
+  );
+}
+
+const BORDER_STYLES: { value: BorderStyleName; label: string }[] = [
+  { value: "solid", label: "实线" },
+  { value: "dashed", label: "虚线" },
+  { value: "dotted", label: "点线" },
+  { value: "double", label: "双线" },
+];
+const BORDER_WIDTHS = [0.5, 1, 1.5, 2, 3];
+/** 单元格文字颜色预设（另支持取色器任意自定义色） */
+export const TABLE_TEXT_COLORS = [
+  "#1f2328", "#57606a", "#007AFF", "#d96a5e", "#3f8f6b", "#a8641a", "#7c4dff", "#ffffff",
+] as const;
+const RECENT_KEY = "infocard.table-recent-colors";
+type StyleKind = "border" | "bg" | "text";
+type RecentColors = Record<StyleKind, string[]>;
+const emptyRecent = (): RecentColors => ({ border: [], bg: [], text: [] });
+
+function loadRecent(): RecentColors {
+  try {
+    const raw = localStorage.getItem(RECENT_KEY);
+    if (!raw) return emptyRecent();
+    const v = JSON.parse(raw) as Partial<RecentColors>;
+    const clean = (x: unknown) => Array.isArray(x) ? x.filter((s): s is string => typeof s === "string").slice(0, 8) : [];
+    return { border: clean(v.border), bg: clean(v.bg), text: clean(v.text) };
+  } catch {
+    return emptyRecent();
+  }
+}
+
+/** 表格样式三个分区的 SVG 入口图标 */
+function TableStyleIcon({ kind, size = 16 }: { kind: StyleKind; size?: number }) {
+  const s = { width: size, height: size, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 1.8, strokeLinecap: "round" as const, strokeLinejoin: "round" as const, "aria-hidden": true };
+  if (kind === "border") {
+    return <svg {...s}><rect x="3" y="3" width="18" height="18" rx="1.5" /><path d="M3 12h18M12 3v18" strokeWidth="1.3" /></svg>;
+  }
+  if (kind === "bg") {
+    return <svg {...s}><path d="M9 3l9 9-7.5 7.5a2 2 0 0 1-2.8 0L3.5 15.3a2 2 0 0 1 0-2.8L9 3z" /><path d="M6.5 9.5l8 8M19 15s2 2.2 2 3.5a2 2 0 1 1-4 0c0-1.3 2-3.5 2-3.5z" strokeWidth="1.5" /></svg>;
+  }
+  return <svg {...s}><path d="M4 17l5-12 5 12M5.8 12.5h6.4" /><path d="M15 17h6" strokeWidth="2.2" /></svg>;
+}
+
 /**
- * 表格「边框 / 底色」：入口只在表格工具栏（右键菜单里不再出现）。
- * 点开的浮层与工具栏下拉（.select-field-menu）同一套底板/边框/阴影/圆角。
+ * 表格「边框 / 底色 / 文字颜色」：统一图标化面板，三区分工明确。
+ * 入口与分区 tab 全部使用 SVG 符号；自定义色、线型、粗细保留，
+ * 所写属性（data-bg / data-fg / data-bd-*）与 HTML / DOCX 导出共用同一份解析。
  */
 export function TableStyleMenu({ editor }: { editor: Editor | null }) {
-  const [open, setOpen] = useState<"border" | "bg" | null>(null);
+  const [open, setOpen] = useState<StyleKind | null>(null);
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const popRef = useRef<HTMLDivElement | null>(null);
+  const [recent, setRecent] = useState<RecentColors>(loadRecent);
+  const [bWidth, setBWidth] = useState(1);
+  const [bStyle, setBStyle] = useState<BorderStyleName>("solid");
+  const [bColor, setBColor] = useState("#d9e2dc");
+  const [bgColor, setBgColor] = useState("#eaf1fb");
+  const [fgColor, setFgColor] = useState("#1f2328");
 
   // 点外面关闭
   useEffect(() => {
@@ -307,8 +538,8 @@ export function TableStyleMenu({ editor }: { editor: Editor | null }) {
     const pop = popRef.current;
     if (!trigger || !pop) return;
     const r = trigger.getBoundingClientRect();
-    const w = pop.offsetWidth || 190;
-    const h = pop.offsetHeight || 80;
+    const w = pop.offsetWidth || 264;
+    const h = pop.offsetHeight || 280;
     const m = 6;
     setPos({
       left: Math.max(m, Math.min(r.left, window.innerWidth - w - m)),
@@ -318,46 +549,107 @@ export function TableStyleMenu({ editor }: { editor: Editor | null }) {
 
   if (!editor) return null;
   const borderCss = String(editor.getAttributes("table").borderCss ?? "");
-  const width = Number((borderCss.match(/^(\d+(?:\.\d+)?)px/) ?? [])[1] ?? 1) || 1;
-  const color = (borderCss.match(/(#[0-9a-fA-F]{3,8}|rgba?\([^)]*\))/) ?? [])[1] ?? "#d9e2dc";
-  const setBorder = (css: string) => {
-    applyTableBorder(editor, css);
-  };
-  const setBg = (c: string | null) => {
-    applyCellBg(editor, c);
+  const parsed = parseBorder(borderCss);
+  const width = bWidth || parsed?.width || 1;
+  const style = bStyle || parsed?.style || "solid";
+  const color = bColor || parsed?.color || "#d9e2dc";
+
+  const pushRecent = (kind: StyleKind, c: string) => {
+    const hex = toHexColor(c, "#007AFF");
+    setRecent((prev) => {
+      const next: RecentColors = { ...prev, [kind]: [hex, ...prev[kind].filter((x) => x.toLowerCase() !== hex)].slice(0, 8) };
+      try { localStorage.setItem(RECENT_KEY, JSON.stringify(next)); } catch { /* ignore */ }
+      return next;
+    });
   };
 
-  const toggle = (kind: "border" | "bg") => {
+  const applyPreset = (preset: BorderPreset) => {
+    if (preset.id !== "none") pushRecent("border", color);
+    const ok = applyBorderPreset(editor, preset, width, style, color);
+    if (!ok) applyCellBorder(editor, preset.id === "none" ? "none" : "all", width, color, style);
+  };
+  const setBg = (c: string | null) => {
+    if (c) pushRecent("bg", c);
+    applyCellBg(editor, c);
+  };
+  const setFg = (c: string | null) => {
+    if (c) pushRecent("text", c);
+    applyCellTextColor(editor, c);
+  };
+  const toggle = (kind: StyleKind) => {
     setPos(null);
     setOpen(open === kind ? null : kind);
   };
 
+  const palette = (kind: StyleKind, colors: readonly string[], current: string, pick: (c: string) => void, fallback: string) => (
+    <>
+      <div className="ee-table-style-row is-wrap">
+        {kind !== "border" && (
+          <button type="button" className="ee-table-style-chip" title="恢复默认" onClick={() => (kind === "bg" ? setBg(null) : setFg(null))}>默认</button>
+        )}
+        {colors.map((c) => (
+          <button
+            key={c}
+            type="button"
+            className={`ee-table-swatch${current.toLowerCase() === c.toLowerCase() ? " on" : ""}`}
+            style={{ background: c }}
+            title={`${kind === "border" ? "边框" : kind === "bg" ? "底色" : "文字"}颜色 ${c}`}
+            onClick={() => pick(c)}
+          />
+        ))}
+        <input
+          type="color"
+          className="ee-table-color-input"
+          value={toHexColor(current, fallback)}
+          title="自定义颜色"
+          aria-label={`自定义${kind}颜色`}
+          onChange={(e) => pick(e.target.value)}
+        />
+        <input
+          type="text"
+          className="ee-table-style-hex"
+          value={toHexColor(current, fallback)}
+          title="输入 HEX 颜色"
+          aria-label={`HEX ${kind}颜色`}
+          onChange={(e) => { if (/^#?[0-9a-fA-F]{0,6}$/.test(e.target.value)) pick(toHexColor(e.target.value, current)); }}
+        />
+      </div>
+      {recent[kind].length > 0 && (
+        <div className="ee-table-style-row is-wrap is-recent">
+          {recent[kind].map((c) => (
+            <button
+              key={c}
+              type="button"
+              className={`ee-table-swatch${current.toLowerCase() === c.toLowerCase() ? " on" : ""}`}
+              style={{ background: c }}
+              title={`最近使用 ${c}`}
+              onClick={() => pick(c)}
+            />
+          ))}
+        </div>
+      )}
+    </>
+  );
+
   return (
     <div className="ee-table-style" ref={wrapRef}>
-      <button
-        type="button"
-        data-open="border"
-        className={`ee-table-tool-btn${open === "border" ? " active" : ""}`}
-        title="表格边框：粗细与颜色（整表生效）"
-        onMouseDown={(e) => e.preventDefault()}
-        onClick={() => toggle("border")}
-      >
-        边框
-      </button>
-      <button
-        type="button"
-        data-open="bg"
-        className={`ee-table-tool-btn${open === "bg" ? " active" : ""}`}
-        title="单元格底色（先选中单元格）"
-        onMouseDown={(e) => e.preventDefault()}
-        onClick={() => toggle("bg")}
-      >
-        底色
-      </button>
+      {(["border", "bg", "text"] as StyleKind[]).map((kind) => (
+        <button
+          key={kind}
+          type="button"
+          data-open={kind}
+          className={`ee-table-tool-btn ee-table-style-btn${open === kind ? " active" : ""}`}
+          title={kind === "border" ? "表格边框：预设、线型、粗细与自定义颜色" : kind === "bg" ? "单元格底色：预设与自定义颜色" : "文字颜色：预设与自定义颜色"}
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => toggle(kind)}
+        >
+          <TableStyleIcon kind={kind} />
+        </button>
+      ))}
       {open && (
         <div
           ref={popRef}
-          className="ee-table-style-pop"
+          className={`ee-table-style-pop is-${open}`}
           style={{
             position: "fixed",
             left: pos?.left ?? -9999,
@@ -365,83 +657,86 @@ export function TableStyleMenu({ editor }: { editor: Editor | null }) {
             visibility: pos ? "visible" : "hidden",
           }}
         >
+          <div className="ee-table-style-tabs" role="tablist">
+            {(["border", "bg", "text"] as StyleKind[]).map((kind) => (
+              <button
+                key={kind}
+                type="button"
+                role="tab"
+                aria-selected={open === kind}
+                className={`ee-table-style-tab${open === kind ? " on" : ""}`}
+                title={kind === "border" ? "边框" : kind === "bg" ? "底色" : "文字颜色"}
+                onClick={() => { setPos(null); setOpen(kind); }}
+              >
+                <TableStyleIcon kind={kind} size={16} />
+              </button>
+            ))}
+          </div>
           {open === "border" ? (
             <>
-              <div className="ee-table-style-hint">先选中单元格 / 一串单元格，再点要改的边</div>
-              <div className="ee-table-style-row">
-                {[
-                  { label: "上", side: "top" as BorderSide },
-                  { label: "下", side: "bottom" as BorderSide },
-                  { label: "左", side: "left" as BorderSide },
-                  { label: "右", side: "right" as BorderSide },
-                ].map((o) => (
+              <div className="ee-border-presets">
+                {BORDER_PRESETS.map((p) => (
                   <button
-                    key={o.side}
+                    key={p.id}
                     type="button"
-                    className="ee-table-style-chip"
-                    onClick={() => applyCellBorder(editor, o.side, width, color)}
+                    className="ee-border-preset"
+                    title={p.label}
+                    aria-label={p.label}
+                    onClick={() => applyPreset(p)}
                   >
-                    {o.label}
+                    <BorderPresetIcon preset={p} />
                   </button>
                 ))}
               </div>
-              <div className="ee-table-style-row">
-                <button
-                  type="button"
-                  className="ee-table-style-chip"
-                  onClick={() => applyCellBorder(editor, "all", width, color)}
-                >
-                  全部
-                </button>
-                <button
-                  type="button"
-                  className="ee-table-style-chip"
-                  onClick={() => applyCellBorder(editor, "none", width, color)}
-                >
-                  无
-                </button>
-              </div>
-              <div className="ee-table-style-row">
-                {[1, 2, 3].map((w) => (
+              <div className="ee-table-style-sep" />
+              <div className="ee-table-style-row is-wrap">
+                {BORDER_STYLES.map((o) => (
+                  <button
+                    key={o.value}
+                    type="button"
+                    className={`ee-table-style-chip${style === o.value ? " on" : ""}`}
+                    title={o.label}
+                    onClick={() => setBStyle(o.value)}
+                  >
+                    <span className={`ee-border-line is-${o.value}`} />
+                  </button>
+                ))}
+                <span className="ee-table-style-mini-sep" />
+                {BORDER_WIDTHS.map((w) => (
                   <button
                     key={w}
                     type="button"
-                    className={`ee-table-style-chip${width === w ? " on" : ""}`}
-                    onClick={() => applyCellBorder(editor, "all", w, color)}
-                  >
-                    {w}px
-                  </button>
+                    className={`ee-table-style-chip is-num${width === w ? " on" : ""}`}
+                    title={`${w} px`}
+                    onClick={() => setBWidth(w)}
+                  >{w}</button>
                 ))}
-              </div>
-              <div className="ee-table-style-row">
-                {TABLE_BORDER_COLORS.map((c) => (
-                  <button
-                    key={c}
-                    type="button"
-                    className="ee-table-swatch"
-                    style={{ background: c }}
-                    title={`边框颜色 ${c}`}
-                    onClick={() => applyCellBorder(editor, "all", width, c)}
-                  />
-                ))}
-              </div>
-            </>
-          ) : (
-            <div className="ee-table-style-row">
-              <button type="button" className="ee-table-style-chip" onClick={() => setBg(null)}>
-                无
-              </button>
-              {TABLE_CELL_BG_COLORS.map((c) => (
-                <button
-                  key={c}
-                  type="button"
-                  className="ee-table-swatch"
-                  style={{ background: c }}
-                  title={`单元格底色 ${c}`}
-                  onClick={() => setBg(c)}
+                <input
+                  type="number"
+                  className="ee-table-style-num"
+                  min={0.25}
+                  max={12}
+                  step={0.25}
+                  value={width}
+                  title="自定义边框粗细 0.25–12 px"
+                  aria-label="自定义边框粗细"
+                  onChange={(e) => {
+                    const v = Number(e.target.value);
+                    if (Number.isFinite(v) && v >= 0.25 && v <= 12) setBWidth(v);
+                  }}
                 />
-              ))}
-            </div>
+              </div>
+              <div className="ee-table-style-sep" />
+              {palette("border", TABLE_BORDER_COLORS, color, (c) => {
+                const hex = toHexColor(c, "#d9e2dc");
+                setBColor(hex);
+                pushRecent("border", hex);
+              }, "#d9e2dc")}
+            </>
+          ) : open === "bg" ? (
+            palette("bg", TABLE_CELL_BG_COLORS, bgColor, (c) => { setBgColor(c); setBg(c); }, "#eaf1fb")
+          ) : (
+            palette("text", TABLE_TEXT_COLORS, fgColor, (c) => { setFgColor(c); setFg(c); }, "#1f2328")
           )}
         </div>
       )}

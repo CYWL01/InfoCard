@@ -9,6 +9,8 @@ import { forwardRef, useEffect, useImperativeHandle, useRef } from "react";
 import { MathfieldElement } from "mathlive";
 import "mathlive/static.css";
 
+export type MathGridCommand = "addRowAfter" | "removeRow" | "addColumnAfter" | "removeColumn";
+
 export interface MathFieldHandle {
   /** 当前 LaTeX 源码 */
   getValue: () => string;
@@ -16,6 +18,8 @@ export interface MathFieldHandle {
   setValue: (latex: string) => void;
   /** 在光标处插入模板 LaTeX */
   insert: (latex: string) => void;
+  /** 执行 MathLive 内置命令（如 addRowAfter/removeRow/addColumnAfter/removeColumn） */
+  execCommand: (cmd: MathGridCommand) => boolean;
   /** 聚焦输入框 */
   focus: () => void;
   /** 切换 MathLive 虚拟键盘（屏幕键盘） */
@@ -110,6 +114,18 @@ const MathField = forwardRef<MathFieldHandle, Props>(function MathField({ initia
       mf.executeCommand("insert", latex);
       mf.focus();
     },
+    execCommand: (cmd: MathGridCommand) => {
+      const mf = mfRef.current;
+      if (!mf) return false;
+      const before = mf.value;
+      try {
+        mf.executeCommand(cmd);
+        mf.focus();
+        return mf.value !== before;
+      } catch {
+        return false;
+      }
+    },
     focus: () => mfRef.current?.focus(),
     toggleVirtualKeyboard: () => {
       const w = window as unknown as { mathVirtualKeyboard?: { visible: boolean; show: () => void; hide: () => void } };
@@ -151,16 +167,16 @@ const MathField = forwardRef<MathFieldHandle, Props>(function MathField({ initia
       "width: 100%",
       "padding: 12px 14px",
       "box-sizing: border-box",
-      "border: 1px solid #94a3b8",
+      "border: 1px solid var(--n4)",
       "border-radius: 8px",
-      "background: #fff",
-      "color: #0f172a",
-      "--caret-color: #0969da",
-      "--selection-background-color: #d0e4ff",
-      "--contains-highlight-background-color: #fff3cd",
+      "background: var(--n9)",
+      "color: var(--n7)",
+      "--caret-color: var(--accent)",
+      "--selection-background-color: color-mix(in srgb, var(--accent) 24%, transparent)",
+      "--contains-highlight-background-color: color-mix(in srgb, var(--warn) 20%, transparent)",
       // 占位符默认 40% 透明、很难看见（用户反馈"点了分式像没反应"）；
       // 提到不透明 + 深灰，\placeholder{} 直接显示成醒目的方块。
-      "--placeholder-color: #64748b",
+      "--placeholder-color: var(--n8)",
       "--placeholder-opacity: 1",
       // R9/R12：显式放开鼠标事件，保证单击定位光标 / 拖拽选区可用。
       // WebView2 下 touch-action:auto 会让浏览器把手势识别优先于 MathLive 的

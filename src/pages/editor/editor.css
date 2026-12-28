@@ -67,15 +67,17 @@ html[data-window="main"] body {
 
 /* 代码条目窗口整体暗色：覆盖本窗口内的主题 token，标题栏/工具栏/底栏/内容全统一 */
 .ee-root.ee-dark {
-  --bg: #171C24;
-  --surface: #202732;
-  --surface-hover: #2B3441;
-  --text-1: #E9EFF7;
-  --text-2: #AEB9C9;
-  --text-3: #6B7789;
-  --border: #313B49;
-  --accent: #8FD3B6;
-  --accent-text: #12201A;
+  /* 代码页固定暖暗色方案：值取自 tokens.css 暗色 --n* 档位 */
+  --bg: #1D1B18;
+  --surface: #26231F;
+  --surface-hover: #322E29;
+  --text-1: #EDE7DD;
+  --text-2: #B3AA9C;
+  --text-3: #8D8578;
+  --border: #3D3832;
+  --accent: #007AFF;
+  --accent-rgb: 0, 122, 255;
+  --accent-text: #FFFFFF;
 }
 
 .ee-root {
@@ -175,12 +177,12 @@ html[data-window="main"] body {
    与主界面标题栏置顶按钮同一套语义，不额外造徽标 */
 .ee-win-btn.on {
   background: var(--accent);
-  color: var(--accent-text, #fff);
+  color: var(--accent-text);
   box-shadow: none;
 }
 .ee-win-btn.on:hover {
   background: var(--accent);
-  color: var(--accent-text, #fff);
+  color: var(--accent-text);
   filter: brightness(1.06);
 }
 /* 置顶态只用按钮本体表达（同主界面：开=实心图钉，关=带斜线图钉），
@@ -198,11 +200,11 @@ html[data-window="main"] body {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 10px;
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.16);
+  box-shadow: var(--shadow-lift);
 }
 /* 玻璃主题：导出菜单悬在表格上方，底必须不透明，否则透出表格文字看不清。
    --ds-fill-transient 只有 0.3 alpha，color-mix 88% + 白仍只有 0.38，不够。
-   直接用各主题都定义的实色 token --ds-fallback-transient（浅 #F7FAFF / 暗 #1D232E），
+   直接使用全局实色面板 token --n1，
    再混 8% 的 transient 保留一点主题色相，得到接近实色的磨砂浮层。 */
 html[data-theme] .ee-export-menu {
   background-color: color-mix(in srgb, var(--ds-fallback-transient) 92%, var(--ds-fill-transient)) !important;
@@ -313,7 +315,7 @@ html[data-theme] .ee-export-menu {
   color: var(--accent);
 }
 .ee-suspicious-math {
-  color: #b45309;
+  color: var(--warn);
   font-size: 12px;
   font-weight: 600;
   white-space: nowrap;
@@ -336,28 +338,27 @@ html[data-theme] .ee-export-menu {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  height: 22px;
-  min-width: 30px;
+  gap: 4px;
+  height: 26px;
+  min-width: 28px;
   padding: 0 7px;
-  font-size: 12px;
+  font-size: 11.5px;
+  font-weight: 500;
+  white-space: nowrap;
   border: 1px solid transparent;
-  border-radius: var(--ds-radius-control, 5px);
+  border-radius: var(--ds-radius-control, 6px);
   background: transparent;
   color: var(--text-2);
-  font-size: 11px;
   cursor: pointer;
-  transition: background-color .12s ease, color .12s ease;
+  transition: background-color .12s ease, color .12s ease, transform .08s ease;
 }
 .ee-table-tool-btn:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 14%, var(--surface)); color: var(--accent); }
+.ee-table-tool-btn:active:not(:disabled) { transform: scale(0.96); background: color-mix(in srgb, var(--accent) 22%, var(--surface)); }
+.ee-table-tool-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .ee-table-tool-btn.active { background: color-mix(in srgb, var(--accent) 20%, var(--surface)); color: var(--accent); }
-.ee-table-tool-btn:disabled { opacity: .45; cursor: default; }
+.ee-table-tool-btn:disabled { opacity: .38; cursor: not-allowed; }
 .ee-table-tool-btn + .ee-table-tool-btn { margin-left: 1px; }
-/* 表格行的「左/中/右」是纯文字按钮，和图标按钮混排时字重/字距对齐，避免看着比图标小一圈 */
-.ee-table-tool-btn:not(:has(svg)) {
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: .5px;
-}
+.ee-table-tool-label { line-height: 1; }
 
 /* ---------- 富文本格式工具栏 ---------- */
 .ee-toolbar-row {
@@ -539,8 +540,7 @@ html[data-show-line-numbers="false"] .ee-doc-blocks > div {
   background: var(--surface-hover);
   color: var(--text-1);
 }
-/* 激活态：实心强调色 + 外圈，明显区别于未激活。
-   用 !important 稳压 readability.css 的高特异性 color 覆盖（曾导致激活色看不见）。 */
+/* 激活态：实心强调色 + 外圈，明显区别于未激活。 */
 .ee-toolbar-btn.active {
   background: var(--accent) !important;
   color: var(--accent-text) !important;
@@ -593,18 +593,78 @@ html[data-show-line-numbers="false"] .ee-doc-blocks > div {
   display: flex; flex-direction: column; gap: 2px;
   /* 与工具栏下拉（.select-field-menu）同一套材质：底板/边框/阴影/圆角全部对齐，
      字色走玻璃文字令牌，深浅主题与玻璃皮肤下都不会透字。 */
-  border: 1px solid var(--ds-edge, var(--border-strong, rgba(127, 140, 150, 0.36)));
-  border-radius: var(--ds-radius-panel, 12px);
-  background: var(--ds-fill-transient, var(--surface-content-raised, var(--bg, #1b1b1b)));
+  border: 1px solid var(--ds-edge, var(--border-strong, var(--n3)));
+  border-radius: var(--ds-radius-panel, 10px);
+  background: var(--ds-fill-transient, var(--n1));
   color: var(--ds-text-on-glass, var(--text-1));
-  box-shadow: inset 0 1px 0 var(--ds-highlight, rgba(255, 255, 255, 0.45)),
-    0 18px 44px -22px rgba(8, 20, 38, 0.48);
+  box-shadow: var(--shadow-lift);
 }
 .ee-list-menu button {
   text-align: left; padding: 5px 8px; border: 0; border-radius: 6px;
   background: transparent; color: var(--text-1); font-size: 12px; cursor: pointer;
 }
 .ee-list-menu button:hover { background: var(--surface-hover); }
+
+/* 快捷入口浮层（整条公式模板 / 表格区域选择）共用同一套紧凑胶囊材质 */
+.ee-quick-menu {
+  position: fixed;
+  z-index: 2147483000;
+  min-width: 168px;
+  max-height: min(360px, 70vh);
+  overflow-y: auto;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  border: 1px solid var(--ds-edge, var(--border-strong, var(--n3)));
+  border-radius: var(--ds-radius-panel, 10px);
+  background: var(--ds-fill-transient, var(--n1));
+  color: var(--ds-text-on-glass, var(--text-1));
+  box-shadow: var(--shadow-lift);
+}
+.ee-quick-menu-title {
+  padding: 3px 8px 5px;
+  font-size: 11px;
+  color: var(--text-2, var(--n5));
+  white-space: nowrap;
+}
+.ee-quick-menu button {
+  text-align: left;
+  padding: 6px 9px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-1);
+  font-size: 12px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.ee-quick-menu button:hover { background: var(--surface-hover); }
+
+/* 公式弹窗里的整条模板区：与结构片段同一套 chip，但一次插入完整公式 */
+.ee-math-full-tpls {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding-top: 4px;
+  border-top: 1px solid var(--n3);
+}
+.ee-math-full-tpls-label { font-size: 11px; color: var(--text-2, var(--n5)); }
+.ee-math-full-tpls-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.ee-math-full-tpls-row button {
+  padding: 4px 9px;
+  border: 1px solid var(--n3);
+  border-radius: 999px;
+  background: var(--n2);
+  color: var(--text-1);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+.ee-math-full-tpls-row button:hover { border-color: var(--accent); color: var(--accent); }
 
 /* 表格「边框 / 底色」工具栏入口与浮层：入口在表格工具栏里，浮层与下拉菜单同一套材质 */
 .ee-table-style {
@@ -620,12 +680,11 @@ html[data-show-line-numbers="false"] .ee-doc-blocks > div {
   flex-direction: column;
   gap: 6px;
   padding: 7px;
-  border: 1px solid var(--ds-edge, var(--border-strong, rgba(127, 140, 150, 0.36)));
-  border-radius: var(--ds-radius-panel, 12px);
-  background: var(--ds-fill-transient, var(--surface-content-raised, #fff));
-  color: var(--ds-text-on-glass, var(--text-1, #202820));
-  box-shadow: inset 0 1px 0 var(--ds-highlight, rgba(255, 255, 255, 0.45)),
-    0 18px 44px -22px rgba(8, 20, 38, 0.48);
+  border: 1px solid var(--ds-edge, var(--border-strong, var(--n3)));
+  border-radius: var(--ds-radius-panel, 10px);
+  background: var(--ds-fill-transient, var(--n1));
+  color: var(--ds-text-on-glass, var(--text-1));
+  box-shadow: var(--shadow-lift);
 }
 .ee-table-style-row {
   display: flex;
@@ -657,6 +716,105 @@ html[data-show-line-numbers="false"] .ee-doc-blocks > div {
   transition: transform var(--ds-dur-fast) var(--ease-out);
 }
 .ee-table-swatch:hover { transform: scale(1.08); }
+.ee-table-swatch.on { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+/* 统一的表格样式浮层：边框 / 底色 / 文字颜色三区 */
+.ee-table-style-pop.is-border { width: 268px; }
+.ee-table-style-pop.is-bg,
+.ee-table-style-pop.is-text { width: 244px; }
+.ee-table-style-tabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding-bottom: 5px;
+  border-bottom: 1px solid var(--n3);
+}
+.ee-table-style-tab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--ds-radius-control);
+  background: transparent;
+  color: var(--text-2);
+  cursor: pointer;
+}
+.ee-table-style-tab:hover { background: var(--surface-hover); color: var(--accent); }
+.ee-table-style-tab.on {
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+  background: color-mix(in srgb, var(--accent) 14%, var(--surface));
+  color: var(--accent);
+}
+.ee-table-style-hint { font-size: 11px; color: var(--text-2, var(--n5)); }
+.ee-table-style-sep { height: 1px; background: var(--n3); margin: 1px 0; }
+.ee-table-style-label { font-size: 11px; color: var(--text-2, var(--n5)); margin-top: 2px; }
+.ee-table-style-row.is-wrap { flex-wrap: wrap; }
+.ee-table-style-row.is-recent {
+  border-top: 1px dashed var(--n3);
+  padding-top: 5px;
+}
+.ee-table-style-mini-sep { width: 1px; height: 18px; background: var(--n3); margin: 0 2px; }
+.ee-table-style-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+}
+.ee-table-style-chip.is-num { min-width: 28px; padding: 0 5px; font-size: 11px; }
+.ee-table-style-num,
+.ee-table-style-hex {
+  height: 26px;
+  padding: 0 5px;
+  border: 1px solid var(--border, var(--n3));
+  border-radius: var(--ds-radius-control);
+  background: var(--surface-raised, var(--n2));
+  color: var(--text-1);
+  font: 400 11.5px/1 var(--font-body);
+}
+.ee-table-style-num { width: 52px; }
+.ee-table-style-hex { width: 76px; }
+.ee-table-color-input {
+  width: 24px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid var(--border-strong, var(--n3));
+  border-radius: 6px;
+  background: transparent;
+  cursor: pointer;
+}
+.ee-border-presets {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 4px;
+}
+.ee-border-preset {
+  display: grid;
+  place-items: center;
+  height: 30px;
+  padding: 0;
+  border: 1px solid var(--n3);
+  border-radius: 7px;
+  background: var(--n2);
+  color: var(--n7);
+  cursor: pointer;
+  transition: border-color var(--ds-dur-fast), color var(--ds-dur-fast), background var(--ds-dur-fast);
+}
+.ee-border-preset:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--n3);
+}
+.ee-border-line {
+  display: inline-block;
+  width: 16px;
+  border-top: 2px currentColor;
+}
+.ee-border-line.is-dashed { border-top-style: dashed; }
+.ee-border-line.is-dotted { border-top-style: dotted; }
+.ee-border-line.is-double { border-top: 3px double currentColor; }
 
 .ee-save {
   display: flex;
@@ -717,7 +875,7 @@ html[data-show-line-numbers="false"] .ee-doc-blocks > div {
 /* Monaco 行号槽与代码内容之间的细竖线（gutter 右边界） */
 .ee-code-host .monaco-editor .margin,
 .ee-code-host .monaco-editor .margin-view-overlays {
-  border-right: 1px solid #313B49;
+  border-right: 1px solid var(--n3);
 }
 
 /* 富文本：按段落/块编号的行号（软换行不另计） */
@@ -866,23 +1024,24 @@ html[data-show-line-numbers="false"] .ee-doc-blocks > div {
   color: var(--text-2);
 }
 
-/* 公式插入 / 编辑弹窗：固定高对比浅色，避免跟随主题或缩放变灰 */
+/* 公式插入 / 编辑弹窗：跟随全局明暗主题（--n* / --accent） */
 .ee-math-overlay {
   position: absolute; inset: 0; z-index: 2000;
   display: flex; align-items: center; justify-content: center;
-  background: rgba(6, 10, 18, .48);}
+  background: var(--scrim);
+}
 .ee-math-dialog {
   width: 760px; max-width: 96%; max-height: 94%; overflow-y: auto;
   padding: 20px 22px; box-sizing: border-box;
-  background: #fff; color: #1f2328;
-  border: 1px solid #cbd5e1; border-radius: var(--ds-radius-panel);
-  box-shadow: 0 20px 60px rgba(0, 0, 0, .32);
+  background: var(--n1); color: var(--n7);
+  border: 1px solid var(--n3); border-radius: var(--ds-radius-panel);
+  box-shadow: var(--shadow-lift);
   font-size: 14px;
 }
 /* R8：源码与可视化同屏分栏 */
 .ee-math-split { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .ee-math-split-col { min-width: 0; }
-.ee-math-split-label { font-size: 12px; color: #475569; font-weight: 600; margin-bottom: 5px; }
+.ee-math-split-label { font-size: 12px; color: var(--n5); font-weight: 600; margin-bottom: 5px; }
 /* 所见即所得：整块可点（公式铺满整列，点哪儿都在框内），宽度与右侧源码框完全对齐。
    注意不要再给外层加内距——会和 math-field 自身 12/14 的内距叠加，框看着变窄。 */
 .ee-math-field-wrap {
@@ -912,75 +1071,103 @@ html[data-show-line-numbers="false"] .ee-doc-blocks > div {
 .ML__keyboard .MLK__plate { pointer-events: auto !important; }
 .ee-math-title {
   display: flex; align-items: baseline; justify-content: space-between; gap: 12px;
-  font-weight: 700; font-size: 16px; margin-bottom: 14px; color: #0f172a;
+  font-weight: 700; font-size: 16px; margin-bottom: 14px; color: var(--n7);
 }
-.ee-math-title-hint { font-size: 12px; font-weight: 400; color: #64748b; }
+.ee-math-title-hint { font-size: 12px; font-weight: 400; color: var(--n8); }
 .ee-math-mode { display: flex; gap: 8px; align-items: center; margin-bottom: 10px; }
 .ee-math-mode button,
 .ee-math-templates button,
 .ee-math-actions button {
-  border: 1px solid #cbd5e1; border-radius: 7px; background: #fff; color: #1f2937;
+  border: 1px solid var(--n3); border-radius: 7px; background: var(--n1); color: var(--n7);
   cursor: pointer; font-size: 13px; padding: 6px 14px;
 }
 .ee-math-mode button:hover,
 .ee-math-templates button:hover,
-.ee-math-actions button:hover:not(:disabled) { background: #f1f5f9; border-color: #94a3b8; }
-.ee-math-mode button.on { background: #0969da; color: #fff; border-color: #0969da; }
+.ee-math-actions button:hover:not(:disabled) { background: var(--n2); border-color: var(--n4); }
+.ee-math-mode button.on { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
 .ee-math-mode button:disabled { opacity: .55; cursor: not-allowed; }
-.ee-math-mode-note { font-size: 12px; color: #64748b; }
-.ee-math-mode button.ee-math-source-toggle { margin-left: auto; background: #eff6ff; border-color: #bfdbfe; color: #1d4ed8; }
+.ee-math-mode-note { font-size: 12px; color: var(--n5); }
+.ee-math-mode button.ee-math-source-toggle { margin-left: auto; background: color-mix(in srgb, var(--accent) 12%, var(--n1)); border-color: color-mix(in srgb, var(--accent) 35%, var(--n3)); color: var(--accent); }
 .ee-math-templates { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
-.ee-math-templates button { padding: 4px 10px; font-size: 12px; background: #f1f5f9; }
+.ee-math-templates button { padding: 4px 10px; font-size: 12px; background: var(--n2); }
 /* 占位符按钮：和模板按钮同排，但用虚线框表示"插空档"而不是套模板 */
 .ee-math-templates button.ee-math-ph-btn {
-  background: #fff; border-style: dashed; border-color: #94a3b8; color: #475569;
+  background: var(--n1); border-style: dashed; border-color: var(--n4); color: var(--n5);
 }
-.ee-math-templates button.ee-math-ph-btn:hover { background: #f1f5f9; border-color: #64748b; }
+.ee-math-templates button.ee-math-ph-btn:hover { background: var(--n2); border-color: var(--n5); }
+.ee-math-grid-bar {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+  margin-bottom: 10px; padding: 6px 8px;
+  border: 1px solid var(--n3); border-radius: 8px; background: var(--n2);
+}
+.ee-math-grid-label { font-size: 11px; color: var(--n5); font-weight: 600; margin-right: 2px; }
+.ee-math-grid-select,
+.ee-math-grid-dim input {
+  height: 26px; border: 1px solid var(--n3); border-radius: 6px;
+  background: var(--n1); color: var(--n7); font-size: 12px; padding: 0 6px;
+}
+.ee-math-grid-dim { display: inline-flex; align-items: center; gap: 3px; font-size: 11px; color: var(--n5); }
+.ee-math-grid-dim input { width: 42px; text-align: center; padding: 0 2px; }
+.ee-math-grid-insert,
+.ee-math-grid-preset,
+.ee-math-grid-op {
+  height: 26px; padding: 0 8px; border: 1px solid var(--n3); border-radius: 6px;
+  background: var(--n1); color: var(--n7); font-size: 11.5px; cursor: pointer;
+}
+.ee-math-grid-insert {
+  background: color-mix(in srgb, var(--accent) 12%, var(--n1));
+  border-color: color-mix(in srgb, var(--accent) 42%, var(--n3));
+  color: var(--accent); font-weight: 600;
+}
+.ee-math-grid-preset:hover,
+.ee-math-grid-op:hover,
+.ee-math-grid-insert:hover { border-color: var(--accent); color: var(--accent); }
+.ee-math-grid-sep { width: 1px; height: 16px; background: var(--n3); margin: 0 1px; }
 /* MathLive 所见即所得公式输入框 */
 .ee-math-dialog math-field {
   display: block; width: 100%; min-height: 88px;
   font-size: 20px; padding: 12px 14px; box-sizing: border-box;
-  border: 1px solid #94a3b8; border-radius: 8px; background: #fff; color: #0f172a;
+  border: 1px solid var(--n4); border-radius: 8px; background: var(--n9); color: var(--n7);
 }
-.ee-math-dialog math-field:focus-within { outline: 2px solid rgba(9, 105, 218, .32); border-color: #0969da; }
+.ee-math-dialog math-field:focus-within { outline: 2px solid rgba(var(--accent-rgb), .32); border-color: var(--accent); }
 .ee-math-input {
   width: 100%; min-height: 92px; padding: 10px 12px; box-sizing: border-box;
-  border: 1px solid #94a3b8; border-radius: 8px; resize: vertical;
-  background: #fff; color: #0f172a;
+  border: 1px solid var(--n4); border-radius: 8px; resize: vertical;
+  background: var(--n1); color: var(--n7);
   font-family: var(--font-mono); font-size: 14px; line-height: 1.55;
 }
-.ee-math-input:focus { outline: 2px solid rgba(9, 105, 218, .32); border-color: #0969da; }
+.ee-math-input:focus { outline: 2px solid rgba(var(--accent-rgb), .32); border-color: var(--accent); }
 /* R11：手写公式面板 */
 .ee-handwrite {
-  border: 1px solid #bfdbfe; border-radius: 10px; background: #f8fbff;
+  border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--n3)); border-radius: 10px; background: var(--n9);
   padding: 12px; margin-bottom: 12px;
 }
 .ee-handwrite-head {
   display: flex; align-items: center; justify-content: space-between;
-  font-weight: 700; font-size: 14px; color: #1d4ed8; margin-bottom: 8px;
+  font-weight: 700; font-size: 14px; color: var(--accent); margin-bottom: 8px;
 }
 .ee-handwrite-head-actions { display: flex; align-items: center; gap: 6px; }
 .ee-handwrite-expand {
-  border: 1px solid #bfdbfe; border-radius: 6px; background: #eff6ff; color: #1d4ed8;
+  border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--n3)); border-radius: 6px; background: color-mix(in srgb, var(--accent) 12%, var(--n1)); color: var(--accent);
   cursor: pointer; font-size: 12px; padding: 3px 10px;
 }
-.ee-handwrite-expand:hover { background: #dbeafe; }
+.ee-handwrite-expand:hover { background: color-mix(in srgb, var(--accent) 20%, var(--n1)); }
 .ee-handwrite-close {
   border: none; background: transparent; cursor: pointer;
-  color: #64748b; font-size: 16px; line-height: 1; padding: 2px 6px;
+  color: var(--n5); font-size: 16px; line-height: 1; padding: 2px 6px;
 }
-.ee-handwrite-close:hover { color: #b91c1c; }
+.ee-handwrite-close:hover { color: var(--err); }
 .ee-handwrite-canvas {
   display: block; width: 100%; height: auto; aspect-ratio: 2 / 1;
-  background: #fff; border: 1px solid #94a3b8; border-radius: 8px;
+  background: var(--n1); border: 1px solid var(--n4); border-radius: 8px;
   touch-action: none; cursor: crosshair; outline: none;
 }
-.ee-handwrite-canvas:focus { border-color: #0969da; box-shadow: 0 0 0 2px rgba(9, 105, 218, .18); }
+.ee-handwrite-canvas:focus { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(var(--accent-rgb), .18); }
 /* R15：放大模式挂到 body，铺满窗口，便于书写多行方程组 */
 .ee-handwrite.expanded {
   position: fixed; inset: 0; z-index: 4000;
   margin: 0; padding: 20px; display: flex; flex-direction: column;
-  background: #f8fbff;
+  background: var(--n9);
 }
 .ee-handwrite.expanded .ee-handwrite-canvas {
   /* 保持 2:1 等比，避免字形在屏幕与模型坐标系之间变形 */
@@ -992,43 +1179,43 @@ html[data-show-line-numbers="false"] .ee-doc-blocks > div {
   display: flex; align-items: center; gap: 8px; margin-top: 8px;
 }
 .ee-handwrite-bar button {
-  border: 1px solid #cbd5e1; border-radius: 7px; background: #fff; color: #1f2937;
+  border: 1px solid var(--n3); border-radius: 7px; background: var(--n1); color: var(--n7);
   cursor: pointer; font-size: 13px; padding: 6px 14px; white-space: nowrap;
 }
-.ee-handwrite-bar button:hover:not(:disabled) { background: #f1f5f9; }
-.ee-handwrite-bar button.primary { background: #0969da; color: #fff; border-color: #0969da; }
+.ee-handwrite-bar button:hover:not(:disabled) { background: var(--n2); }
+.ee-handwrite-bar button.primary { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
 .ee-handwrite-bar button:disabled { opacity: .5; cursor: not-allowed; }
-.ee-handwrite-status { flex: 1; font-size: 12px; color: #64748b; min-width: 0; }
-.ee-handwrite-status.err { color: #b91c1c; }
+.ee-handwrite-status { flex: 1; font-size: 12px; color: var(--n5); min-width: 0; }
+.ee-handwrite-status.err { color: var(--err); }
 .ee-math-preview {
   min-height: 96px; margin: 12px 0; padding: 12px;
-  border: 1px solid #cbd5e1; border-radius: 8px; background: #f8fafc; color: #0f172a;
+  border: 1px solid var(--n3); border-radius: 8px; background: var(--n9); color: var(--n7);
   display: flex; align-items: center; justify-content: center;
   overflow-x: auto; font-size: 16px;
 }
-.ee-math-preview.invalid { background: #fef2f2; border-color: #ef4444; color: #b91c1c; }
-.ee-math-hint { color: #64748b; font-size: 13px; }
+.ee-math-preview.invalid { background: color-mix(in srgb, var(--err) 10%, var(--n1)); border-color: var(--err); color: var(--err); }
+.ee-math-hint { color: var(--n5); font-size: 13px; }
 .ee-math-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
-.ee-math-actions button.danger { margin-right: auto; color: #b91c1c; border-color: #fca5a5; }
-.ee-math-actions button.primary { background: #0969da; color: #fff; border-color: #0969da; }
+.ee-math-actions button.danger { margin-right: auto; color: var(--err); border-color: color-mix(in srgb, var(--err) 45%, var(--n3)); }
+.ee-math-actions button.primary { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
 .ee-math-actions button:disabled { opacity: .5; cursor: not-allowed; }
 
 /* 资料夹图片条目：编辑器内大图查看（缩放 + 适应窗口） */
 .ee-image-view {
   display: flex; flex-direction: column; height: 100%; min-height: 0;
-  background: #1b1e24;
+  background: var(--n0);
 }
 .ee-image-bar {
   display: flex; align-items: center; gap: 6px; padding: 8px 12px; flex: 0 0 auto;
-  color: #e7edf7; border-bottom: 1px solid rgba(255,255,255,.10);
+  color: var(--n7); border-bottom: 1px solid var(--n3);
 }
 .ee-image-zoom { min-width: 46px; text-align: center; font-size: 12px; font-variant-numeric: tabular-nums; }
 .ee-image-fit {
-  margin-left: auto; border: 1px solid rgba(255,255,255,.18); border-radius: 7px;
-  background: rgba(255,255,255,.06); color: #e7edf7; font: inherit; font-size: 12px;
+  margin-left: auto; border: 1px solid var(--n3); border-radius: 7px;
+  background: var(--n2); color: var(--n7); font: inherit; font-size: 12px;
   padding: 4px 10px; cursor: pointer;
 }
-.ee-image-fit:hover { background: rgba(255,255,255,.12); }
+.ee-image-fit:hover { background: var(--n3); }
 .ee-image-stage {
   flex: 1 1 auto; min-height: 0; overflow: auto; display: flex;
   align-items: center; justify-content: center; padding: 16px;
@@ -1036,7 +1223,7 @@ html[data-show-line-numbers="false"] .ee-doc-blocks > div {
 .ee-image-stage img {
   max-width: 100%; max-height: 100%; transform-origin: center center;
   transition: transform .12s ease-out; user-select: none; -webkit-user-drag: none;
-  box-shadow: 0 8px 28px -12px rgba(0,0,0,.7); border-radius: 4px;
+  box-shadow: var(--shadow-lift); border-radius: 4px;
 }
 
 /* ---------- 翻译（2026-12）：标题栏原文/译文切换 + 底栏免责提示 ---------- */
@@ -1058,7 +1245,7 @@ html[data-show-line-numbers="false"] .ee-doc-blocks > div {
 }
 .ee-trans-btn.on { color: var(--accent); }
 .ee-kind-trans {
-  color: var(--accent-text, #fff);
+  color: var(--accent-text);
   background: var(--accent);
 }
 .ee-trans-progress .ee-progress-bar {
@@ -1096,7 +1283,7 @@ html[data-show-line-numbers="false"] .ee-doc-blocks > div {
 }
 .ee-trans-dir button:hover { background: var(--hover); }
 .ee-trans-dir button.on {
-  color: var(--accent-text, #fff);
+  color: var(--accent-text);
   background: var(--accent);
 }
 /* 未译出的段落：给段号，点一下只重翻这一段 */
@@ -1110,7 +1297,7 @@ html[data-show-line-numbers="false"] .ee-doc-blocks > div {
   font-size: 12px;
   color: var(--text-2);
   border-bottom: 1px solid var(--border);
-  background: color-mix(in srgb, var(--warn, #d97706) 8%, transparent);
+  background: color-mix(in srgb, var(--warn) 8%, transparent);
 }
 .ee-trans-bad button {
   height: 22px;

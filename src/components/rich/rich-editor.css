@@ -21,7 +21,7 @@
   min-width: 42px;
   padding: 6px 9px;
   /* 边框由表格属性驱动（工具栏「边框」）：线型/粗细/颜色三者写在 table 的 data-* 上 */
-  border: var(--tbl-border, 1px solid var(--border, #dbe4df));
+  border: var(--tbl-border, 1px solid var(--border, var(--n3)));
   /* OCR 表格以单元格为单位居中显示（2026-11-26 用户要求） */
   text-align: center;
   vertical-align: middle;
@@ -51,7 +51,7 @@
   content: "";
   position: absolute;
   inset: 0;
-  background: color-mix(in srgb, var(--accent, #2f8f6b) 18%, transparent);
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
   pointer-events: none;
 }
 
@@ -61,7 +61,7 @@
   top: 0;
   bottom: 0;
   width: 4px;
-  background: var(--accent, #2f8f6b);
+  background: var(--accent);
   pointer-events: none;
 }
 
@@ -113,18 +113,39 @@ body.rich-col-resizing * {
   width: 18px;
   height: 18px;
   padding: 0;
-  border: 1px solid color-mix(in srgb, var(--accent, #2f8f6b) 55%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent) 55%, transparent);
   border-radius: 50%;
-  background: var(--surface, #fff);
-  color: var(--accent, #2f8f6b);
+  background: var(--surface, var(--n1));
+  color: var(--accent);
   cursor: pointer;
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.16);
+  box-shadow: var(--shadow-lift);
   transition: background-color .12s ease, color .12s ease, transform .12s ease;
 }
 .rich-table-edge-btn:hover {
-  background: var(--accent, #2f8f6b);
-  color: var(--accent-text, #fff);
+  background: var(--accent);
+  color: var(--accent-text);
   transform: scale(1.12);
+}
+
+/* 表格快捷选择按钮：SVG 符号，贴在表/行/列外侧，与边缘加号样式同族 */
+.rich-table-select-btn {
+  z-index: 7;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+  border-radius: 6px;
+  background: var(--surface, var(--n1));
+  color: var(--accent);
+  box-shadow: var(--shadow-lift, 0 4px 12px rgba(0, 0, 0, 0.16));
+  cursor: pointer;
+}
+.rich-table-select-btn:hover {
+  background: var(--accent);
+  color: var(--accent-text);
 }
 
 .rich-editor-host .ProseMirror p {
@@ -152,18 +173,15 @@ body.rich-col-resizing * {
   max-height: 380px;
   overflow-y: auto;
   padding: 5px;
-  border: 1px solid var(--border, #e2e8e4);
+  border: 1px solid var(--border, var(--n3));
   border-radius: 10px;
-  background: var(--surface, #fff);
-  box-shadow: 0 14px 38px rgba(0, 0, 0, 0.28);
+  background: var(--surface, var(--n1));
+  box-shadow: var(--shadow-lift);
 }
 /* 玻璃主题：菜单需要足够实的底色，否则会透出下方表格文字看不清。
    明/暗分别向白/黑混合到 90% 实底，既跟随主题色相又不透字。 */
-html[data-theme="light"] .rich-table-menu {
-  background-color: color-mix(in srgb, var(--ds-fill-transient) 88%, white) !important;
-}
-html[data-theme="dark"] .rich-table-menu {
-  background-color: color-mix(in srgb, var(--ds-fill-transient) 88%, #0c1420) !important;
+html[data-theme] .rich-table-menu {
+  background-color: var(--ds-fill-transient, var(--n1)) !important;
 }
 
 .rich-table-menu button {
@@ -173,7 +191,7 @@ html[data-theme="dark"] .rich-table-menu {
   border: 0;
   border-radius: var(--ds-radius-control);
   background: transparent;
-  color: var(--text-1, #1b2a24);
+  color: var(--text-1);
   font-size: 13px;
   text-align: left;
   white-space: nowrap;
@@ -181,15 +199,15 @@ html[data-theme="dark"] .rich-table-menu {
 }
 
 .rich-table-menu button:hover {
-  background: var(--surface-hover, #eef3f0);
-  color: var(--accent, #2f8f6b);
+  background: var(--surface-hover, var(--n2));
+  color: var(--accent);
 }
 
 .rich-table-menu-sep {
   display: block;
   height: 1px;
   margin: 3px 4px;
-  background: var(--border, #e2e8e4);
+  background: var(--border, var(--n3));
 }
 
 /* 边框 / 底色两行：标签 + 一排小按钮 + 色块，跟菜单其它项同一套字色与 hover */
@@ -202,7 +220,7 @@ html[data-theme="dark"] .rich-table-menu {
 .rich-table-style-label {
   flex: none;
   width: 28px;
-  color: var(--text-3, var(--text-2, #667));
+  color: var(--text-3, var(--text-2));
   font-size: 12px;
 }
 .rich-table-style-row {
@@ -214,27 +232,27 @@ html[data-theme="dark"] .rich-table-menu {
 .rich-table-menu .rich-table-style-btn {
   width: auto;
   padding: 2px 7px;
-  border: 1px solid var(--border, #e2e8e4);
+  border: 1px solid var(--border, var(--n3));
   border-radius: 6px;
   font-size: 12px;
   line-height: 18px;
   text-align: center;
 }
 .rich-table-menu .rich-table-style-btn:hover {
-  border-color: var(--accent, #2f8f6b);
-  color: var(--accent, #2f8f6b);
+  border-color: var(--accent);
+  color: var(--accent);
 }
 .rich-table-menu .rich-table-swatch {
   width: 18px;
   height: 18px;
   padding: 0;
-  border: 1px solid var(--border, #e2e8e4);
+  border: 1px solid var(--border, var(--n3));
   border-radius: 999px;
   cursor: pointer;
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .35);
+  box-shadow: inset 0 0 0 1px var(--n3);
 }
 .rich-table-menu .rich-table-swatch:hover {
-  border-color: var(--accent, #2f8f6b);
+  border-color: var(--accent);
   transform: scale(1.08);
 }
 
@@ -246,7 +264,7 @@ html[data-theme="dark"] .rich-table-menu {
 }
 
 .rich-editor-prosemirror .ProseMirror-selectednode img {
-  outline: 2px solid var(--accent, #2f8f6b);
+  outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
 
@@ -257,9 +275,9 @@ html[data-theme="dark"] .rich-table-menu {
   transition: background .12s ease, box-shadow .12s ease;
 }
 .rich-editor-prosemirror .tiptap-mathematics-render--editable:hover {
-  background: rgba(9, 105, 218, .08);
-  box-shadow: 0 0 0 2px rgba(9, 105, 218, .24);
+  background: rgba(var(--accent-rgb), .08);
+  box-shadow: 0 0 0 2px rgba(var(--accent-rgb), .24);
 }
 .rich-editor-prosemirror .ProseMirror-selectednode .tiptap-mathematics-render {
-  box-shadow: 0 0 0 2px var(--accent, #2f8f6b);
+  box-shadow: 0 0 0 2px var(--accent);
 }

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { Editor } from "@tiptap/react";
-import { getCurrentWindow } from "@tauri-apps/api/window";
+import { currentMonitor, getCurrentWindow } from "@tauri-apps/api/window";
 import { listen } from "@tauri-apps/api/event";
 import { api, toLocalUrl } from "../../lib/api";
 import { kindLabelZh } from "../../lib/format";
@@ -31,6 +31,15 @@ import { collectDocUnits, applyDocUnits } from "../../lib/docTranslate";
 import type { OcrBox, OcrMode, OcrSourceRef, TransSegment } from "../../types";
 import { useEditorPrefsStore } from "../../store/editorPrefs";
 import katex from "katex";
+import {
+  FULL_MATH_TEMPLATES,
+  MATH_GRID_KINDS,
+  adjustMathGrid,
+  buildMathGrid,
+  hasMathGrid,
+  type MathGridKind,
+  type MathGridOp,
+} from "../../lib/math-templates";
 import "katex/dist/katex.min.css";
 import "./editor.css";
 
@@ -174,26 +183,26 @@ function defineIcCodeTheme(monaco: MonacoNs) {
     inherit: true,
     rules: [],
     colors: {
-      "editor.background": "#171C24",
-      "editor.foreground": "#E9EFF7",
-      "editorLineNumber.foreground": "#6B7789",
-      "editorLineNumber.activeForeground": "#C9D4E3",
-      "editorCursor.foreground": "#8FD3B6",
-      "editor.selectionBackground": "#2F4A62",
-      "editor.inactiveSelectionBackground": "#28394A",
-      "editor.lineHighlightBackground": "#202732",
-      "editorIndentGuide.background1": "#313C4A",
-      "editorWidget.background": "#202732",
-      "editorWidget.border": "#3A4452",
-      "editorGutter.background": "#171C24",
-      "editorSuggestWidget.background": "#202732",
-      "editorSuggestWidget.border": "#3A4452",
-      "editorHoverWidget.background": "#202732",
-      "editorHoverWidget.border": "#3A4452",
-      "input.background": "#171C24",
-      "input.foreground": "#E9EFF7",
-      "input.border": "#3A4452",
-      "focusBorder": "#5C8F7A",
+      "editor.background": "#1D1B18",
+      "editor.foreground": "#EDE7DD",
+      "editorLineNumber.foreground": "#8D8578",
+      "editorLineNumber.activeForeground": "#D8CFC2",
+      "editorCursor.foreground": "#64D2FF",
+      "editor.selectionBackground": "#54402E",
+      "editor.inactiveSelectionBackground": "#3E3328",
+      "editor.lineHighlightBackground": "#26231F",
+      "editorIndentGuide.background1": "#3D3832",
+      "editorWidget.background": "#26231F",
+      "editorWidget.border": "#3D3832",
+      "editorGutter.background": "#1D1B18",
+      "editorSuggestWidget.background": "#26231F",
+      "editorSuggestWidget.border": "#3D3832",
+      "editorHoverWidget.background": "#26231F",
+      "editorHoverWidget.border": "#3D3832",
+      "input.background": "#1D1B18",
+      "input.foreground": "#EDE7DD",
+      "input.border": "#3D3832",
+      "focusBorder": "#007AFF",
     },
   });
 }
@@ -316,6 +325,9 @@ export default function EntryEditorPage() {
   // R11：手写识别状态
   const [mathHandwritingOpen, setMathHandwritingOpen] = useState(false);
   const mathFieldRef = useRef<MathFieldHandle | null>(null);
+  const [gridKind, setGridKind] = useState<MathGridKind>("pmatrix");
+  const [gridRows, setGridRows] = useState(2);
+  const [gridCols, setGridCols] = useState(2);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [exporting, setExporting] = useState(false);
@@ -330,17 +342,24 @@ export default function EntryEditorPage() {
   const [fullscreen, setFullscreen] = useState(false);
   /** 列表样式小菜单：null 关闭；kind 决定显示编号还是符号；x/y 是 portal 到 body 的视口坐标 */
   const [listMenu, setListMenu] = useState<null | { kind: "ol" | "ul"; x: number; y: number }>(null);
+  /** 工具栏「整条公式模板」一键插入菜单 */
+  const [mathTplMenu, setMathTplMenu] = useState<null | { x: number; y: number }>(null);
 
-  // 列表菜单：portal 到 body 用固定坐标，彻底躲开工具栏的 overflow 裁剪（点开就被遮住的问题）。
+  // 工具栏下拉菜单：portal 到 body 用固定坐标，彻底躲开工具栏的 overflow 裁剪（点开就被遮住的问题）。
   useEffect(() => {
-    if (!listMenu) return;
+    if (!listMenu && !mathTplMenu) return;
     const onDown = (e: MouseEvent) => {
       const el = e.target as HTMLElement | null;
-      if (el?.closest?.(".ee-list-menu") || el?.closest?.(".ee-list-btn-caret")) return;
+      if (el?.closest?.(".ee-list-menu") || el?.closest?.(".ee-list-btn-caret") || el?.closest?.(".ee-quick-menu")) return;
       setListMenu(null);
+      setMathTplMenu(null);
     };
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setListMenu(null); };
-    const onScroll = () => setListMenu(null);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      setListMenu(null);
+      setMathTplMenu(null);
+    };
+    const onScroll = () => { setListMenu(null); setMathTplMenu(null); };
     window.addEventListener("mousedown", onDown, true);
     window.addEventListener("keydown", onKey, true);
     window.addEventListener("scroll", onScroll, true);
@@ -351,7 +370,7 @@ export default function EntryEditorPage() {
       window.removeEventListener("scroll", onScroll, true);
       window.removeEventListener("resize", onScroll);
     };
-  }, [listMenu]);
+  }, [listMenu, mathTplMenu]);
   const winRef = useRef(getCurrentWindow());
   // 缩放仅作用于编辑内容（不缩放窗口 UI）：富文本字号 / 代码字号
   const [richZoom, setRichZoom] = useState(1);
@@ -1231,7 +1250,6 @@ export default function EntryEditorPage() {
       if (richEditor) {
         // getJSON 是结构真源；getHTML 是同一份文档的序列化，导出解析器消费 HTML。
         const json = richEditor.getJSON();
-        void api.logLine(`[export] layout json blocks=${Array.isArray(json.content) ? json.content.length : 0}`);
         await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
         html = richEditor.getHTML();
       } else if (richView === "source") {
@@ -1314,9 +1332,31 @@ export default function EntryEditorPage() {
   const openMathKeyboard = useCallback(async () => {
     try {
       const win = getCurrentWindow();
-      const [pos, size] = await Promise.all([win.outerPosition(), win.outerSize()]);
-      const x = pos.x + size.width - 32;
-      const y = pos.y + Math.round(size.height * 0.16);
+      const [pos, size, scale, monitor] = await Promise.all([
+        win.outerPosition(),
+        win.outerSize(),
+        win.scaleFactor(),
+        currentMonitor(),
+      ]);
+      const safeScale = scale > 0 ? scale : 1;
+      const x0 = pos.x / safeScale;
+      const y0 = pos.y / safeScale;
+      const w0 = size.width / safeScale;
+      const h0 = size.height / safeScale;
+      const kbW = 560;
+      const kbH = 300;
+      const gap = 8;
+      let x = x0 + w0 - 32;
+      let y = y0 + Math.round(h0 * 0.16);
+      if (monitor) {
+        const ms = monitor.scaleFactor > 0 ? monitor.scaleFactor : 1;
+        const mx = monitor.position.x / ms;
+        const my = monitor.position.y / ms;
+        const mw = monitor.size.width / ms;
+        const mh = monitor.size.height / ms;
+        x = Math.max(mx + gap, Math.min(x, mx + mw - kbW - gap));
+        y = Math.max(my + gap, Math.min(y, my + mh - kbH - gap));
+      }
       await api.openMathKeyboard(Math.round(x), Math.round(y));
     } catch (e) {
       void api.logLine(`[mathkbd] open fail: ${String(e)}`);
@@ -1324,10 +1364,33 @@ export default function EntryEditorPage() {
     }
   }, [push]);
 
+  // 公式弹窗内对矩阵/cases/aligned/方程组等环境动态增减行列：
+  // 优先调用 MathLive 原生命令保留光标位置；若未生效则回退到 LaTeX 环境改写。
+  const runMathGridOp = useCallback(
+    (op: MathGridOp) => {
+      const cmdMap: Record<MathGridOp, "addRowAfter" | "removeRow" | "addColumnAfter" | "removeColumn"> = {
+        addRow: "addRowAfter",
+        removeRow: "removeRow",
+        addCol: "addColumnAfter",
+        removeCol: "removeColumn",
+      };
+      const mf = mathFieldRef.current;
+      if (mf && mf.execCommand(cmdMap[op])) return;
+      const cur = mf?.getValue() ?? mathLatex;
+      const next = adjustMathGrid(cur, op);
+      if (next && next !== cur) {
+        onMathSourceChange(next);
+        mf?.focus();
+      }
+    },
+    [mathLatex, onMathSourceChange],
+  );
+
   // 屏幕键盘把「点了哪个结构」发过来 → 插进当前公式（光标落在第一个占位符里）
   useEffect(() => {
     if (!mathOpen) return;
-    let un: (() => void) | undefined;
+    let unInsert: (() => void) | undefined;
+    let unGridOp: (() => void) | undefined;
     void listen<string>("math-key-insert", (ev) => {
       const latex = ev.payload;
       if (typeof latex !== "string" || !latex) return;
@@ -1339,10 +1402,21 @@ export default function EntryEditorPage() {
         setMathLatex((v) => `${v}${latex}`);
       }
     }).then((f) => {
-      un = f;
+      unInsert = f;
     });
-    return () => un?.();
-  }, [mathOpen]);
+    void listen<MathGridOp>("math-grid-op", (ev) => {
+      const op = ev.payload;
+      if (op === "addRow" || op === "removeRow" || op === "addCol" || op === "removeCol") {
+        runMathGridOp(op);
+      }
+    }).then((f) => {
+      unGridOp = f;
+    });
+    return () => {
+      unInsert?.();
+      unGridOp?.();
+    };
+  }, [mathOpen, runMathGridOp]);
 
   /** 打开公式弹窗：插入模式 */
   const openMathInsert = useCallback(() => {
@@ -1390,6 +1464,20 @@ export default function EntryEditorPage() {
     }
     closeMathDialog();
   }, [richEditor, mathLatex, mathDisplay, mathEditPos, push, closeMathDialog]);
+
+  /** 一键插入整条完整公式模板：内容与结构一次到位，直接落成公式节点 */
+  const insertFullMath = useCallback((latex: string, display: boolean) => {
+    if (!richEditor) return;
+    try {
+      katex.renderToString(latex, { throwOnError: true, displayMode: display });
+    } catch {
+      push("模板公式渲染失败，请检查 LaTeX", "err");
+      return;
+    }
+    const chain = richEditor.chain().focus();
+    if (display) chain.insertBlockMath({ latex }).run();
+    else chain.insertInlineMath({ latex }).run();
+  }, [richEditor, push]);
 
   /** 删除当前正在编辑的公式节点 */
   const doDeleteMath = useCallback(() => {
@@ -1450,7 +1538,9 @@ export default function EntryEditorPage() {
         setPinned(next);
         // 写进条目数据：下次打开这条条目时按它恢复
         if (id && source === "entry") {
-          await api.setEntryOnTop(id, next).catch(() => {});
+          await api.setEntryOnTop(id, next).catch(() => {
+            push("置顶状态未能保存", "err");
+          });
         }
         push(next ? "已置顶：窗口保持在最前面" : "已取消置顶", "ok");
       } catch {
@@ -1868,6 +1958,30 @@ export default function EntryEditorPage() {
                 {RICH_TOOLBAR.map((btn) =>
                   btn.key.startsWith("sep") ? (
                     <span key={btn.key} className="ee-toolbar-sep" aria-hidden="true" />
+                  ) : btn.key === "formula" ? (
+                    <div key={btn.key} className="ee-list-btn-wrap">
+                      <button
+                        type="button"
+                        className="ee-toolbar-btn"
+                        title={btn.title}
+                        disabled={!richEditor || richView !== "layout"}
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => openMathInsert()}
+                      >
+                        {btn.icon}
+                      </button>
+                      <button
+                        type="button"
+                        className="ee-list-btn-caret"
+                        title="整条公式模板：一键插入完整公式（内容与结构）"
+                        disabled={!richEditor || richView !== "layout"}
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={(ev) => {
+                          const r = ev.currentTarget.getBoundingClientRect();
+                          setMathTplMenu((prev) => prev ? null : { x: Math.max(6, Math.min(r.left - 140, window.innerWidth - 230)), y: r.bottom + 4 });
+                        }}
+                      >▾</button>
+                    </div>
                   ) : btn.key === "ol" || btn.key === "ul" ? (
                     <div key={btn.key} className="ee-list-btn-wrap">
                       <button
@@ -1902,10 +2016,6 @@ export default function EntryEditorPage() {
                       disabled={!richEditor || richView !== "layout"}
                       onMouseDown={(e) => e.preventDefault()}
                       onClick={() => {
-                        if (btn.key === "formula") {
-                          openMathInsert();
-                          return;
-                        }
                         richEditor && btn.run(richEditor);
                       }}
                     >
@@ -1959,6 +2069,28 @@ export default function EntryEditorPage() {
               </div>,
               document.body,
             )}
+            {/* 整条公式模板：一键插入完整公式节点，与结构片段弹窗互补 */}
+            {mathTplMenu && createPortal(
+              <div
+                className="ee-quick-menu"
+                style={{ position: "fixed", left: mathTplMenu.x, top: mathTplMenu.y }}
+                onMouseDown={(e) => e.stopPropagation()}
+              >
+                <div className="ee-quick-menu-title">整条公式模板 · 一键插入</div>
+                {FULL_MATH_TEMPLATES.map((t) => (
+                  <button
+                    key={t.label}
+                    type="button"
+                    title={t.latex}
+                    onClick={() => {
+                      insertFullMath(t.latex, !!t.display);
+                      setMathTplMenu(null);
+                    }}
+                  >{t.label}</button>
+                ))}
+              </div>,
+              document.body,
+            )}
             {/* 表格工具：文档里有表格就常显（不再等光标落到单元格里才冒出来） */}
             {mode === "rich" && richView === "layout" && hasTable && (
               <div className="ee-table-toolbar" role="toolbar" aria-label="表格工具">
@@ -1971,11 +2103,13 @@ export default function EntryEditorPage() {
                       type="button"
                       className={`ee-table-tool-btn${richEditor && btn.active?.(richEditor) ? " active" : ""}`}
                       title={btn.title}
-                      disabled={!richEditor}
+                      aria-label={btn.label ?? btn.title}
+                      disabled={!richEditor || !!btn.disabled?.(richEditor)}
                       onMouseDown={(e) => e.preventDefault()}
                       onClick={() => richEditor && btn.run(richEditor)}
                     >
                       {btn.icon}
+                      {btn.label && <span className="ee-table-tool-label">{btn.label}</span>}
                     </button>
                   ),
                 )}
@@ -2014,7 +2148,7 @@ export default function EntryEditorPage() {
                       htmlSnapshotRef.current = html;
                     }}
                     onSelectionUpdate={() => setToolTick((n) => n + 1)}
-                    onOpenUrl={(url) => void api.openUrl(url).catch(() => {})}
+                    onOpenUrl={(url) => void api.openUrl(url).catch(() => push("打开链接失败", "err"))}
                     onEditMath={openMathEdit}
                     onImageError={(msg) => push(msg, "err")}
                   />
@@ -2116,6 +2250,98 @@ export default function EntryEditorPage() {
                 }}
               >占位符 □</button>
             </div>
+            {/* 动态行列结构生成器：矩阵 / 分段函数 / 多行对齐 / 方程组 / 阵列均支持任意 m×n 与后续 +/− 行列 */}
+            {(() => {
+              const meta = MATH_GRID_KINDS.find((g) => g.id === gridKind) ?? MATH_GRID_KINDS[0];
+              const insertGrid = (r = gridRows, c = gridCols) => {
+                const latex = buildMathGrid(gridKind, r, meta.allowCols ? c : 1);
+                const mf = mathFieldRef.current;
+                if (mf) {
+                  mf.insert(latex);
+                  mf.focus();
+                } else {
+                  setMathLatex((v) => (v ? `${v}\n${latex}` : latex));
+                }
+              };
+              const canEditGrid = hasMathGrid(mathLatex);
+              return (
+                <div className="ee-math-grid-bar">
+                  <span className="ee-math-grid-label">行列结构</span>
+                  <select
+                    className="ee-math-grid-select"
+                    value={gridKind}
+                    aria-label="公式结构类型"
+                    onChange={(e) => {
+                      const nextKind = e.target.value as MathGridKind;
+                      const nextMeta = MATH_GRID_KINDS.find((g) => g.id === nextKind);
+                      setGridKind(nextKind);
+                      if (nextMeta && !nextMeta.allowCols) setGridCols(1);
+                      else if (nextMeta && gridCols < 2) setGridCols(nextMeta.defaultCols);
+                    }}
+                  >
+                    {MATH_GRID_KINDS.map((g) => (
+                      <option key={g.id} value={g.id}>{g.label}</option>
+                    ))}
+                  </select>
+                  <label className="ee-math-grid-dim">
+                    <span>行</span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={12}
+                      value={gridRows}
+                      onChange={(e) => setGridRows(Math.max(1, Math.min(12, Number(e.target.value) || 1)))}
+                    />
+                  </label>
+                  {meta.allowCols && (
+                    <label className="ee-math-grid-dim">
+                      <span>列</span>
+                      <input
+                        type="number"
+                        min={1}
+                        max={12}
+                        value={gridCols}
+                        onChange={(e) => setGridCols(Math.max(1, Math.min(12, Number(e.target.value) || 1)))}
+                      />
+                    </label>
+                  )}
+                  <button type="button" className="ee-math-grid-insert" onClick={() => insertGrid()}>
+                    插入 {gridRows}×{meta.allowCols ? gridCols : 1}
+                  </button>
+                  <span className="ee-math-grid-sep" aria-hidden="true" />
+                  {(meta.allowCols ? [[2, 2], [3, 3], [4, 4]] : [[2, 1], [3, 1], [4, 1]]).map(([r, c]) => (
+                    <button
+                      key={`${r}x${c}`}
+                      type="button"
+                      className="ee-math-grid-preset"
+                      title={`快速插入 ${r}×${c}`}
+                      onClick={() => { setGridRows(r); setGridCols(c); insertGrid(r, c); }}
+                    >{meta.allowCols ? `${r}×${c}` : `${r}行`}</button>
+                  ))}
+                  {canEditGrid && (
+                    <>
+                      <span className="ee-math-grid-sep" aria-hidden="true" />
+                      <button type="button" className="ee-math-grid-op" title="增加一行" onClick={() => runMathGridOp("addRow")}>+行</button>
+                      <button type="button" className="ee-math-grid-op" title="减少一行" onClick={() => runMathGridOp("removeRow")}>−行</button>
+                      <button type="button" className="ee-math-grid-op" title="增加一列" onClick={() => runMathGridOp("addCol")}>+列</button>
+                      <button type="button" className="ee-math-grid-op" title="减少一列" onClick={() => runMathGridOp("removeCol")}>−列</button>
+                    </>
+                  )}
+                </div>
+              );
+            })()}
+            <div className="ee-math-full-tpls">
+              <span className="ee-math-full-tpls-label">整条模板 · 一键插入完整公式</span>
+              <div className="ee-math-full-tpls-row">
+                {FULL_MATH_TEMPLATES.map((t) => (
+                  <button key={t.label} type="button" title={t.latex} onClick={() => {
+                    const mf = mathFieldRef.current;
+                    if (mf) mf.insert(t.latex);
+                    else setMathLatex((v) => (v ? `${v}\n${t.latex}` : t.latex));
+                  }}>{t.label}</button>
+                ))}
+              </div>
+            </div>
             {mathHandwritingOpen ? (
               <HandwriteMath
                 onRecognized={(latex) => {
@@ -2198,4 +2424,3 @@ function escapeHtmlToParagraphs(text: string): string {
     .map((para) => `<p>${para.split("\n").join("<br>")}</p>`)
     .join("");
 }
-

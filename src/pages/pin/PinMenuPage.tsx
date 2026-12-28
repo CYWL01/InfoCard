@@ -1,5 +1,7 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { LogicalSize } from "@tauri-apps/api/dpi";
 import { api } from "../../lib/api";
 import "../../styles/pin.css";
 
@@ -14,6 +16,44 @@ import "../../styles/pin.css";
 export default function PinMenuPage() {
   const [label, setLabel] = useState<string>("");
   const [opacity, setOpacity] = useState(1);
+  /** 当前目标是图片贴图还是文字贴图（文字贴图只显示精简菜单） */
+  const [kind, setKind] = useState<"image" | "note">("image");
+  const [noteText, setNoteText] = useState("");
+  const menuRef = useRef<HTMLDivElement | null>(null);
+
+  /** 菜单窗按内容真实尺寸收缩（不再保留 232×448 的固定透明区） */
+  useEffect(() => {
+    const el = menuRef.current;
+    if (!el) return;
+    const PAD = 6;
+    let lastW = 0;
+    let lastH = 0;
+    let alive = true;
+    const fit = () => {
+      if (!alive) return;
+      const r = el.getBoundingClientRect();
+      const w = Math.max(120, Math.ceil(r.width + PAD * 2));
+      const h = Math.max(60, Math.ceil(r.height + PAD * 2));
+      if (Math.abs(w - lastW) < 1 && Math.abs(h - lastH) < 1) return;
+      lastW = w;
+      lastH = h;
+      void getCurrentWindow()
+        .setSize(new LogicalSize(w, h))
+        .catch(() => {});
+    };
+    fit();
+    let ro: ResizeObserver | undefined;
+    if (typeof ResizeObserver !== "undefined") {
+      ro = new ResizeObserver(fit);
+      ro.observe(el);
+    }
+    window.addEventListener("resize", fit);
+    return () => {
+      alive = false;
+      ro?.disconnect();
+      window.removeEventListener("resize", fit);
+    };
+  }, []);
 
   const close = useCallback(() => {
     void api.closePinMenu();
@@ -54,6 +94,14 @@ export default function PinMenuPage() {
     setLabel(next);
     const saved = Number(localStorage.getItem(`ic_pin_opacity_${next}`));
     setOpacity(Number.isFinite(saved) && saved >= 0 && saved <= 1 ? saved : 1);
+    try {
+      const info = await api.getPinInfo(next);
+      setKind(info.kind === "note" ? "note" : "image");
+      setNoteText(info.text ?? "");
+    } catch {
+      setKind("image");
+      setNoteText("");
+    }
   }, []);
 
   // 透明窗口根样式；target 以 invoke 取值为准，事件仅作 info 快速刷新。
@@ -92,6 +140,12 @@ export default function PinMenuPage() {
     close();
   };
 
+  const runCopyNote = async () => {
+    const target = await refreshTarget();
+    if (target) await api.copyPinText(target).catch(() => false);
+    close();
+  };
+
   const runSave = async () => {
     const target = await refreshTarget();
     if (target) await api.savePinImage(target).catch(() => "");
@@ -120,9 +174,26 @@ export default function PinMenuPage() {
     close();
   };
 
+  const hasNoteLink = /(https?:\/\/|ftp:\/\/)/i.test(noteText);
+
   return (
     <div className="pin-menu-host" onPointerDown={(e) => e.target === e.currentTarget && close()}>
-      <div className="pin-menu" role="menu" aria-label="贴图操作">
+      <div className="pin-menu" role="menu" aria-label="贴图操作" ref={menuRef}>
+        {kind === "note" ? (
+          <>
+            <button type="button" role="menuitem" onClick={() => void runCopyNote()}>复制文本</button>
+            {hasNoteLink && (
+              <button type="button" role="menuitem" onClick={() => dispatch("open-link")}>打开链接</button>
+            )}
+            <button type="button" role="menuitem" onClick={() => dispatch("edit")}>编辑</button>
+            <button type="button" role="menuitem" onClick={() => dispatch("export-image", { value: 1 })}>导出为图片（带水印）</button>
+            <button type="button" role="menuitem" onClick={() => dispatch("export-image", { value: 0 })}>导出为图片（无水印）</button>
+            <div className="pin-menu-sep" />
+            <button type="button" role="menuitem" onClick={() => void closeAll()}>关闭所有贴图</button>
+            <button type="button" role="menuitem" className="danger" onClick={() => void closePin()}>关闭</button>
+          </>
+        ) : (
+          <>
         <button type="button" role="menuitem" onClick={() => void runCopy()}>复制</button>
         <button type="button" role="menuitem" onClick={() => void runSave()}>保存为 PNG</button>
         <div className="pin-menu-sep" />
@@ -157,6 +228,8 @@ export default function PinMenuPage() {
         <div className="pin-menu-sep" />
         <button type="button" role="menuitem" onClick={() => void closeAll()}>关闭所有贴图</button>
         <button type="button" role="menuitem" className="danger" onClick={() => void closePin()}>关闭</button>
+          </>
+        )}
       </div>
     </div>
   );

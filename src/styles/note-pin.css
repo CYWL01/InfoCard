@@ -1,0 +1,220 @@
+/* 文字贴图（无窗口迷你编辑器）——仅用于 label = pin-note-* 的透明置顶小窗 */
+html.pin-window,
+html.pin-window body,
+html.pin-window #root {
+  background: transparent !important;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+}
+
+.note-pin-root {
+  position: relative;
+  padding: 0;
+  box-sizing: border-box;
+  font-family: var(--font-ui);
+  color: var(--n7);
+  -webkit-font-smoothing: antialiased;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.note-pin-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  border-radius: 12px;
+  background: var(--n1);
+  border: 1px solid var(--n3);
+  /* 2026-12-28：去掉外投影——透明贴图窗口里它会在卡片外圈形成一圈半透明"蒙版" */
+  box-shadow: none;
+  overflow: hidden;
+  transition: border-color .15s ease, box-shadow .15s ease;
+}
+
+html[data-theme="dark"] .note-pin-card {
+  background: var(--n1);
+  border-color: var(--n3);
+  box-shadow: none;
+}
+
+.note-pin-card.is-editing {
+  /* 编辑反馈只朝卡片内部，不再向外扩半透明光环 */
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 42%, transparent);
+}
+
+.note-pin-bar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 6px 0 2px;
+  flex: none;
+  border-bottom: 1px solid color-mix(in srgb, var(--n3) 70%, transparent);
+  background: color-mix(in srgb, var(--n2) 65%, var(--n1));
+  cursor: grab;
+}
+.note-pin-bar:active { cursor: grabbing; }
+
+.note-pin-grip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--n5);
+  cursor: grab;
+  touch-action: none;
+}
+.note-pin-grip:hover {
+  background: color-mix(in srgb, var(--n4) 28%, transparent);
+  color: var(--n7);
+}
+.note-pin-grip:active { cursor: grabbing; }
+
+.note-pin-hint {
+  flex: 1;
+  min-width: 0;
+  font-size: 11px;
+  color: var(--n5);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.note-pin-tools {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+}
+
+.note-pin-tool {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--n5);
+  cursor: pointer;
+  opacity: .78;
+  transition: background .12s ease, color .12s ease, opacity .12s ease;
+}
+.note-pin-tool:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--n4) 28%, transparent);
+  color: var(--n7);
+  opacity: 1;
+}
+.note-pin-tool.is-on {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  opacity: 1;
+}
+.note-pin-tool:disabled { opacity: .4; cursor: default; }
+
+.note-pin-content {
+  padding: 12px 14px 13px;
+  font-size: 14px;
+  line-height: 1.65;
+  color: var(--n7);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  -webkit-user-select: text;
+  user-select: text;
+  max-height: 300px;
+  overflow-y: auto;
+  cursor: text;
+}
+.note-pin-content a {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+  word-break: break-all;
+}
+.note-pin-content a:hover {
+  color: color-mix(in srgb, var(--accent) 78%, var(--n7));
+}
+.note-pin-empty { color: var(--n5); }
+
+.note-pin-input {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 12px 14px 13px;
+  border: 0;
+  outline: none;
+  resize: none;
+  overflow-y: auto;
+  max-height: 300px;
+  background: transparent;
+  color: var(--n7);
+  font: inherit;
+  font-family: var(--font-ui);
+  font-size: 14px;
+  line-height: 1.65;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  caret-color: var(--accent);
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+.note-pin-status {
+  padding: 4px 12px 6px;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--n5);
+  border-top: 1px solid color-mix(in srgb, var(--n3) 60%, transparent);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.note-pin-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 14px;
+  font-size: 13px;
+  color: var(--n7);
+}
+.note-pin-linkbtn {
+  flex: none;
+  padding: 4px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+/* 右边缘拖动调宽：平时透明，悬停显示主题色细条 */
+.note-pin-resize {
+  position: absolute;
+  top: 10px;
+  right: 0;
+  bottom: 10px;
+  width: 6px;
+  border-radius: 3px;
+  background: transparent;
+  cursor: ew-resize;
+  touch-action: none;
+  transition: background .12s ease;
+}
+.note-pin-resize:hover {
+  background: color-mix(in srgb, var(--accent) 32%, transparent);
+}

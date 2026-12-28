@@ -39,7 +39,9 @@ import {
   measureTextWidth,
   moveShape,
   resizeShape,
+  resizeTextBox,
   sampleRelLuminance,
+  sampleRelLuminanceOrNull,
   shapeBounds,
   textEditHandles,
   textPadOf,
@@ -88,7 +90,7 @@ const CELL_MIN = 4;
 const DEFAULTS = { color: "#FF3B30", stroke: 3, textSize: TEXT_SIZE, cell: 10 };
 const LIGHT_SWATCH = "#FFFFFF";
 /** 样式面板落位固定尺寸（测不到时用） */
-const PANEL_W = 268;
+const PANEL_W = 320;
 const PANEL_H = 320;
 /** 预览画布像素预算 */
 const PREVIEW_PIXEL_BUDGET = 12_000_000;
@@ -215,7 +217,7 @@ const CURSOR_BY_HANDLE = [
   "ns-resize",
   "nwse-resize",
 ];
-const CURSOR_EDIT_HANDLE = ["nwse-resize", "nesw-resize", "ew-resize", "ew-resize", "nesw-resize", "nwse-resize"];
+const CURSOR_EDIT_HANDLE = CURSOR_BY_HANDLE;
 
 function cursorForHandle(s: Shape | undefined, handle: number): string {
   if (s?.kind === "arrow") return "move";
@@ -275,7 +277,9 @@ type Gesture =
   | { mode: "move"; index: number; orig: Shape; sx: number; sy: number; copied?: boolean }
   | { mode: "resize"; index: number; handle: number; orig: Shape };
 
-type EditGesture = { handle: number; orig: TextEdit; box: Bounds; pad: number };
+type EditGesture =
+  | { mode: "resize"; handle: number; orig: TextEdit; box: Bounds; pad: number }
+  | { mode: "move"; orig: TextEdit; sx: number; sy: number };
 
 function cloneShape(s: Shape): Shape {
   return JSON.parse(JSON.stringify(s)) as Shape;
@@ -731,6 +735,7 @@ const Annotator = forwardRef<AnnotatorHandle, AnnotatorProps>(function Annotator
               color: te.color,
               size: te.size,
               x: te.x,
+              y: te.y,
               ...(te.w ? { w: te.w } : {}),
               ...(te.style ? { style: te.style } : {}),
             }
@@ -987,6 +992,20 @@ const Annotator = forwardRef<AnnotatorHandle, AnnotatorProps>(function Annotator
   /* ───── 样式写回 ───── */
   const selectedShape = sel != null ? shapes[sel] ?? null : null;
   const shownTool: Tool | null = selectedShape ? selectedShape.kind : tool !== "select" ? tool : null;
+
+  /* 属性面板渲染后按真实尺寸再夹一次：贴图窗/小屏下永远留在可见区内 */
+  useLayoutEffect(() => {
+    if (!ctxOpen || !ctxPos) return;
+    const el = ctxPanelRef.current;
+    if (!el) return;
+    const r = el.getBoundingClientRect();
+    const m = 8;
+    const maxX = Math.max(m, window.innerWidth - r.width - m);
+    const maxY = Math.max(m, window.innerHeight - r.height - m);
+    const nx = Math.round(Math.max(m, Math.min(ctxPos.x, maxX)));
+    const ny = Math.round(Math.max(m, Math.min(ctxPos.y, maxY)));
+    if (nx !== ctxPos.x || ny !== ctxPos.y) setCtxPos({ x: nx, y: ny });
+  }, [ctxOpen, ctxPos, shownTool]);
   const effColor = selectedShape && "color" in selectedShape ? selectedShape.color : color;
   const effStroke = selectedShape && "width" in selectedShape ? selectedShape.width : stroke;
   const effTextSize = selectedShape?.kind === "text" ? selectedShape.size : textSize;
@@ -1383,6 +1402,22 @@ const Annotator = forwardRef<AnnotatorHandle, AnnotatorProps>(function Annotator
     return () => window.removeEventListener("keydown", onKey);
   }, [appendShape, deleteShape, onConfirm, redo, undo]);
 
+  /** 事件全部走 root 统一捕获；按下后指针可能移出画布，root 仍持续收到 move/up */
+  const capturePointer = (pointerId: number) => {
+    try {
+      rootRef.current?.setPointerCapture(pointerId);
+    } catch {
+      /* ignore */
+    }
+  };
+  const releasePointer = (pointerId: number) => {
+    try {
+      if (rootRef.current?.hasPointerCapture(pointerId)) rootRef.current.releasePointerCapture(pointerId);
+    } catch {
+      /* ignore */
+    }
+  };
+
   /* ───── 选中：按下 / 双击 / 移动 ───── */
   useEffect(() => {
     const onDown = (e: PointerEvent) => {
@@ -1395,9 +1430,31 @@ const Annotator = forwardRef<AnnotatorHandle, AnnotatorProps>(function Annotator
         if (handle != null) {
           e.preventDefault();
           e.stopPropagation();
-          editGestureRef.current = { handle, orig: te, box, pad: textPadOf(te.style) };
+          capturePointer(e.pointerId);
+          editGestureRef.current = { mode: "resize", handle, orig: te, box, pad: textPadOf(te.style) };
           setDragging(true);
           setCursor(CURSOR_EDIT_HANDLE[handle] ?? "default");
+          return;
+        }
+        // 编辑期点击虚线框留白边带（不含文本框内部选字区）：拖动整体移动文本框
+        const padOuter = EDIT_RING_PAD + 5;
+        const inOuter =
+          x >= box.x - padOuter &&
+          x <= box.x + box.w + padOuter &&
+          y >= box.y - padOuter &&
+          y <= box.y + box.h + padOuter;
+        const inInner =
+          x >= te.x &&
+          x <= te.x + Math.max(24, te.w ?? box.w) &&
+          y >= te.y &&
+          y <= te.y + Math.max(8, box.h - textPadOf(te.style) * 2);
+        if (inOuter && !inInner) {
+          e.preventDefault();
+          e.stopPropagation();
+          capturePointer(e.pointerId);
+          editGestureRef.current = { mode: "move", orig: te, sx: x, sy: y };
+          setDragging(true);
+          setCursor("move");
           return;
         }
         commitText();
@@ -1409,6 +1466,7 @@ const Annotator = forwardRef<AnnotatorHandle, AnnotatorProps>(function Annotator
           const handle = hitHandle(s, x, y)!;
           e.preventDefault();
           e.stopPropagation();
+          capturePointer(e.pointerId);
           gestureRef.current = { mode: "resize", index: cur, handle, orig: s };
           setDragging(true);
           setCursor(cursorForHandle(s, handle));
@@ -1423,36 +1481,40 @@ const Annotator = forwardRef<AnnotatorHandle, AnnotatorProps>(function Annotator
           appendShape(orig, false);
           index = shapesRef.current.length - 1;
         } else if (selRef.current !== i) selectShape(i);
+        capturePointer(e.pointerId);
         gestureRef.current = { mode: "move", index, orig, sx: x, sy: y, copied: copy };
         setDragging(true);
         setCursor("move");
       };
       const copyDrag = (e.ctrlKey || e.metaKey) && e.altKey;
-      if (cur != null) {
-        const s = shapesRef.current[cur];
-        // 选中之后，在它的外框内任意位置按下都能拖动（矩形/箭头这类是描边命中，
-        // 只认线的话就会出现「锚点出来了但拖不动」）。线本身仍然优先。
-        if (s && (hitTestShape(s, x, y) || insideBounds(s, x, y))) {
+      // While a drawing tool is active, plain clicks inside existing shapes keep
+      // drawing. Hold Ctrl/Cmd (or switch to the select tool) to pick and move
+      // an annotation instead. Anchor handles above stay draggable in any tool.
+      const canPick = tool === "select" || e.ctrlKey || e.metaKey;
+      if (canPick) {
+        if (cur != null) {
+          const s = shapesRef.current[cur];
+          if (s && (hitTestShape(s, x, y) || insideBounds(s, x, y))) {
+            e.preventDefault();
+            e.stopPropagation();
+            startMove(cur, s, copyDrag);
+            return;
+          }
+        }
+        for (let i = shapesRef.current.length - 1; i >= 0; i--) {
+          const s = shapesRef.current[i];
+          if (!hitTestShape(s, x, y)) continue;
           e.preventDefault();
           e.stopPropagation();
-          startMove(cur, s, copyDrag);
+          startMove(i, s, copyDrag);
           return;
         }
+        if (tool === "select" && selRef.current != null) selectShape(null);
       }
-      if (tool !== "select") return;
-      for (let i = shapesRef.current.length - 1; i >= 0; i--) {
-        const s = shapesRef.current[i];
-        if (!hitTestShape(s, x, y)) continue;
-        e.preventDefault();
-        e.stopPropagation();
-        startMove(i, s, copyDrag);
-        return;
-      }
-      if (selRef.current != null) selectShape(null);
     };
 
     const onDbl = (e: MouseEvent) => {
-      if (tool !== "select" && tool !== "text") return;
+      // 文字对象：任意工具下都优先进入编辑，不因当前工具是矩形/画笔而失效
       if (isUiTarget(e.target)) return;
       const { x, y } = posOf(e.clientX, e.clientY);
       const list = shapesRef.current;
@@ -1497,24 +1559,42 @@ const Annotator = forwardRef<AnnotatorHandle, AnnotatorProps>(function Annotator
       }
       const eg = editGestureRef.current;
       if (eg) {
-        const { x: nx } = posOf(e.clientX, e.clientY);
-        const left = eg.handle === 0 || eg.handle === 2 || eg.handle === 4;
-        const right = eg.handle === 1 || eg.handle === 3 || eg.handle === 5;
-        let x1 = eg.box.x;
-        let x2 = eg.box.x + eg.box.w;
-        if (left) x1 = nx;
-        if (right) x2 = nx;
-        const minOuter = 24 + eg.pad * 2;
-        if (x2 - x1 < minOuter) {
-          if (left) x1 = x2 - minOuter;
-          else x2 = x1 + minOuter;
+        const { x: nx, y: ny } = posOf(e.clientX, e.clientY);
+        if (eg.mode === "move") {
+          let dx = nx - eg.sx;
+          let dy = ny - eg.sy;
+          if (e.shiftKey) {
+            if (Math.abs(dx) >= Math.abs(dy)) dy = 0;
+            else dx = 0;
+          }
+          setTextEdit({
+            ...eg.orig,
+            x: Math.round(eg.orig.x + dx),
+            y: Math.round(eg.orig.y + dy),
+          });
+          return;
         }
-        const contentW = Math.max(24, Math.round(x2 - x1 - eg.pad * 2));
-        const contentX = Math.round(x1 + eg.pad);
+        const next = resizeTextBox(
+          {
+            x: eg.orig.x,
+            y: eg.orig.y,
+            text: eg.orig.value,
+            size: eg.orig.size,
+            w: eg.orig.w,
+            style: eg.orig.style,
+          },
+          eg.box,
+          eg.handle,
+          nx,
+          ny,
+          textMaxWidth(eg.orig.x, eg.pad),
+        );
         setTextEdit({
           ...eg.orig,
-          x: contentX,
-          w: Math.min(contentW, Math.max(24, textMaxWidth(contentX, eg.pad))),
+          x: next.x,
+          y: next.y,
+          size: next.size,
+          ...(next.w != null ? { w: next.w } : {}),
         });
         return;
       }
@@ -1523,24 +1603,41 @@ const Annotator = forwardRef<AnnotatorHandle, AnnotatorProps>(function Annotator
         return;
       }
       if (textEditRef.current) {
+        const te = textEditRef.current;
         const { x, y } = posOf(e.clientX, e.clientY);
-        const box = textEditBox(textEditRef.current);
+        const box = textEditBox(te);
         const h = hitTextEditHandle(box, x, y);
-        setCursor(h != null ? CURSOR_EDIT_HANDLE[h] ?? "default" : "default");
+        if (h != null) {
+          setCursor(CURSOR_EDIT_HANDLE[h] ?? "default");
+          return;
+        }
+        const padOuter = EDIT_RING_PAD + 5;
+        const inOuter =
+          x >= box.x - padOuter &&
+          x <= box.x + box.w + padOuter &&
+          y >= box.y - padOuter &&
+          y <= box.y + box.h + padOuter;
+        const inInner =
+          x >= te.x &&
+          x <= te.x + Math.max(24, te.w ?? box.w) &&
+          y >= te.y &&
+          y <= te.y + Math.max(8, box.h - textPadOf(te.style) * 2);
+        setCursor(inOuter && !inInner ? "move" : "default");
         return;
       }
       const { x, y } = posOf(e.clientX, e.clientY);
       let nextCursor = "default";
+      const canPick = tool === "select" || e.ctrlKey || e.metaKey;
       const cur = selRef.current;
       if (cur != null) {
         const s = shapesRef.current[cur];
         if (s) {
           const handle = hitHandle(s, x, y);
           if (handle != null) nextCursor = cursorForHandle(s, handle);
-          else if (hitTestShape(s, x, y)) nextCursor = "move";
+          else if (canPick && hitTestShape(s, x, y)) nextCursor = "move";
         }
       }
-      if (nextCursor === "default" && tool === "select") {
+      if (nextCursor === "default" && canPick) {
         for (let i = shapesRef.current.length - 1; i >= 0; i--) {
           if (hitTestShape(shapesRef.current[i], x, y)) {
             nextCursor = "move";
@@ -1551,11 +1648,13 @@ const Annotator = forwardRef<AnnotatorHandle, AnnotatorProps>(function Annotator
       setCursor((prev) => (prev === nextCursor ? prev : nextCursor));
     };
 
-    const onUp = () => {
+    const onUp = (e: PointerEvent) => {
       const hadGesture = gestureRef.current != null;
       const hadEdit = editGestureRef.current != null;
       gestureRef.current = null;
       editGestureRef.current = null;
+      wmDragRef.current = null;
+      releasePointer(e.pointerId);
       if (hadGesture) {
         flushPendingHistory();
         recordHistory();
@@ -1563,13 +1662,15 @@ const Annotator = forwardRef<AnnotatorHandle, AnnotatorProps>(function Annotator
       if (hadGesture || hadEdit) setDragging(false);
     };
 
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onUp);
-    window.addEventListener("pointercancel", onUp);
+    // Capture phase: while a drawing tool is active, .an-draw's React
+    // onPointerMove stops bubbling. Window capture keeps move/resize alive.
+    window.addEventListener("pointermove", onMove, true);
+    window.addEventListener("pointerup", onUp, true);
+    window.addEventListener("pointercancel", onUp, true);
     return () => {
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
-      window.removeEventListener("pointercancel", onUp);
+      window.removeEventListener("pointermove", onMove, true);
+      window.removeEventListener("pointerup", onUp, true);
+      window.removeEventListener("pointercancel", onUp, true);
     };
   }, [flushPendingHistory, hitTextEditHandle, posOf, recordHistory, textEditBox, textMaxWidth, tool, updateShape]);
 
@@ -1767,7 +1868,6 @@ const Annotator = forwardRef<AnnotatorHandle, AnnotatorProps>(function Annotator
 
       {shownTool === "watermark" && (
         <WatermarkPanel
-          variant="shot"
           layers={wmLayers}
           selId={wmSelId}
           selWm={selWm}
@@ -1850,7 +1950,7 @@ const Annotator = forwardRef<AnnotatorHandle, AnnotatorProps>(function Annotator
                   />
                 ))}
                 <input
-                  className="shot-color-input"
+                  className="an-color-input"
                   type="color"
                   value={effColor}
                   aria-label={t("shotColor")}
@@ -2156,7 +2256,7 @@ const Annotator = forwardRef<AnnotatorHandle, AnnotatorProps>(function Annotator
             icon={item.id}
             label={t(item.labelKey)}
             active={tool === item.id}
-            className="shot-icon-btn"
+            className="an-icon-btn"
             onClick={() => selectTool(item.id)}
           />
         ))}
@@ -2171,14 +2271,14 @@ const Annotator = forwardRef<AnnotatorHandle, AnnotatorProps>(function Annotator
           icon="undo"
           label={t("shotUndo")}
           disabled={historyPos <= 0}
-          className="shot-icon-btn"
+          className="an-icon-btn"
           onClick={undo}
         />
         <AnnotToolButton
           icon="redo"
           label={t("shotRedo")}
           disabled={historyPos >= historyLen - 1}
-          className="shot-icon-btn"
+          className="an-icon-btn"
           onClick={redo}
         />
         <AnnotSep />
@@ -2186,13 +2286,13 @@ const Annotator = forwardRef<AnnotatorHandle, AnnotatorProps>(function Annotator
         <AnnotToolButton
           icon="check"
           label={confirmLabel ?? t("confirm")}
-          className="shot-icon-btn an-confirm"
+          className="an-icon-btn an-confirm"
           onClick={onConfirm}
         />
         <AnnotToolButton
           icon="x"
           label={cancelLabel ?? t("cancel")}
-          className="shot-icon-btn an-cancel"
+          className="an-icon-btn an-cancel"
           onClick={onCancel}
         />
       </AnnotDock>
@@ -2206,19 +2306,23 @@ const Annotator = forwardRef<AnnotatorHandle, AnnotatorProps>(function Annotator
       style={
         {
           ...cssVars,
-          ...(tool === "select" ? { cursor } : {}),
+          ...(cursor !== "default" ? { cursor } : {}),
           width: stage.w,
           height: stage.h,
         } as CSSProperties
       }
       data-cursor={cursor !== "default" ? cursor : undefined}
       onPointerDown={(e) => {
-        // 工具自己的浮层（文字输入/属性面板）不冒泡到宿主，避免宿主的窗口拖拽被误触发
-        const t = e.target as HTMLElement;
-        if (t.closest(".an-textarea, .an-float, .an-panel, .an-dock-wrap")) e.stopPropagation();
+        // 标注工具区域内的任何按下都不冒泡到宿主（截图/贴图）：
+        // 否则选择工具下点空白会触发贴图窗拖拽，绘制工具下会误拖窗口。
+        // 贴图窗的窗口拖动只保留工具坞里的专用拖动手柄。
+        e.stopPropagation();
       }}
       onContextMenu={(e) => {
         e.preventDefault();
+        // Never let an annotation right-click bubble to the pin host, which
+        // would otherwise open the separate pin-menu window at the same time.
+        e.stopPropagation();
         if (!area) return;
         if (textEditRef.current) commitText();
         const { x, y } = posOf(e.clientX, e.clientY);
@@ -2245,6 +2349,7 @@ const Annotator = forwardRef<AnnotatorHandle, AnnotatorProps>(function Annotator
       {tool !== "select" && (
         <div
           className={`an-draw${tool === "text" ? " text" : ""}`}
+          style={cursor !== "default" ? { cursor } : undefined}
           onPointerDown={(e) => {
             e.stopPropagation();
             onPointerDown(e);
@@ -2276,16 +2381,50 @@ const Annotator = forwardRef<AnnotatorHandle, AnnotatorProps>(function Annotator
         (() => {
           const lay = layoutText({ text: textEdit.value, size: textEdit.size, w: textEdit.w });
           const lh = Math.max(8, lay.lineHeight);
-          const caretContrast = (() => {
-            const m = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(textEdit.color);
-            if (!m) return "#ff3b30";
-            const hex = m[1].length === 3 ? m[1].split("").map((c) => c + c).join("") : m[1];
-            const r = parseInt(hex.slice(0, 2), 16);
-            const g = parseInt(hex.slice(2, 4), 16);
-            const b = parseInt(hex.slice(4, 6), 16);
-            return (0.299 * r + 0.587 * g + 0.114 * b) / 255 > 0.55 ? "#111114" : "#ffffff";
-          })();
           const st: TextStyle = { ...DEFAULT_TEXT_STYLE, ...textEdit.style };
+          const top = textEdit.y;
+          const pad = textPadOf(textEdit.style);
+          const maxW = textMaxWidth(textEdit.x, pad);
+          const natural = Math.max(40, ...textEdit.value.split("\n").map((l) => measureTextWidth(l, textEdit.size)));
+          const width = textEdit.w ? Math.min(Math.max(24, textEdit.w), maxW) : Math.min(natural + 4, maxW);
+          const maxH = Math.max(lh, stage.h - top - 16);
+          const height = Math.min(Math.max(lh, lay.height), maxH);
+          const overflowY = lay.height > maxH ? "auto" : "hidden";
+          // 光标颜色跟随「文字背后的真实底色」（优先取文字背景框色，否则真实采样底图像素并修正偏移）；
+          // 采样失败返回 null，不再误判为纯白而导致深色底出现深色光标。
+          const caretContrast = (() => {
+            const lumOfHex = (hexRaw: string): number | null => {
+              const m = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(hexRaw.trim());
+              if (!m) return null;
+              const hex = m[1].length === 3 ? m[1].split("").map((c) => c + c).join("") : m[1];
+              const toLin = (v: number) => {
+                const s = v / 255;
+                return s <= 0.04045 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+              };
+              return (
+                0.2126 * toLin(parseInt(hex.slice(0, 2), 16)) +
+                0.7152 * toLin(parseInt(hex.slice(2, 4), 16)) +
+                0.0722 * toLin(parseInt(hex.slice(4, 6), 16))
+              );
+            };
+            let bgLum: number | null = null;
+            if (st.bg && (st.bgAlpha ?? 1) >= 0.4) {
+              bgLum = lumOfHex(st.bg);
+            }
+            if (bgLum == null && bitmap && stage.w > 0 && bmpW > 0 && bmpH > 0) {
+              const k = bmpW / stage.w;
+              const sx = Math.max(0, Math.min(bmpW - 2, (textEdit.x - pad) * k));
+              const sy = Math.max(0, Math.min(bmpH - 2, (top - baseViewportY - pad) * k));
+              const sw = Math.max(2, Math.min(bmpW - sx, (width + pad * 2) * k));
+              const sh = Math.max(2, Math.min(bmpH - sy, (height + pad * 2) * k));
+              bgLum = sampleRelLuminanceOrNull(bitmap, { x: sx, y: sy, w: sw, h: sh });
+            }
+            if (bgLum != null) return bgLum >= 0.3 ? "#111114" : "#ffffff";
+            // 无有效采样像素时按文字色反色/主题兜底，避免恒为黑色
+            const textLum = lumOfHex(textEdit.color);
+            if (textLum != null) return textLum >= 0.5 ? "#ffffff" : "#111114";
+            return document.documentElement.getAttribute("data-theme") === "dark" ? "#ffffff" : "#111114";
+          })();
           const strokeCss =
             st.outlineColor && st.outlineWidth > 0
               ? {
@@ -2300,14 +2439,6 @@ const Annotator = forwardRef<AnnotatorHandle, AnnotatorProps>(function Annotator
                   textShadow: `${st.shadow.offsetX}px ${st.shadow.offsetY}px ${Math.max(0, st.shadow.blur)}px ${rgbaOf(st.shadow.color, st.shadow.alpha)}`,
                 }
               : {};
-          const top = textEdit.y;
-          const pad = textPadOf(textEdit.style);
-          const maxW = textMaxWidth(textEdit.x, pad);
-          const natural = Math.max(40, ...textEdit.value.split("\n").map((l) => measureTextWidth(l, textEdit.size)));
-          const width = textEdit.w ? Math.min(Math.max(24, textEdit.w), maxW) : Math.min(natural + 4, maxW);
-          const maxH = Math.max(lh, stage.h - top - 16);
-          const height = Math.min(Math.max(lh, lay.height), maxH);
-          const overflowY = lay.height > maxH ? "auto" : "hidden";
           const guideBox = {
             left: textEdit.x - pad - EDIT_RING_PAD,
             top: textEdit.y - pad - EDIT_RING_PAD,
@@ -2316,7 +2447,7 @@ const Annotator = forwardRef<AnnotatorHandle, AnnotatorProps>(function Annotator
           };
           return (
             <>
-              <div className="shot-text-guide" style={guideBox} />
+              <div className="an-text-guide" style={guideBox} />
               <textarea
                 ref={textAreaRef}
                 className="an-textarea"
@@ -2328,7 +2459,7 @@ const Annotator = forwardRef<AnnotatorHandle, AnnotatorProps>(function Annotator
                     lineHeight: `${lh}px`,
                     color: caretContrast,
                     WebkitTextFillColor: textEdit.color,
-                    caretColor: "currentColor",
+                    caretColor: caretContrast,
                     ...strokeCss,
                     ...shadowCss,
                     left: textEdit.x,

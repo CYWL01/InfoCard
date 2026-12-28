@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent } from "react";
-import { currentMonitor, getCurrentWindow } from "@tauri-apps/api/window";
-import { PhysicalPosition, PhysicalSize } from "@tauri-apps/api/dpi";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { listen } from "@tauri-apps/api/event";
 import { api, toLocalUrl } from "../../lib/api";
 import { isUsableDoc, readCache, vlmCacheKey, writeCache } from "../../lib/ocr-cache";
@@ -9,6 +8,7 @@ import AnnotIcon from "../../components/annotation/AnnotIcon";
 import Annotator, { type AnnotatorHandle } from "../../components/annotation/Annotator";
 import { type Tool } from "../shot/annot";
 import { normalizeDefaultWatermarkId } from "../../lib/watermark-builtin";
+import { DEFAULT_ANNOTATION } from "../../store/theme";
 import type {
   OcrPayload,
   PinBounds,
@@ -157,7 +157,7 @@ export default function PinPage() {
   /** 图上可选文本层已随轻量检测引擎一并下线（大模型不返回坐标），这里只保留文字输入草稿。 */
   const [imgReady, setImgReady] = useState(false);
   const [canvasSize, setCanvasSize] = useState({ w: 0, h: 0 });
-  /** 标注态图片区 CSS 宽度：工具坞扩宽窗口时图片保持该宽度，不随窗口拉伸 */
+  /** 标注态图片区 CSS 宽度：工具坞在贴图外侧扩宽窗口时，图片保持原宽度并居中不被拉伸 */
   const [annotImageCssW, setAnnotImageCssW] = useState(0);
   /** 设置里选择的默认水印资源 / 模式（截图与贴图共用） */
   const [defaultWmId, setDefaultWmId] = useState("");
@@ -165,11 +165,11 @@ export default function PinPage() {
 
   const rootRef = useRef<HTMLDivElement>(null);
   const cardRef = useRef<HTMLDivElement>(null);
-  /** 上一次工具坞高度（物理像素），用于计算窗口高度增量 */
+  /** 外置工具坞占用的高度（物理像素，含顶部间距） */
   const dockHeightRef = useRef(0);
-  /** 标注态为容纳工具坞而增加的窗口宽度（物理像素），退出标注时收回 */
+  /** 标注态为容纳外置工具坞而额外增加的窗口宽度（物理像素），退出标注时收回 */
   const dockWidthRef = useRef(0);
-  /** 标注态图片区宽度（物理像素），随滚轮/边缘缩放更新 */
+  /** 标注态图片区宽度（物理像素），随滚轮/边缘缩放同步更新 */
   const imageWidthRef = useRef(0);
   const baseImgRef = useRef<HTMLImageElement>(null);
   /** 马赛克底图：与截图一样用 fetch+createImageBitmap 得到同源位图，
@@ -189,11 +189,6 @@ export default function PinPage() {
   /** 进入标注前用户看到的图（切视图时用于兜底恢复） */
   const annotatingRef = useRef(false);
   annotatingRef.current = annotating;
-  /** 标注态放大窗口前的原始几何（物理像素） */
-  const savedGeomRef = useRef<{ w: number; h: number; x: number; y: number } | null>(null);
-  /** 同步上锁：一进标注就停止把 bounds 回写后端（savedGeomRef 要异步读窗口才拿得到）。
-      锁不住的话：放大窗口 → 内容 bounds 把窗口拽回原尺寸 → 又需要放大，互相打架会卡死。 */
-  const annotExpandRef = useRef(false);
   const dpr = () => window.devicePixelRatio || 1;
 
   const showStatus = useCallback((msg: string) => {
@@ -213,8 +208,6 @@ export default function PinPage() {
     const b = pendingRef.current;
     pendingRef.current = null;
     if (!b) return;
-    // 标注放大的宿主窗：窗口尺寸由我们自己控制，不再让内容 bounds 拽窗口
-    if (annotExpandRef.current || savedGeomRef.current) return;
     void api.setPinBounds(label, b).catch(() => {});
   }, [label]);
 
@@ -222,21 +215,8 @@ export default function PinPage() {
     (b: PinBounds, opts?: { scaleImage?: boolean }) => {
       const scale = dpr();
       const pad = (info?.pad ?? 3) * scale;
-      const extra = dockWidthRef.current;
-      // 标注态真正缩放图片时，标注内容/文字/水印相位同步等比缩放；
-      // 工具坞仅为容纳工具条而扩宽窗口时图片尺寸不变，不能缩放标注。
-      const prev = boundsRef.current;
-      const imageChanged =
-        opts?.scaleImage !== false && annotatingRef.current && dockHeightRef.current > 0;
-      if (prev && imageChanged) {
-        const prevW = Math.max(1, prev.width - pad * 2 - extra);
-        const nextW = Math.max(1, b.width - pad * 2 - extra);
-        const k = nextW / prevW;
-        // 标注内容由标注工具自己按 stage 尺寸缩放绘制，这里不再手动缩放 shapes
-        void k;
-      }
       if (annotatingRef.current && opts?.scaleImage !== false) {
-        const w = Math.max(1, b.width - pad * 2 - extra);
+        const w = Math.max(1, b.width - pad * 2 - dockWidthRef.current);
         if (Math.abs(w - imageWidthRef.current) > 0.5) {
           imageWidthRef.current = w;
           setAnnotImageCssW(w / scale);
@@ -249,18 +229,19 @@ export default function PinPage() {
     [flushBounds, info?.pad],
   );
 
-  /** 退出标注：收回为工具坞增加的窗口高/宽，图片保持用户当前缩放尺寸 */
+  /** 退出标注时收回为外置工具坞扩出的宽高，图片保持当前缩放尺寸与位置 */
   const shrinkDock = useCallback(() => {
     const h = dockHeightRef.current;
     const w = dockWidthRef.current;
     dockHeightRef.current = 0;
     dockWidthRef.current = 0;
+    setAnnotImageCssW(0);
     const b = boundsRef.current;
     if (!b || (!h && !w)) return;
     scheduleBounds(
       {
-        ...b,
         x: b.x + w / 2,
+        y: b.y,
         width: Math.max(1, b.width - w),
         height: Math.max(1, b.height - h),
       },
@@ -284,94 +265,40 @@ export default function PinPage() {
   const annotatorRef = useRef<AnnotatorHandle | null>(null);
   const toolRef = useRef<Tool>("select");
 
-  /* ── 标注态窗口放大 ──────────────────────────────────────────────
-     截图窗之所以不觉得面板被"框住"，是因为它本身就是全屏遮罩层，空间够。
-     贴图窗只有一张图那么大，同一个属性面板塞进去就必然被窗口尺寸挤住——
-     这不是标注工具内核的差别，是宿主窗口给的空间差别。
-     所以进标注态时把贴图窗撑到能装下面板（不超过当前显示器），退出时还原原尺寸/位置。 */
-  const expandForAnnotate = useCallback(async () => {
-    annotExpandRef.current = true;
-    try {
-      const win = getCurrentWindow();
-      const scale = await win.scaleFactor();
-      const size = await win.outerSize();
-      const pos = await win.outerPosition();
-      savedGeomRef.current = { w: size.width, h: size.height, x: pos.x, y: pos.y };
-      const needW = Math.round(760 * scale);
-      const needH = Math.round(620 * scale);
-      if (size.width >= needW && size.height >= needH) return; // 已经够大，不折腾
-      let w = Math.max(size.width, needW);
-      let h = Math.max(size.height, needH);
-      let x = pos.x;
-      let y = pos.y;
-      const monitor = await currentMonitor();
-      if (monitor) {
-        const mw = monitor.size.width;
-        const mh = monitor.size.height;
-        const mx = monitor.position.x;
-        const my = monitor.position.y;
-        w = Math.min(w, mw);
-        h = Math.min(h, mh);
-        x = Math.min(Math.max(x, mx), mx + mw - w);
-        y = Math.min(Math.max(y, my), my + mh - h);
-      }
-      await win.setSize(new PhysicalSize(w, h));
-      await win.setPosition(new PhysicalPosition(x, y));
-      const after = await win.outerSize();
-      void api.logLine(`[pin-annot] expand ${size.width}x${size.height} -> want ${w}x${h} got ${after.width}x${after.height}`);
-    } catch (e) {
-      // 能力/权限不足时 setSize 会拒绝：必须留痕，否则看起来像"什么都没发生"
-      void api.logLine(`[pin-annot] expand fail: ${String(e)}`);
-    }
-  }, []);
-
-  const restoreAfterAnnotate = useCallback(async () => {
-    annotExpandRef.current = false;
-    const g = savedGeomRef.current;
-    if (!g) return;
-    savedGeomRef.current = null;
-    try {
-      const win = getCurrentWindow();
-      await win.setSize(new PhysicalSize(g.w, g.h));
-      await win.setPosition(new PhysicalPosition(g.x, g.y));
-      // 放大期间 bounds 没回写后端，这里一次性把后端几何复原成原来的贴图
-      boundsRef.current = { x: g.x, y: g.y, width: g.w, height: g.h };
-      await api
-        .setPinBounds(label, { x: g.x, y: g.y, width: Math.max(1, g.w), height: Math.max(1, g.h) })
-        .catch(() => {});
-    } catch {
-      /* ignore */
-    }
-  }, [label]);
-
+  /* ── 标注态 ──────────────────────────────────────────────────────
+     工具坞排在图片卡片外侧下方（不遮挡画面），透明窗口仅按工具坞实际宽高外扩，
+     图片自身保持原显示尺寸并居中，退出标注态时收回外扩空间。 */
   const enterAnnotation = useCallback(
     (initialTool: Tool = "select", withWatermark = false) => {
       if (!info) return;
+      void api.closePinMenu().catch(() => {});
+      const scale = dpr();
+      const pad = info.pad * scale;
+      const b = boundsRef.current;
+      const imgW = b
+        ? Math.max(1, b.width - pad * 2)
+        : Math.max(1, (cardRef.current?.getBoundingClientRect().width ?? 0) * scale);
+      imageWidthRef.current = imgW;
+      setAnnotImageCssW(imgW / scale);
+      dockHeightRef.current = 0;
+      dockWidthRef.current = 0;
       setAnnotationInit({ tool: initialTool, watermark: withWatermark });
       const el = baseImgRef.current;
       setImgReady(!!(el && el.complete && el.naturalWidth > 0));
       setAnnotationBase(info.path);
-      const scale = dpr();
-      const pad = (info.pad ?? 3) * scale;
-      const b = boundsRef.current;
-      const w = b ? Math.max(1, b.width - pad * 2) : el?.getBoundingClientRect().width ?? 0;
-      imageWidthRef.current = w;
-      setAnnotImageCssW(w / scale);
-      dockWidthRef.current = 0;
       annotatingRef.current = true;
       setAnnotating(true);
-      void expandForAnnotate();
     },
-    [expandForAnnotate, info],
+    [info],
   );
 
   const cancelAnnotation = useCallback(() => {
+    shrinkDock();
     annotatingRef.current = false;
     setAnnotating(false);
     setAnnotationBase(null);
-    shrinkDock();
-    void restoreAfterAnnotate();
-  }, [restoreAfterAnnotate, shrinkDock]);
+    void api.closePinMenu().catch(() => {});
+  }, [shrinkDock]);
 
   /** 大模型 OCR：静默识别当前贴图，结果缓存；同一张图不重复识别。返回缓存或新结果。 */
   const runVlm = useCallback(
@@ -658,62 +585,7 @@ export default function PinPage() {
     return () => window.removeEventListener("keydown", onKey);
   }, [label]);
 
-  // 工具坞在图片区域之外：其高度变化只扩展/收缩窗口，不挤压图片。
-  // 图片区高度 = 窗口高度 - 上下 pad - 工具坞高度，因此图片显示尺寸保持用户缩放后的大小。
-  useEffect(() => {
-    if (!annotating) return;
-    const el = dockEl;
-    if (!el) return;
-    const apply = () => {
-      const h = Math.round(el.getBoundingClientRect().height * dpr());
-      const delta = h - dockHeightRef.current;
-      dockHeightRef.current = h;
-      if (!delta) return;
-      const b = boundsRef.current;
-      if (!b) return;
-      scheduleBounds({ ...b, height: Math.max(1, b.height + delta) });
-    };
-    apply();
-    const ro = new ResizeObserver(apply);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [annotating, scheduleBounds, dockEl]);
-
-  // 工具坞宽度自适应：只扩宽窗口容纳工具条/颜色条/水印面板，图片区宽度保持不变。
-  useEffect(() => {
-    if (!annotating) return;
-    const el = dockEl;
-    if (!el) return;
-    const apply = () => {
-      const scale = dpr();
-      const pad = (info?.pad ?? 3) * scale;
-      const base = imageWidthRef.current + pad * 2;
-      let needCss = 0;
-      for (const child of Array.from(el.children) as HTMLElement[]) {
-        const r = child.getBoundingClientRect();
-        if (r.width > needCss) needCss = r.width;
-      }
-      if (!needCss) return;
-      // 12px = .pin-dock 左右各 6px padding
-      const need = Math.ceil((needCss + 12) * scale) + pad * 2;
-      const next = Math.max(0, need - base);
-      const delta = next - dockWidthRef.current;
-      if (!delta) return;
-      dockWidthRef.current = next;
-      const b = boundsRef.current;
-      if (!b) return;
-      scheduleBounds(
-        { ...b, x: b.x - delta / 2, width: Math.max(1, b.width + delta) },
-        { scaleImage: false },
-      );
-    };
-    apply();
-    const ro = new ResizeObserver(apply);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [annotating, info?.pad, scheduleBounds, dockEl]);
-
-  // 画布尺寸跟随图片区（工具坞出现/工具切换导致高度变化时重新对齐标注坐标）
+  // 画布尺寸跟随图片区（窗口缩放后重新对齐标注坐标）
   useEffect(() => {
     if (!annotating) return;
     const el = cardRef.current;
@@ -729,7 +601,49 @@ export default function PinPage() {
   }, [annotating]);
 
 
-  // 滚轮缩放：标注态同样可用；标注内容在 scheduleBounds 中按比例跟随。
+  // 外置工具坞尺寸变化：透明窗口按需扩出底部高度与窄图宽度，图片保持原尺寸与屏幕位置不变
+  useEffect(() => {
+    if (!annotating || !dockEl) return;
+    const syncDockBounds = () => {
+      if (!annotatingRef.current) return;
+      const b = boundsRef.current;
+      if (!b) return;
+      const scale = dpr();
+      const pad = (info?.pad ?? 3) * scale;
+      const dockRect = dockEl.getBoundingClientRect();
+      const nextH = Math.ceil(dockRect.height * scale);
+      let needCssW = dockRect.width;
+      for (const child of Array.from(dockEl.children) as HTMLElement[]) {
+        needCssW = Math.max(needCssW, child.scrollWidth, child.getBoundingClientRect().width);
+      }
+      const baseW = imageWidthRef.current + pad * 2;
+      const needWinW = needCssW > 0 ? Math.ceil((needCssW + 8) * scale) + pad * 2 : baseW;
+      const nextW = Math.max(0, needWinW - baseW);
+      const dh = nextH - dockHeightRef.current;
+      const dw = nextW - dockWidthRef.current;
+      if (dh === 0 && dw === 0) return;
+      dockHeightRef.current = nextH;
+      dockWidthRef.current = nextW;
+      scheduleBounds(
+        {
+          x: b.x - dw / 2,
+          y: b.y,
+          width: Math.max(1, b.width + dw),
+          height: Math.max(1, b.height + dh),
+        },
+        { scaleImage: false },
+      );
+    };
+    const raf = requestAnimationFrame(syncDockBounds);
+    const ro = new ResizeObserver(syncDockBounds);
+    ro.observe(dockEl);
+    return () => {
+      cancelAnimationFrame(raf);
+      ro.disconnect();
+    };
+  }, [annotating, dockEl, info?.pad, scheduleBounds]);
+
+  // 滚轮缩放：标注态同样可用；扣除工具坞占位后按图片比例缩放。
   // 水印工具下滚轮交给上面的水印处理器（已 stopPropagation），这里不再缩放窗口。
   useEffect(() => {
     const el = rootRef.current;
@@ -838,11 +752,9 @@ export default function PinPage() {
     const target = e.target as HTMLElement;
     // 工具坞（拖动把手/工具条）自己处理事件，不启动窗口拖拽
     if (target.closest(".pin-grip, .pin-dock")) return;
-    if (annotating) {
-      // 标注态：选择工具下按图片空白处拖动窗口（命中形状/锚点时工具已拦截，不会走到这里）
-      if (toolRef.current === "select") beginWindowGesture("drag", undefined, e);
-      return;
-    }
+    // 标注态：画布内的按下由 Annotator 自己消费，不从这里启动窗口拖拽
+    // （拖窗口只保留工具坞的指定拖动手柄）。
+    if (annotating) return;
     const edge = hitEdge(e.clientX, e.clientY);
     beginWindowGesture(edge ? "resize" : "drag", edge ?? undefined, e);
   };
@@ -913,7 +825,7 @@ export default function PinPage() {
           const dockH = annotatingRef.current ? dockHeightRef.current : 0;
           const dockW = annotatingRef.current ? dockWidthRef.current : 0;
           const visual = {
-            x: next.x + pad,
+            x: next.x + pad + dockW / 2,
             y: next.y + pad,
             w: Math.max(1, next.width - pad * 2 - dockW),
             h: Math.max(1, next.height - pad * 2 - dockH),
@@ -921,12 +833,12 @@ export default function PinPage() {
           const d = snapDelta(visual, g.snap, SNAP_LOGICAL * scale, pad);
           next = { ...next, x: next.x + d.dx, y: next.y + d.dy };
         }
-        scheduleBounds(next);
+        scheduleBounds(next, { scaleImage: false });
         return;
       }
       if (!edge) return;
       // 拖哪条边就以对侧图片边为锚点等比缩放；角上同时命中两条边时取相对变化更大的一轴。
-      // 计算始终基于图片区（扣除 pad 与工具坞高度），工具坞不会参与/干扰缩放。
+      // 计算始终基于图片区（扣除 pad 与外置工具坞占位），工具坞不参与/干扰缩放。
       const pad = (info?.pad ?? 3) * scale;
       const dockH = annotatingRef.current ? dockHeightRef.current : 0;
       const dockW = annotatingRef.current ? dockWidthRef.current : 0;
@@ -955,7 +867,7 @@ export default function PinPage() {
       }
       const width = nextImgW + pad * 2 + dockW;
       const height = nextImgH + pad * 2 + dockH;
-      const oldLeft = start.x + pad;
+      const oldLeft = start.x + pad + dockW / 2;
       const oldTop = start.y + pad;
       const oldRight = oldLeft + imgW;
       const oldBottom = oldTop + imgH;
@@ -969,7 +881,7 @@ export default function PinPage() {
         : edge.top
           ? oldBottom - nextImgH
           : oldTop + (imgH - nextImgH) / 2;
-      scheduleBounds({ x: nextLeft - pad, y: nextTop - pad, width, height });
+      scheduleBounds({ x: nextLeft - pad - dockW / 2, y: nextTop - pad, width, height });
       return;
     }
     // 中键事件由原生捕获阶段处理，避免与 React 事件重复移动/覆盖光标
@@ -1061,9 +973,11 @@ export default function PinPage() {
       onContextMenu={(e) => {
         e.preventDefault();
         e.stopPropagation();
-        // 标注态：右键就地弹出属性面板（贴鼠标、可拖、可关），位置统一走 placePanelNear，
-        // 靠近窗口哪条边都翻到另一侧，不会再被窗口裁掉一半而"看着不见了"
-        // 独立置顶菜单窗：用物理屏幕坐标，CSS 坐标需乘 DPI。
+        // 标注态右键只由 Annotator 打开属性面板；这里绝不再开独立 pin-menu。
+        // 先同步收起/清空上一次菜单，避免旧透明窗残留。
+        void api.closePinMenu().catch(() => {});
+        if (annotatingRef.current) return;
+        // 贴图独立置顶菜单窗：用物理屏幕坐标，CSS 坐标需乘 DPI。
         const scale = dpr();
         void api.openPinMenu(label, e.screenX * scale, e.screenY * scale).catch(() => {});
       }}
@@ -1112,9 +1026,9 @@ export default function PinPage() {
             bmpH={baseImgRef.current?.naturalHeight ?? 0}
             stage={canvasSize}
             area={canvasSize.w > 0 && canvasSize.h > 0 ? { x: 0, y: 0, w: canvasSize.w, h: canvasSize.h } : null}
-            accent="#0a84ff"
-            accentRgb="10, 132, 255"
-            secondary="#a8d8e8"
+            accent={DEFAULT_ANNOTATION.accent}
+            accentRgb={DEFAULT_ANNOTATION.accentRgb}
+            secondary={DEFAULT_ANNOTATION.secondary}
             dock="inline"
             dockPortal={dockEl}
             initialTool={annotationInit.tool}
@@ -1144,9 +1058,8 @@ export default function PinPage() {
         )}
         {status && <div className="pin-status">{status}</div>}
       </div>
-
+      {/* 工具坞位于贴图外侧下方（独立实底圆角条，不遮挡图片） */}
       <div className="pin-dock" ref={setDockEl} />
-
     </div>
   );
 }

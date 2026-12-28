@@ -238,30 +238,43 @@ function srgbToLinear(c: number): number {
  * 采样区域的平均相对亮度（WCAG）。region 用源位图坐标，越界部分自动裁掉；
  * 不传则取整幅。64×64 缩略图足够判断深浅，成本可忽略。
  */
-export function sampleRelLuminance(bmp: CanvasImageSource, region?: Bounds): number {
+/**
+ * 采样区域的平均相对亮度（WCAG）；失败（如跨域图片污染画布 / 位图未就绪 / 采样区全透明）返回 null，
+ * 避免调用方把「采样失败」误判成纯白背景。
+ */
+export function sampleRelLuminanceOrNull(bmp: CanvasImageSource, region?: Bounds): number | null {
   try {
     const cv = document.createElement("canvas");
-    cv.width = 64;
-    cv.height = 64;
+    cv.width = 32;
+    cv.height = 32;
     const g = cv.getContext("2d", { willReadFrequently: true });
-    if (!g) return 1;
+    if (!g) return null;
     if (region) {
-      g.drawImage(bmp, region.x, region.y, Math.max(1, region.w), Math.max(1, region.h), 0, 0, 64, 64);
+      if (region.w < 1 || region.h < 1) return null;
+      g.drawImage(bmp, region.x, region.y, region.w, region.h, 0, 0, 32, 32);
     } else {
-      g.drawImage(bmp, 0, 0, 64, 64);
+      g.drawImage(bmp, 0, 0, 32, 32);
     }
-    const d = g.getImageData(0, 0, 64, 64).data;
+    const d = g.getImageData(0, 0, 32, 32).data;
     let sum = 0;
-    let n = 0;
+    let weight = 0;
     for (let i = 0; i < d.length; i += 4) {
+      const a = d[i + 3] / 255;
+      if (a < 0.08) continue;
       sum +=
-        0.2126 * srgbToLinear(d[i]) + 0.7152 * srgbToLinear(d[i + 1]) + 0.0722 * srgbToLinear(d[i + 2]);
-      n += 1;
+        a *
+        (0.2126 * srgbToLinear(d[i]) + 0.7152 * srgbToLinear(d[i + 1]) + 0.0722 * srgbToLinear(d[i + 2]));
+      weight += a;
     }
-    return sum / Math.max(1, n);
+    if (weight <= 0.01) return null;
+    return sum / weight;
   } catch {
-    return 1;
+    return null;
   }
+}
+
+export function sampleRelLuminance(bmp: CanvasImageSource, region?: Bounds): number {
+  return sampleRelLuminanceOrNull(bmp, region) ?? 1;
 }
 
 /**
@@ -656,8 +669,6 @@ export function handlePoints(s: Shape): [number, number][] {
 export function hitHandle(s: Shape, x: number, y: number): number | null {
   const pts = handlePoints(s);
   for (let i = 0; i < pts.length; i++) {
-    // 文本框高度自动，隐藏上中/下中两个无效锚点
-    if (s.kind === "text" && (i === 1 || i === 6)) continue;
     if (Math.abs(x - pts[i][0]) <= 7 && Math.abs(y - pts[i][1]) <= 7) return i;
   }
   return null;
@@ -697,18 +708,28 @@ function boxFromHandle(ob: Bounds, handle: number, nx: number, ny: number) {
   return { x1, y1, x2, y2, nw: x2 - x1, nh: y2 - y1 };
 }
 
-export function resizeShape(s: Shape, handle: number, nx: number, ny: number): Shape {
-  if (s.kind === "arrow") {
-    return handle === 0 ? { ...s, x1: nx, y1: ny } : { ...s, x2: nx, y2: ny };
-  }
-  const ob = shapeBounds(s);
+/**
+ * 文本 8 锚点缩放（编辑期与选中态共用同一套语义）：
+ * - 左右中（3/4）：调整换行宽度 w，字号不变；
+ * - 上下中（1/6）：按高度等比调整字号 size，对边固定；
+ * - 四角（0/2/5/7）：按高度等比调整字号 size，同时按比例缩放/约束宽度 w，对角固定。
+ */
+export function resizeTextBox(
+  orig: { x: number; y: number; text: string; size: number; w?: number; style?: TextStyle },
+  ob: Bounds,
+  handle: number,
+  nx: number,
+  ny: number,
+  maxWidth?: number,
+): { x: number; y: number; size: number; w?: number } {
+  const pad = textPadOf(orig.style);
+  const left = handle === 0 || handle === 3 || handle === 5;
+  const right = handle === 2 || handle === 4 || handle === 7;
+  const top = handle === 0 || handle === 1 || handle === 2;
+  const bottom = handle === 5 || handle === 6 || handle === 7;
 
-  if (s.kind === "text") {
-    // 文本框：只改换行宽度，字号不变、高度随行数自动；上中/下中柄无效
-    if (handle === 1 || handle === 6) return s;
-    const pad = textPadOf(s.style);
-    const left = handle === 0 || handle === 3 || handle === 5;
-    const right = handle === 2 || handle === 4 || handle === 7;
+  // 纯水平拖动（左中/右中）：只改换行宽度
+  if (!top && !bottom) {
     let x1 = ob.x;
     let x2 = ob.x + ob.w;
     if (left) x1 = nx;
@@ -718,8 +739,58 @@ export function resizeShape(s: Shape, handle: number, nx: number, ny: number): S
       if (left) x1 = x2 - minOuter;
       else x2 = x1 + minOuter;
     }
-    const contentW = Math.max(24, Math.round(x2 - x1 - pad * 2));
-    return { ...s, x: Math.round(x1 + pad), w: contentW };
+    const rawW = Math.max(24, Math.round(x2 - x1 - pad * 2));
+    const contentW = maxWidth != null ? Math.min(rawW, Math.max(24, Math.round(maxWidth))) : rawW;
+    const contentX = Math.round(left ? x2 - pad - contentW : x1 + pad);
+    return { x: contentX, y: orig.y, size: orig.size, w: contentW };
+  }
+
+  // 垂直或四角拖动：按高度比例等比缩放字号
+  const origLay = layoutText({ text: orig.text, size: orig.size, w: orig.w });
+  const origH = Math.max(8, origLay.height);
+  const fixedBottom = ob.y + ob.h;
+  const fixedTop = ob.y;
+  const targetOuterH = top ? fixedBottom - ny : ny - fixedTop;
+  const targetContentH = Math.max(8, targetOuterH - pad * 2);
+  const ratio = Math.max(0.25, targetContentH / origH);
+  const nextSize = Math.max(10, Math.min(200, Math.round(orig.size * ratio)));
+  const sizeScale = nextSize / Math.max(1, orig.size);
+
+  let nextW = orig.w;
+  if ((left || right) && orig.w != null) {
+    const scaled = Math.max(24, Math.round(orig.w * sizeScale));
+    nextW = maxWidth != null ? Math.min(scaled, Math.max(24, Math.round(maxWidth))) : scaled;
+  }
+
+  const nextLay = layoutText({ text: orig.text, size: nextSize, w: nextW });
+  const nextY = Math.round(top ? fixedBottom - pad - nextLay.height : fixedTop + pad);
+  const fixedRight = ob.x + ob.w;
+  const nextOuterW = Math.max(24, (nextW ?? nextLay.width) + pad * 2);
+  const nextX = Math.round(left ? fixedRight - nextOuterW + pad : ob.x + pad);
+
+  return {
+    x: nextX,
+    y: nextY,
+    size: nextSize,
+    ...(nextW != null ? { w: nextW } : {}),
+  };
+}
+
+export function resizeShape(s: Shape, handle: number, nx: number, ny: number): Shape {
+  if (s.kind === "arrow") {
+    return handle === 0 ? { ...s, x1: nx, y1: ny } : { ...s, x2: nx, y2: ny };
+  }
+  const ob = shapeBounds(s);
+
+  if (s.kind === "text") {
+    const next = resizeTextBox(s, ob, handle, nx, ny);
+    return {
+      ...s,
+      x: next.x,
+      y: next.y,
+      size: next.size,
+      ...(next.w != null ? { w: next.w } : {}),
+    };
   }
 
   const box = boxFromHandle(ob, handle, nx, ny);
@@ -750,42 +821,40 @@ export function resizeShape(s: Shape, handle: number, nx: number, ny: number): S
   return { ...s, x: box.x1, y: box.y1, w: box.nw, h: box.nh };
 }
 
-export function drawSelection(ctx: CanvasRenderingContext2D, s: Shape, ink = "rgba(255, 255, 255, 0.95)") {
+/**
+ * 绘制选区：仅一圈白/近黑高对比虚线 + 锚点方块，无任何额外实线衬底/光环。
+ * 明暗底图都能清晰辨认且不会随底图出现彩色边。
+ */
+export function drawSelection(ctx: CanvasRenderingContext2D, s: Shape, _ink = "rgba(255, 255, 255, 0.95)") {
   ctx.save();
-  // 底衬反色：白线下面垫一层黑、黑线下面垫一层白，任何底图（白文档/深色图）都看得见
-  const whiteInk = /255,\s*255,\s*255/.test(ink);
-  const halo = whiteInk ? "rgba(0, 0, 0, 0.55)" : "rgba(255, 255, 255, 0.75)";
+  ctx.shadowColor = "transparent";
+  ctx.shadowBlur = 0;
+  ctx.shadowOffsetX = 0;
+  ctx.shadowOffsetY = 0;
   if (s.kind !== "arrow") {
     const b = shapeBounds(s);
     const x = b.x - 3.5;
     const y = b.y - 3.5;
     const w = b.w + 7;
     const h = b.h + 7;
-    // 一条虚线（颜色由底图亮度决定），下面压一层反色实线当描边，保证边界清楚。
-    ctx.setLineDash([]);
-    ctx.lineWidth = 2.5;
-    ctx.strokeStyle = halo;
-    ctx.shadowColor = "transparent";
-    ctx.shadowBlur = 0;
-    ctx.shadowOffsetX = 0;
-    ctx.shadowOffsetY = 0;
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash([5, 5]);
+    ctx.lineDashOffset = 0;
+    ctx.strokeStyle = "#ffffff";
     ctx.strokeRect(x, y, w, h);
-    ctx.setLineDash([5, 4]);
-    ctx.lineWidth = 1.25;
-    ctx.strokeStyle = ink;
+    ctx.lineDashOffset = -5;
+    ctx.strokeStyle = "#111318";
     ctx.strokeRect(x, y, w, h);
     ctx.setLineDash([]);
+    ctx.lineDashOffset = 0;
   }
   const pts = handlePoints(s);
   for (let i = 0; i < pts.length; i++) {
-    // 文本框隐藏上中/下中锚点（高度自动）
-    if (s.kind === "text" && (i === 1 || i === 6)) continue;
     const [hx, hy] = pts[i];
-    // 锚点：实心 + 反色描边，白底黑底都看得见
-    ctx.fillStyle = ink;
+    ctx.fillStyle = "#ffffff";
     ctx.fillRect(hx - 4, hy - 4, 8, 8);
-    ctx.lineWidth = 1.5;
-    ctx.strokeStyle = halo;
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = "#111318";
     ctx.strokeRect(hx - 4, hy - 4, 8, 8);
   }
   ctx.restore();
@@ -817,7 +886,7 @@ export function drawDraftBox(ctx: CanvasRenderingContext2D, b: Bounds, ink?: str
   drawDashedBox(ctx, b.x, b.y, b.w, b.h, ink);
 }
 
-/** 文字编辑中的外框锚点：四角 + 左右边中点（上下中隐藏，高度自动） */
+/** 文字编辑中的 8 个外框锚点：与选中态索引一致（0左上 1上中 2右上 3左中 4右中 5左下 6下中 7右下） */
 export function textEditHandles(b: Bounds, ringPad = 8): [number, number][] {
   const x = b.x - ringPad;
   const y = b.y - ringPad;
@@ -825,24 +894,31 @@ export function textEditHandles(b: Bounds, ringPad = 8): [number, number][] {
   const h = b.h + ringPad * 2;
   return [
     [x, y],
+    [x + w / 2, y],
     [x + w, y],
     [x, y + h / 2],
     [x + w, y + h / 2],
     [x, y + h],
+    [x + w / 2, y + h],
     [x + w, y + h],
   ];
 }
 
-/** 编辑文字时绘制外扩的锚点方块（虚线框由 DOM .shot-text-guide 用 difference 反色绘制，
- *  这样白虚线能与真实底图逐像素混合，明暗背景都清晰且只有一层）。 */
+/** 编辑文字时绘制 8 个外扩锚点方块（虚线框由 DOM .an-text-guide 仅画单圈高对比虚线，无其他框） */
 export function drawTextEditGuide(ctx: CanvasRenderingContext2D, b: Bounds, ringPad = 8) {
+  ctx.save();
+  ctx.shadowColor = "transparent";
+  ctx.shadowBlur = 0;
+  ctx.shadowOffsetX = 0;
+  ctx.shadowOffsetY = 0;
   for (const [hx, hy] of textEditHandles(b, ringPad)) {
-    ctx.fillStyle = "#fff";
-    ctx.strokeStyle = "rgba(0, 0, 0, 0.65)";
+    ctx.fillStyle = "#ffffff";
+    ctx.strokeStyle = "#111318";
     ctx.lineWidth = 1;
     ctx.fillRect(hx - 4, hy - 4, 8, 8);
     ctx.strokeRect(hx - 4, hy - 4, 8, 8);
   }
+  ctx.restore();
 }
 
 /* ------------------------------------------------------------------

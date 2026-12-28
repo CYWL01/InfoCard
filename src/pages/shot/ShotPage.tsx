@@ -15,7 +15,7 @@ import { locateFrameInCanvas } from "./longStitch";
 import { isUsableDoc, readCache, vlmCacheKey, writeCache } from "../../lib/ocr-cache";
 import { useI18nStore } from "../../store/i18n";
 import { normalizeDefaultWatermarkId } from "../../lib/watermark-builtin";
-import { PALETTE_ANNOTATION, useThemeStore } from "../../store/theme";
+import { DEFAULT_ANNOTATION } from "../../store/theme";
 import type { ShotInit, ShotWindowInfo, WatermarkAsset } from "../../types";
 import { setAnnotationFontFamily } from "./annot";
 import "./shot.css";
@@ -143,8 +143,7 @@ function decodeShotFrame(dataUrl: string): Promise<ImageBitmap> {
 export default function ShotPage() {
   const t = useI18nStore((s) => s.t);
 
-  const palette = useThemeStore((s) => s.palette);
-  const annotation = PALETTE_ANNOTATION[palette];
+  const annotation = DEFAULT_ANNOTATION;
 
   const [init, setInit] = useState<ShotInit | null>(null);
   const [src, setSrc] = useState("");
@@ -175,10 +174,14 @@ export default function ShotPage() {
   const readyPathRef = useRef("");
   const imgRef = useRef<HTMLImageElement | null>(null);
   const windowRectsKeyRef = useRef("");
+  /** 窗口识别请求节流：key = 本次请求的会话+视口，at = 上次发起时间（毫秒） */
+  const windowLoadRef = useRef<{ key: string; at: number }>({ key: "", at: 0 });
   /** 桌面识别用的显示器矩形（ref 供事件回调同步读取） */
   const monitorRectsRef = useRef<MonCssRect[]>([]);
   /** 最近一次指针位置：模式变化后就地重算高亮 */
   const pointerPosRef = useRef<{ x: number; y: number } | null>(null);
+  /** 激活瞬间的光标位置（物理像素），用户未移动鼠标时也能立刻高亮光标下窗口 */
+  const cursorPhysRef = useRef<{ x: number; y: number } | null>(null);
   const sizeRef = useRef<HTMLDivElement | null>(null);
   /** 独立标注工具（唯一实现）：截图页只做宿主 */
   const annotatorRef = useRef<AnnotatorHandle | null>(null);
@@ -247,6 +250,9 @@ export default function ShotPage() {
     setWindowRects([]);
     setMonitorRects([]);
     windowRectsKeyRef.current = "";
+    windowLoadRef.current = { key: "", at: 0 };
+    pointerPosRef.current = null;
+    cursorPhysRef.current = null;
     setHoverPick(null);
     setPickMode("auto");
     winClickRef.current = null;
@@ -328,6 +334,10 @@ export default function ShotPage() {
       resetLocal();
       cancelingRef.current = false;
       initRef.current = next;
+      cursorPhysRef.current =
+        typeof next.cursor_x === "number" && typeof next.cursor_y === "number"
+          ? { x: next.cursor_x, y: next.cursor_y }
+          : null;
       srcRef.current = frameSource(next, true);
       setInit(next);
       setSrc(srcRef.current);
@@ -505,6 +515,7 @@ export default function ShotPage() {
     }, 8000);
     let ownsBitmap = false;
     let bmp: ImageBitmap | null = null;
+    let failed = false;
     try {
       const sel = layerCssRect(pctRef.current, vw, vh);
       const hasSel = !!pctRef.current && pctRef.current.width > 0.1 && pctRef.current.height > 0.1;
@@ -641,6 +652,7 @@ export default function ShotPage() {
       // 窗口已隐藏，清理整个会话
       if (initRef.current === current) resetLocal();
     } catch (e) {
+      failed = true;
       setError(String(e));
       void api.logLine(`[shot-ui] finish error: ${String(e)} (${marks.join(" ")})`).catch(() => {});
     } finally {
@@ -650,9 +662,13 @@ export default function ShotPage() {
       // 无条件复位：成功路径若 initRef 已被替换（resetLocal 未执行），
       // busy 卡 true 会让之后所有 cancel 被守卫静默拦下
       setBusy(false);
-      void api
-        .logLine(`[shot-ui] finish ${action} ${marks.join(" ")} total=${Math.round(performance.now() - t0)}`)
-        .catch(() => {});
+      // 2026-12-28：正常成功的逐次耗时不再写入运行日志；只有慢到可能影响体验（>2s）才留一条线索。
+      const total = Math.round(performance.now() - t0);
+      if (!failed && total > 2000) {
+        void api
+          .logLine(`[shot-ui] finish slow ${action} ${marks.join(" ")} total=${total}`)
+          .catch(() => {});
+      }
     }
   }, [busy, releaseSourcePixels, resetLocal]);
 
@@ -787,7 +803,13 @@ export default function ShotPage() {
     const vh = Math.max(1, window.innerHeight);
     const key = `${current.path}:${vw}x${vh}`;
     if (windowRectsKeyRef.current === key) return;
-    windowRectsKeyRef.current = key;
+    // Throttle retries for the same key (failure or empty list) so pointermove
+    // does not spam IPC, while still allowing the list to self-heal.
+    const guard = windowLoadRef.current;
+    const now = Date.now();
+    if (guard.key === key && now - guard.at < 400) return;
+    guard.key = key;
+    guard.at = now;
     try {
       const wins = await api.listShotWindows();
       const kx = current.width / vw; // 每个 CSS 像素对应的物理像素
@@ -819,9 +841,13 @@ export default function ShotPage() {
           contentCss,
         });
       }
+      // Only cache a usable result: an empty list usually means the overlay was
+      // still settling, and caching it would degrade every hover to desktop mode.
+      windowRectsKeyRef.current = mapped.length > 0 ? key : "";
       setWindowRects(mapped);
-    } catch {
+    } catch (err) {
       windowRectsKeyRef.current = "";
+      console.warn("[shot] listShotWindows failed", err);
     }
   }, []);
 
@@ -851,6 +877,28 @@ export default function ShotPage() {
   useEffect(() => {
     if (pickMode !== "auto") void loadWindowRects();
   }, [pickMode, loadWindowRects]);
+
+  // Preload window/monitor geometry as soon as a frame is prepared, and reload
+  // after the overlay settles its final size. Without this the first hover can
+  // race an empty list and fall back to desktop picking for the whole session.
+  useEffect(() => {
+    if (!init) return;
+    let alive = true;
+    const kick = () => {
+      if (!alive) return;
+      void loadWindowRects();
+      void loadMonitorRectsRef.current();
+    };
+    const raf = requestAnimationFrame(kick);
+    const timer = window.setTimeout(kick, 200);
+    window.addEventListener("resize", kick);
+    return () => {
+      alive = false;
+      cancelAnimationFrame(raf);
+      window.clearTimeout(timer);
+      window.removeEventListener("resize", kick);
+    };
+  }, [init, loadWindowRects]);
 
   // 未框选时：悬停整窗高亮；进入网页内容区自动改为内层内容区高亮（auto 模式）。
   // Tab 在「整窗 / 内容区」间切换（auto→整窗→内容区→auto）；单击按当前高亮区域选区。
@@ -904,8 +952,8 @@ export default function ShotPage() {
     const onDown = (e: PointerEvent) => {
       if (busy || e.button !== 0) return;
       if (cropReadyRef.current) return;
-      if (e.target instanceof Element && e.target.closest(".shot-bar-wrap, .shot-ctx-panel")) return;
-      if (windowRects.length === 0) void loadWindowRects();
+      if (e.target instanceof Element && e.target.closest(".an-dock-wrap, .an-float, .an-panel")) return;
+      void loadWindowRects();
       if (monitorRects.length === 0) void loadMonitorRects();
       const p = pick(e.clientX, e.clientY);
       if (!p) return;
@@ -921,7 +969,7 @@ export default function ShotPage() {
         setHoverPick((prev) => (prev == null ? prev : null));
         return;
       }
-      if (windowRects.length === 0) void loadWindowRects();
+      void loadWindowRects();
       if (monitorRects.length === 0) void loadMonitorRects();
       const p = pick(e.clientX, e.clientY);
       setHoverPick((prev) => {
@@ -972,18 +1020,47 @@ export default function ShotPage() {
     window.addEventListener("pointerdown", onDown, true);
     window.addEventListener("pointermove", onMove, true);
     window.addEventListener("pointerup", onUp);
-    // 模式/桌面状态变化（如 Tab 切「含/不含任务栏」）后，用最近指针位置就地重算高亮，
-    // 免得用户必须再动一下鼠标才能看到切换结果。
-    if (!cropReadyRef.current && pointerPosRef.current) {
-      const p = pick(pointerPosRef.current.x, pointerPosRef.current.y);
-      setHoverPick(p);
+    // 激活瞬间 / 几何数据到位后立即算一次高亮：优先用最近的实时指针位置，
+    // 没有移动过鼠标时回退到后端记录的激活光标位置（换算成覆盖层 CSS 坐标），
+    // 这样用户不必先动一下鼠标或点击才能看到窗口识别结果。
+    if (!cropReadyRef.current) {
+      let pos = pointerPosRef.current;
+      if (!pos) {
+        const c = cursorPhysRef.current;
+        const cur = initRef.current;
+        const vw = Math.max(1, window.innerWidth);
+        const vh = Math.max(1, window.innerHeight);
+        if (c && cur && cur.width > 0 && cur.height > 0) {
+          pos = {
+            x: (c.x - cur.x) / (cur.width / vw),
+            y: (c.y - cur.y) / (cur.height / vh),
+          };
+        }
+      }
+      if (pos) {
+        const p = pick(pos.x, pos.y);
+        setHoverPick((prev) => {
+          if (!p) return prev == null ? prev : null;
+          if (
+            prev &&
+            prev.left === p.left &&
+            prev.top === p.top &&
+            prev.width === p.width &&
+            prev.height === p.height &&
+            prev.mode === p.mode
+          ) {
+            return prev;
+          }
+          return p;
+        });
+      }
     }
     return () => {
       window.removeEventListener("pointerdown", onDown, true);
       window.removeEventListener("pointermove", onMove, true);
       window.removeEventListener("pointerup", onUp);
     };
-  }, [busy, windowRects, monitorRects, pickMode, loadWindowRects, loadMonitorRects]);
+  }, [busy, init, windowRects, monitorRects, pickMode, loadWindowRects, loadMonitorRects]);
 
   // 冻结帧解码完成后再显示窗口，避免"先截屏再弹窗"的闪烁感
   const onImgLoad = () => {
@@ -1095,7 +1172,6 @@ export default function ShotPage() {
           }
           view0.getContext("2d")?.drawImage(frame, 0, 0);
         }
-        void api.logLine("[shot-ui] long first frame baseline set").catch(() => {});
         pushLongPreview();
         return;
       }
@@ -1111,7 +1187,6 @@ export default function ShotPage() {
         return;
       }
       const delta = off - anchor;
-      void api.logLine(`[shot-ui] long offset=${off} delta=${delta}`).catch(() => {});
       longPrevRef.current = nextData;
       longShiftRef.current = delta;
       let finalCv = cv;
@@ -1331,6 +1406,10 @@ export default function ShotPage() {
       )}
 
 
+      {/* Entering screenshot mode dims the captured frame until a selection exists,
+          so the user can tell the overlay is active. */}
+      {src && !cropReady && <div className="shot-dim" aria-hidden="true" />}
+
       {!cropReady && hoverPick && (
         <div
           className={`shot-window-hl${hoverPick.mode === "content" ? " content" : ""}${hoverPick.mode === "desktop" || hoverPick.mode === "work" || hoverPick.mode === "taskbar" ? " desktop" : ""}`}
@@ -1436,26 +1515,26 @@ export default function ShotPage() {
                       : "长截图：框选后滚动鼠标，画面随滚动增减"
                   }
                   active={longMode}
-                  className="shot-icon-btn"
+                  className="an-icon-btn"
                   onClick={toggleLongMode}
                 />
                 <AnnotSep />
                 <AnnotToolButton
                   icon="ocr"
                   label="OCR 识别：图片与文字都写入剪贴板，并打开结果窗口"
-                  className="shot-icon-btn shot-ocr"
+                  className="an-icon-btn"
                   onClick={() => void finish("ocr")}
                 />
                 <AnnotToolButton
                   icon="translate"
                   label="翻译：识别选区文字并翻译（本地模型，中英互译，仅供参考；不写入剪贴板）"
-                  className="shot-icon-btn shot-translate"
+                  className="an-icon-btn"
                   onClick={() => void finish("translate")}
                 />
                 <AnnotToolButton
                   icon="pin"
                   label="贴到桌面"
-                  className="shot-icon-btn shot-pin"
+                  className="an-icon-btn"
                   onClick={() => void finish("pin")}
                 />
               </>

@@ -1,15 +1,14 @@
-/* 标注工具外壳：画布、绘制层、文字输入、工具坞、面板容器
-   面板内部控件的样式仍沿用 .shot-* 令牌（与软件整体调性一致），
-   由 annotator 统一导入，宿主页不再各自定义一套。 */
+/* 标注工具外壳：画布、绘制层、文字输入、工具坞、水印与样式面板。
+   所有规则只使用 .an-* 选择器与 --an-* 令牌，供截图 / 贴图共用。 */
 
 .an-stage {
   position: absolute;
   inset: 0;
   overflow: hidden;
   --sel-ink: rgba(255, 255, 255, 0.95);
-  --an-accent: #4c8dff;
-  --an-accent-rgb: 76, 141, 255;
-  --an-secondary: #a8d8e8;
+  --an-accent: #007AFF;
+  --an-accent-rgb: 0, 122, 255;
+  --an-secondary: #64D2FF;
   --an-saturate: 150%;
 }
 
@@ -35,8 +34,6 @@
   left: 0;
   top: 0;
   pointer-events: none;
-  /* 要压在截图页自己的遮罩(3)/裁剪框(4)之上，否则选中虚线和锚点会被盖掉
-     （贴图页没有这些层，所以只有截图看不到框 —— 用户批注） */
   z-index: 6;
 }
 
@@ -47,7 +44,6 @@
   cursor: crosshair;
   touch-action: none;
 }
-
 .an-draw.text {
   cursor: text;
 }
@@ -60,63 +56,14 @@
   justify-content: center;
   padding: 8px;
 }
-
 .an-dock-wrap.is-near {
   position: absolute;
   padding: 0;
   z-index: 40;
 }
 
+/* 文字编辑框：无自身边框/光环，虚线锚点框由 canvas 与 .an-text-guide 负责 */
 .an-textarea {
-  position: absolute;
-  z-index: 6;
-  margin: 0;
-  padding: 0;
-  border: 0;
-  outline: 0;
-  background: transparent;
-  resize: none;
-  overflow: hidden;
-  white-space: pre-wrap;
-  word-break: break-word;
-  caret-color: currentColor;
-  -webkit-font-smoothing: antialiased;
-}
-
-.an-textarea:focus {
-  outline: 0;
-}
-
-/* =========================================================
-   标注工具样式（Annotator 专属）
-   从 src/pages/shot/shot.css 整段抽出，截图页与贴图页共用这一份。
-   本文件由标注工具自己 import，宿主页面不得再重复定义。
-   ========================================================= */
-
-.shot-annot
-{
-  position: fixed;
-  inset: 0;
-  z-index: 5;
-  width: 100vw;
-  height: 100vh;
-  pointer-events: none;
-}
-
-.shot-draw-layer
-{
-  position: fixed;
-  inset: 0;
-  z-index: 6;
-  cursor: crosshair;
-}
-
-/* 文字编辑框：无自身边框/光环。编辑框由 canvas 的 drawTextEditGuide 统一绘制
-   （虚线锚点框，与最终选中态一致），textarea 只负责字形，做到所见即所得。
-   2026-11-24：删除旧的白色虚线 outline + 黑边 + 主题蓝光环（"蓝色边框"/"锚点两圈"根因）。 */
-.shot-text-input,
-.shot-textarea
-{
   position: fixed;
   z-index: 20;
   margin: 0;
@@ -126,854 +73,346 @@
   outline: none;
   box-shadow: none;
   background: transparent;
-  font-weight: 600;
-  caret-color: currentColor;
-  cursor: text !important;
-}
-.shot-text-input:focus,
-.shot-textarea:focus
-{
-  outline: none;
-  box-shadow: none;
-}
-/* 文字输入区域的单排虚线框：直接用 difference 与真实底图逐像素反色——
-   浅底显示深色、深底显示浅色，任意背景都清晰且始终只有一层。
-   DOM 元素与底图同处 .shot-root 层叠上下文，混合才有效（canvas 透明层做不到）。 */
-.shot-text-guide
-{
-  position: fixed;
-  z-index: 19;
-  pointer-events: none;
-  border: 1.5px dashed #ffffff;
-  mix-blend-mode: difference;
-  box-sizing: border-box;
-}
-
-.shot-textarea
-{
   resize: none;
   overflow: hidden;
   white-space: pre-wrap;
   overflow-wrap: break-word;
   word-break: break-word;
+  font-weight: 600;
+  caret-color: currentColor;
+  cursor: text !important;
+  -webkit-font-smoothing: antialiased;
 }
-/* ---------------- 提示 / 尺寸 / 状态 ---------------- */
+.an-textarea:focus,
+.an-textarea:focus-visible {
+  outline: none !important;
+  border: 0 !important;
+  box-shadow: none !important;
+}
 
-.shot-size
-{
+/* 文字输入区域的锚点虚线框：仅一圈白/近黑高对比虚线，无额外边框、光环或阴影 */
+.an-text-guide {
   position: fixed;
-  z-index: 31;
-  padding: 6px 14px;
-  border-radius: 999px;
-  background:
-    linear-gradient(180deg, rgba(255, 255, 255, 0.05) 0%, rgba(255, 255, 255, 0.02) 100%),
-    linear-gradient(var(--an-field-bg), var(--an-field-bg)),
-    var(--an-panel-bg);
-  border: 1px solid var(--an-panel-edge);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.62),
-    0 0 0 1px var(--an-edge-strong),
-    0 12px 28px -16px rgba(6, 16, 34, 0.6);
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.32);
-  color: var(--an-fg);
-  font-size: 12px;
-  letter-spacing: 0.2px;
-  white-space: nowrap;
+  z-index: 19;
   pointer-events: none;
-}
-.shot-size
-{
-  padding: 3px 10px;
-  font-variant-numeric: tabular-nums;
+  border: 0;
+  outline: none;
+  box-shadow: none !important;
+  box-sizing: border-box;
+  background-color: transparent !important;
+  background-image:
+    linear-gradient(90deg, #ffffff 50%, #111318 50%),
+    linear-gradient(90deg, #ffffff 50%, #111318 50%),
+    linear-gradient(180deg, #ffffff 50%, #111318 50%),
+    linear-gradient(180deg, #ffffff 50%, #111318 50%) !important;
+  background-position: 0 0, 0 100%, 0 0, 100% 0 !important;
+  background-repeat: repeat-x, repeat-x, repeat-y, repeat-y !important;
+  background-size: 10px 1.5px, 10px 1.5px, 1.5px 10px, 1.5px 10px !important;
 }
 
-/* ---------------- 工具栏 / 设置栏 / 弹出面板 ---------------- */
-
-.shot-bar-wrap
-{
-  position: fixed;
-  z-index: 30;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 8px;
-}
-/* 真玻璃面板（L2/L4 统一材质）：薄底 + 真模糊（采冻结底图）+ 内高光 + 外圈勾边。
-   2026-11-24：删除旧的三层渐变 + --shot-scrim 叠加（浅色底图上叠成灰白塑料条），
-   与全局设计系统共用同一套 --ds-* token；shot 例外窗的 token 重映射见 glass-system.css。 */
-.an-toolbar,
-.shot-bar-settings,
-.shot-ctx-panel,
-.shot-style-panel
-{
-  position: relative;
-  color: var(--ds-text-on-glass, var(--an-fg));
-  background-color: var(--ds-fill-content, var(--an-panel-bg));
-  background-image: linear-gradient(var(--ds-veil, transparent), var(--ds-veil, transparent));
-  border: 1px solid var(--ds-edge, var(--an-panel-edge));
-  border-radius: var(--ds-radius-panel);
-  box-shadow:
-    inset 0 1px 0 var(--ds-highlight, rgba(255, 255, 255, 0.62)),
-    0 0 0 1px var(--an-edge-strong),
-    var(--ds-shadow, var(--an-shadow));
-}
-.an-toolbar
-{
+/* ---------------- 工具栏 ---------------- */
+.an-toolbar {
   display: flex;
   align-items: center;
   gap: 4px;
   padding: 6px;
-  border-radius: var(--ds-radius-panel);
-}
-.shot-bar-settings
-{
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 8px 12px;
-  border-radius: var(--ds-radius-panel);
+  border-radius: var(--an-radius-panel);
 }
 
-/* ---------------- 按钮 ---------------- */
-
-.shot-icon-btn
-{
+/* ---------------- 工具按钮 ---------------- */
+.an-icon-btn {
   display: grid;
   place-items: center;
   width: 32px;
   height: 32px;
   padding: 0;
   border: 1px solid transparent;
-  border-radius: var(--ds-radius-control, 12px);
+  border-radius: var(--an-radius-ctrl);
   background: transparent;
   color: var(--an-fg-2);
   cursor: pointer;
-  transition: background 140ms ease, color 140ms ease, box-shadow 140ms ease, border-color 140ms ease;
+  transition: background var(--an-dur) var(--an-ease), color var(--an-dur) var(--an-ease),
+    box-shadow var(--an-dur) var(--an-ease), border-color var(--an-dur) var(--an-ease);
 }
-.shot-icon-btn:hover
-{
+.an-icon-btn:hover {
   background: var(--an-hover-bg);
   color: var(--an-fg);
 }
-
-.shot-icon-btn:disabled
-{
+.an-icon-btn:disabled {
   opacity: 0.35;
   cursor: default;
   background: transparent;
   box-shadow: none;
 }
-.shot-icon-btn.an-confirm
-{
-  background: linear-gradient(160deg, rgba(var(--an-accent-rgb), 0.98), rgba(var(--an-accent-rgb), 0.74));
-  border-color: rgba(255, 255, 255, 0.45);
-  color: #fff;
+.an-icon-btn.an-confirm {
+  background: linear-gradient(
+    160deg,
+    color-mix(in srgb, var(--an-accent) 98%, transparent),
+    color-mix(in srgb, var(--an-accent) 74%, transparent)
+  );
+  border-color: color-mix(in srgb, var(--accent-text) 45%, transparent);
+  color: var(--accent-text);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.55),
-    0 8px 20px -10px rgba(var(--an-accent-rgb), 0.85);
+    inset 0 1px 0 rgba(255, 255, 255, 0.35),
+    0 8px 20px -10px color-mix(in srgb, var(--an-accent) 85%, transparent);
 }
-.shot-icon-btn.an-confirm:hover
-{
-  background: linear-gradient(160deg, rgba(var(--an-accent-rgb), 1), rgba(var(--an-accent-rgb), 0.84));
-  color: #fff;
+.an-icon-btn.an-confirm:hover {
+  background: linear-gradient(
+    160deg,
+    var(--an-accent),
+    color-mix(in srgb, var(--an-accent) 84%, transparent)
+  );
+  color: var(--accent-text);
 }
-.shot-icon-btn.an-cancel:hover
-{
-  background: linear-gradient(160deg, rgba(var(--an-secondary-rgb), 0.92), rgba(var(--an-secondary-rgb), 0.68));
-  color: #142b53;
+.an-icon-btn.an-cancel:hover {
+  background: linear-gradient(
+    160deg,
+    color-mix(in srgb, var(--an-secondary, #64D2FF) 92%, transparent),
+    color-mix(in srgb, var(--an-secondary, #64D2FF) 68%, transparent)
+  );
+  color: var(--n7);
 }
 
-/* ---------------- 色板 / 模式按钮 ---------------- */
-
-.an-swatch
-{
+/* ---------------- 色板 / 颜色输入 ---------------- */
+.an-swatch {
   width: 22px;
   height: 22px;
   padding: 0;
-  border: 2px solid rgba(255, 255, 255, 0.5);
+  border: 2px solid var(--n3);
   border-radius: 50%;
-  box-shadow: 0 0 0 1px rgba(10, 22, 42, 0.22);
+  box-shadow: 0 0 0 1px var(--n4);
   cursor: pointer;
-  transition: transform 120ms ease, box-shadow 120ms ease;
+  transition: transform var(--an-dur) var(--an-ease), box-shadow var(--an-dur) var(--an-ease);
 }
-.an-swatch:hover
-{
+.an-swatch:hover {
   transform: scale(1.06);
 }
-
-.shot-color-input
-{
+.an-swatch-light {
+  border-color: var(--n5);
+}
+.an-color-input {
+  flex: none;
   width: 24px;
   height: 24px;
   padding: 0;
   border: 1px solid var(--an-edge);
-  border-radius: var(--ds-radius-control);
+  border-radius: var(--an-radius-ctrl);
   background: transparent;
   cursor: pointer;
 }
-.shot-style-label
-{
-  min-width: 34px;
-  color: var(--an-fg-2);
-  font-size: 12px;
-  white-space: nowrap;
-}
-.shot-style-unit
-{
-  color: var(--an-fg-3);
-  font-size: 11px;
-  font-style: normal;
-}
 
-/* 蜂窝模式的说明文字（无源遮罩提示） */
-.an-hint-note
-{
+/* 蜂窝模式的说明文字 */
+.an-hint-note {
   font-size: 11px;
   line-height: 1.45;
   color: var(--an-fg-2);
   opacity: 0.85;
 }
-.shot-wm-text,
-.shot-font-select,
-.shot-font-grid .shot-font-grid-select,
-.an-tpl-btn
-{
-  border: 1px solid var(--an-edge);
-  background: var(--an-field-bg);
-  color: var(--an-fg);
-  outline: none;
-  transition: border-color 140ms ease, box-shadow 140ms ease, background 140ms ease;
-}
-.shot-wm-text:hover,
-.shot-font-select:hover
-{
-  background: var(--an-hover-bg);
-}
-.shot-wm-text:focus,
-.shot-font-select:focus,
-.shot-font-grid .shot-font-grid-select:focus
-{
-  border-color: rgba(var(--an-accent-rgb), 0.85);
-  box-shadow: 0 0 0 3px rgba(var(--an-accent-rgb), 0.18);
-}
-.shot-slider-row
-{
-  display: grid;
-  grid-template-columns: minmax(58px, max-content) minmax(84px, 1fr) 62px auto;
-  align-items: center;
-  gap: 8px;
-  min-height: 26px;
-  color: var(--an-fg-2);
-  font-size: 11px;
-}
-.shot-slider-label
-{
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.shot-num-readout
-{
-  justify-self: end;
-  min-width: 62px;
-  text-align: right;
-  font-family: var(--font-mono, ui-monospace, Consolas, monospace);
-  font-variant-numeric: tabular-nums;
-  color: var(--an-fg);
-  white-space: nowrap;
-}
-/* ---------------- 右键属性面板（替代底部设置栏 + 右上样式面板） ---------------- */
 
-.shot-ctx-panel
-{
-  position: fixed;
-  z-index: 36;
-  width: min(480px, calc(100vw - 16px));
-  max-height: calc(100dvh - 16px);
-  /* 面板本身不滚：标题固定、属性区独立滚动 */
-  overflow: hidden;
-  padding: 12px;
-  border-radius: var(--ds-radius-panel);
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  scrollbar-width: thin;
-  scrollbar-color: rgba(var(--accent-rgb), 0.45) transparent;
-}
-/* 属性区：独立滚动，滚轮/触摸不冒泡到画布 */
-.shot-ctx-body
-{
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  -webkit-overflow-scrolling: touch;
-  touch-action: pan-y;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding-right: 2px;
-  scrollbar-width: thin;
-  scrollbar-color: rgba(var(--accent-rgb), 0.45) transparent;
-}
-.shot-ctx-body::-webkit-scrollbar
-{
-  width: 6px;
-}
-.shot-ctx-body::-webkit-scrollbar-track
-{
-  background: transparent;
-}
-.shot-ctx-body::-webkit-scrollbar-thumb
-{
-  background: rgba(var(--accent-rgb), 0.42);
-  border-radius: 999px;
-}
-.shot-ctx-body::-webkit-scrollbar-thumb:hover
-{
-  background: rgba(var(--accent-rgb), 0.65);
-}
-.shot-ctx-head
-{
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 0 2px 8px;
-  border-bottom: 1px solid var(--an-edge);
-  color: var(--an-fg);
-  font-size: 12px;
-  letter-spacing: 0.2px;
-}
-
-.shot-ctx-delete
-{
-  height: 26px;
-  padding: 0 12px;
-  border: 1px solid rgba(var(--an-secondary-rgb), 0.8);
-  border-radius: 999px;
-  background: rgba(var(--an-secondary-rgb), 0.24);
-  color: var(--an-fg);
-  font-size: 11px;
-  cursor: pointer;
-  transition: background 140ms ease, color 140ms ease;
-}
-.shot-ctx-delete:hover
-{
-  background: rgba(var(--an-secondary-rgb), 0.55);
-  color: #142b53;
-}
-/* 面板内复用原有参数栏/样式栏，去掉它们自身的浮层外观 */
-.shot-ctx-panel .shot-bar-settings
-{
-  flex-wrap: wrap;
-  max-width: 100%;
-  padding: 0;
-  border: none;
-  border-radius: 0;
-  background: transparent;
-  box-shadow: none;
-  gap: 8px 12px;
-}
-.shot-ctx-panel .shot-style-panel
-{
-  position: static;
-  width: 100%;
-  max-height: none;
-  overflow: visible;
-  padding: 0;
-  border: none;
-  border-radius: 0;
-  background: transparent;
-  box-shadow: none;
-}
-/* ---------------- 文字模板 / 水印 / 字体 ---------------- */
-
-.an-tpl-row
-{
+/* ---------------- 文字模板 ---------------- */
+.an-tpl-row {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
 }
-.an-tpl-btn
-{
-  height: 26px;
-  padding: 0 10px;
+.an-tpl-btn {
+  flex: 0 0 auto;
+  height: 28px;
+  padding: 0 11px;
+  border: 1px solid var(--an-edge);
   border-radius: 999px;
+  background: var(--an-field-bg);
+  color: var(--an-fg);
   font-size: 11px;
+  font-weight: 500;
+  outline: none;
   cursor: pointer;
+  transition: border-color var(--an-dur) var(--an-ease), box-shadow var(--an-dur) var(--an-ease),
+    background var(--an-dur) var(--an-ease), color var(--an-dur) var(--an-ease);
 }
-.an-tpl-btn:hover
-{
-  border-color: rgba(var(--an-accent-rgb), 0.8);
+.an-tpl-btn:hover {
+  border-color: color-mix(in srgb, var(--an-accent) 80%, transparent);
   background: var(--an-hover-bg);
   color: var(--an-fg);
 }
-.shot-wm-panel
-{
+.an-tpl-btn:focus-visible {
+  border-color: color-mix(in srgb, var(--an-accent) 85%, transparent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--an-accent) 18%, transparent);
+}
+.an-tpl-btn.active {
+  border-color: var(--an-accent);
+  background: var(--an-accent);
+  color: var(--an-accent-fg);
+}
+
+/* ---------------- 水印面板 ---------------- */
+.an-wm-panel {
   display: flex;
   flex-direction: column;
   gap: 8px;
   padding-top: 4px;
 }
-.shot-wm-modes
-{
-  display: flex;
-  gap: 6px;
-}
-/* 平铺/单排：加大并固定为水印面板首行，与下方参数用细线分隔（设置里的默认模式决定初始态） */
-.shot-wm-panel .shot-wm-modes
-{
-  order: -1;
-  gap: 8px;
-  padding-bottom: 8px;
-  border-bottom: 1px solid var(--an-edge);
-}
-
-.shot-wm-text-row
-{
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 11px;
-  color: var(--an-fg-2);
-}
-.shot-wm-text
-{
-  flex: 1;
-  min-width: 0;
-  height: 26px;
-  padding: 0 8px;
-  border-radius: 10px;
-  font-size: 12px;
-}
-.shot-wm-colors
-{
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-.an-wm-nums
-{
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-.shot-wm-hint
-{
-  color: var(--an-fg-3);
-  font-size: 10px;
-}
-
-/* ---------------- 样式面板 ---------------- */
-
-.shot-style-panel
-{
-  position: fixed;
-  top: 64px;
-  right: 12px;
-  width: min(320px, calc(100vw - 24px));
-  max-height: calc(100vh - 88px);
-  overflow-y: auto;
-  z-index: 32;
-  padding: 8px 12px;
-  border-radius: var(--ds-radius-panel);
-  scrollbar-width: thin;
-  scrollbar-color: rgba(255, 255, 255, 0.28) transparent;
-}
-.shot-style-panel::-webkit-scrollbar
-{
-  width: 8px;
-}
-.shot-style-panel::-webkit-scrollbar-thumb
-{
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.26);
-}
-.shot-style-section
-{
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 8px 0;
-  border-top: 1px solid var(--an-edge);
-}
-.shot-style-section:first-child
-{
-  border-top: none;
-}
-.shot-style-row
-{
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  min-height: 24px;
-  color: var(--an-fg-2);
-  font-size: 11px;
-}
-
-.an-style-preview
-{
-  display: flex;
-  align-items: center;
-  min-width: 56px;
-  padding-left: 10px;
-  border-left: 1px solid var(--an-edge);
-}
-
-/* 标注面板文字完整可见：不省略、可换行、超屏内部滚动 */
-.shot-ctx-panel
-{
-  width: min(480px, calc(100vw - 16px));
-  max-height: calc(100dvh - 16px);
-}
-.shot-style-panel
-{
-  width: min(380px, calc(100vw - 16px));
-  max-height: calc(100dvh - 80px);
-}
-.shot-ctx-panel,
-.shot-ctx-panel *
-{
-  white-space: normal;
-}
-.shot-ctx-panel button,
-.shot-ctx-panel .shot-style-unit
-{
-  white-space: nowrap;
-}
-.shot-ctx-panel .shot-style-row,
-.shot-ctx-panel .shot-slider-row
-{
-  flex-wrap: wrap;
-  align-items: flex-start;
-}
-.shot-ctx-panel .shot-slider-row
-{
-  grid-template-columns: minmax(52px, max-content) minmax(60px, 1fr) 58px;
-  gap: 6px;
-}
-.shot-ctx-panel .shot-style-row > span:first-child,
-.shot-ctx-panel .shot-slider-label
-{
-  flex: 1 1 140px;
-  min-width: 0;
-  white-space: normal;
-  overflow: visible;
-  text-overflow: clip;
-  line-height: 1.35;
-}
-
-/* 右键标注面板：外层限高、标题固定、属性区独立滚动（属性区见 .shot-ctx-body） */
-.shot-ctx-panel
-{
-  max-height: calc(100dvh - 16px);
-  overflow: hidden;
-}
-.shot-ctx-head
-{
-  flex: 0 0 auto;
-  position: sticky;
-  top: 0;
-  z-index: 1;
-  /* 面板本身已是玻璃：标题栏不再叠第二层（禁止玻璃叠玻璃），靠分割线区分 */
-  background: transparent;
-}
-.shot-ctx-body
-{
-  scrollbar-width: thin;
-  scrollbar-color: rgba(var(--accent-rgb), 0.5) transparent;
-}
-.shot-ctx-body::-webkit-scrollbar
-{ width: 6px; }
-.shot-ctx-body::-webkit-scrollbar-track
-{ background: transparent; }
-.shot-ctx-body::-webkit-scrollbar-thumb
-{ background: rgba(var(--accent-rgb), .42); border-radius: 999px; }
-.shot-ctx-body::-webkit-scrollbar-thumb:hover
-{ background: rgba(var(--accent-rgb), .65); }
-/* 右键属性面板打开时必须让工具栏按钮仍可点击（面板在 DOM 里位于工具栏之后，
-   默认会盖住“马赛克/贴图/确认”等右侧按钮）；这里把工具栏抬到面板之上。 */
-.shot-bar-wrap .an-toolbar
-{
-  position: relative;
-  z-index: 41;
-}
-.shot-bar-wrap .shot-bar-settings
-{
-  position: relative;
-  z-index: 40;
-}
-.shot-bar-wrap .shot-ctx-panel
-{
-  z-index: 39;
-}
-/* =========================================================
-   R4 属性面板排版重排 + R7 面板拖动（2026-11-19）
-   - 固定标签列，行高统一，控件右侧对齐
-   - 色板/数字框统一 22–26px
-   - 面板可拖动：头部为拖拽区（grip 图标提示）
-   ========================================================= */
-
-.shot-ctx-panel
-{
-  width: min(320px, calc(100vw - 16px));
-  padding: 10px 12px;
-  gap: 8px;
-}
-.shot-style-panel
-{
-  width: min(300px, calc(100vw - 16px));
-  max-height: min(72vh, calc(100dvh - 96px));
-  overflow-y: auto;
-  padding: 10px 12px;
-  gap: 6px;
-}
-
-.shot-ctx-head
-{
-  justify-content: flex-start;
-  gap: 6px;
-}
-
-.shot-ctx-title
-{
-  flex: 1 1 auto;
-  min-width: 0;
-  color: var(--jade, var(--an-accent));
-  font-weight: 600;
-  font-size: 12.5px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.shot-ctx-delete
-{
-  margin-left: auto;
-  flex: none;
-}
-/* 固定标签列：不再用 flex-grow 撑开导致右侧控件跳位 */
-.shot-ctx-panel .shot-style-row,
-.shot-style-panel .shot-style-row
-{
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-height: 30px;
-  flex-wrap: nowrap;
-}
-
-.an-swatch
-{
-  width: 22px;
-  height: 22px;
-}
-.shot-color-input
-{
-  width: 26px;
-  height: 26px;
-  border-radius: var(--ds-radius-control);
-}
-.an-tpl-btn
-{
-  height: 28px;
-  padding: 0 11px;
-}
-/* 分组之间统一呼吸感 */
-.shot-style-section
-{
-  gap: 8px;
-  padding: 10px 0;
-}
-.shot-style-section:first-child
-{
-  border-top: 0;
-  padding-top: 2px;
-}
-.shot-wm-panel
-{
-  gap: 10px;
-}
-/* ===== 水印图层条（多层水印） ===== */
-.shot-wm-layers
-{
+.an-wm-layers {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
   padding: 0 0 2px;
 }
-.shot-wm-layer-chips
-{
+.an-wm-layer-chips {
   display: flex;
   align-items: center;
-  gap: 6px;
   flex-wrap: wrap;
+  gap: 6px;
 }
-.shot-wm-layer
-{
+.an-wm-layer {
   width: 24px;
   height: 24px;
-  border-radius: var(--ds-radius-control);
+  padding: 0;
   border: 1px solid var(--an-panel-edge);
+  border-radius: var(--an-radius-ctrl);
   background: color-mix(in srgb, var(--an-panel-bg) 60%, transparent);
   color: var(--an-fg-2);
   font-size: 11px;
   font-weight: 600;
   cursor: pointer;
-  transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
+  transition: background var(--an-dur) var(--an-ease), color var(--an-dur) var(--an-ease),
+    border-color var(--an-dur) var(--an-ease);
 }
-
-.shot-wm-add
-{
+.an-wm-layer:hover {
+  border-color: var(--an-edge-strong);
+  color: var(--an-fg);
+}
+.an-wm-layer.active {
+  background: var(--an-accent);
+  border-color: var(--an-accent);
+  color: var(--an-accent-fg);
+}
+.an-wm-add {
   width: 24px;
   height: 24px;
-  border-radius: var(--ds-radius-control);
-  border: 1px dashed var(--an-panel-edge, rgba(127, 150, 190, 0.5));
+  padding: 0;
+  border: 1px dashed var(--an-panel-edge);
+  border-radius: var(--an-radius-ctrl);
   background: transparent;
   color: var(--an-fg-2);
   font-size: 13px;
   line-height: 1;
   cursor: pointer;
-  transition: color 120ms ease, border-color 120ms ease;
+  transition: color var(--an-dur) var(--an-ease), border-color var(--an-dur) var(--an-ease);
 }
-.shot-wm-add:hover
-{
+.an-wm-add:hover {
   color: var(--an-fg);
   border-color: var(--an-accent);
 }
-.shot-wm-del
-{
+.an-wm-del {
   height: 24px;
   padding: 0 10px;
-  border-radius: var(--ds-radius-control);
   border: 1px solid var(--an-panel-edge);
+  border-radius: var(--an-radius-ctrl);
   background: transparent;
   color: var(--an-fg-2);
   font-size: 11px;
   cursor: pointer;
+  transition: color var(--an-dur) var(--an-ease), border-color var(--an-dur) var(--an-ease);
 }
-.shot-wm-del:hover
-{
-  color: var(--shot-danger, #e05a6a);
-  border-color: var(--shot-danger, #e05a6a);
+.an-wm-del:hover {
+  color: var(--an-danger, var(--err));
+  border-color: var(--an-danger, var(--err));
 }
-/* =========================================================
-   右键设置面板文字可读性（2026-11-24）
-   只提高文字自身的对比度与字号，不加深面板底色、不改 backdrop-filter，
-   现有真玻璃透明材质（薄底 + 28px 模糊 + 高光边）完全保留。
-   ========================================================= */
-.shot-ctx-panel,
-.shot-ctx-panel .shot-style-panel,
-.shot-bar-wrap .shot-bar-settings
-{
-  --shot-text-soft: rgba(234, 242, 255, 0.95);
-  --shot-text-dim: rgba(234, 242, 255, 0.85);
-}
-html[data-theme="light"] .shot-ctx-panel,
-html[data-theme="light"] .shot-ctx-panel .shot-style-panel,
-html[data-theme="light"] .shot-bar-wrap .shot-bar-settings
-{
-  --shot-text-soft: rgba(20, 43, 83, 0.95);
-  --shot-text-dim: rgba(20, 43, 83, 0.85);
-}
-.shot-ctx-panel .shot-style-row,
-.shot-ctx-panel .shot-style-row > span:first-child,
-.shot-ctx-panel .shot-slider-label,
-.shot-ctx-panel .shot-style-label,
-.shot-ctx-panel .shot-style-unit,
-.shot-ctx-panel .shot-style-row em,
-.shot-ctx-panel .shot-mode-btn,
-.shot-ctx-panel .shot-wm-text,
-.shot-ctx-panel .shot-wm-text-row,
-.shot-ctx-panel .shot-font-select,
-.shot-ctx-panel .shot-ctx-label,
-.shot-ctx-panel .an-tpl-btn
-{
-  font-size: 12px;
-  font-weight: 500;
-}
-
-.shot-ctx-panel .shot-wm-hint
-{
-  color: var(--an-fg-2);
-  font-size: 11px;
-}
-.shot-ctx-panel .shot-style-unit,
-.shot-ctx-panel .shot-style-row em
-{
-  color: var(--an-fg-2);
-}
-.shot-ctx-title
-{
-  color: var(--an-fg);
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
-}
-html[data-theme="light"] .shot-ctx-title
-{
-  text-shadow: 0 1px 1px rgba(255, 255, 255, 0.75);
-}
-/* =========================================================
-   右键设置面板布局重构（2026-11-24 第十九轮）
-   收口前面散落多处的 .shot-ctx-panel / .shot-bar-settings /
-   .shot-style-panel 重复定义：统一「标题栏 + 分区 + 字段行」。
-   字段行 = 左标签固定宽 + 右控件区，参数不再 flex-wrap 挤成多排。
-   真玻璃材质（薄底 + backdrop-filter + 高光边 + 圆角）完全保留。
-   ========================================================= */
-
-/* 面板外层尺寸交给 .an-panel（annot.css 的设计令牌）统一决定。
-   这里不再写 width / padding / overflow，否则截图窗和贴图窗会因为视口大小不同
-   各自套一份尺寸，看起来就是「两套皮肤」；overflow:hidden 还会把内容裁掉，
-   贴图小窗里就像被一个框框住（用户批注）。 */
-.shot-ctx-panel
-{
-  max-width: calc(100vw - 16px);
-  max-height: calc(100dvh - 16px);
-  display: flex;
-  flex-direction: column;
-}
-/* 标题栏：可拖拽，固定不随属性区滚动 */
-.shot-ctx-head
-{
-  flex: 0 0 auto;
+.an-wm-modes {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 0 2px 10px;
-  margin-bottom: 10px;
+}
+/* 平铺 / 单个模式固定为水印面板首行，与下方参数用细线分隔 */
+.an-wm-layers + .an-wm-modes {
+  order: -1;
+  gap: 8px;
+  padding-bottom: 8px;
   border-bottom: 1px solid var(--an-edge);
 }
-/* 属性区：唯一滚动容器 */
-.shot-ctx-body
-{
-  flex: 1 1 auto;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  overflow-y: auto;
-  overflow-x: hidden;
-  overscroll-behavior: contain;
-  padding-right: 2px;
-}
-/* 分区标题（样式区等）：与主标题同款下划线，弱化字号 */
-.shot-ctx-subhead
-{
-  flex: 0 0 auto;
-  padding: 2px 2px 6px;
-  margin-bottom: 2px;
-  border-bottom: 1px solid var(--an-edge);
-  color: var(--an-fg);
-  font-size: 12px;
-  font-weight: 600;
+.an-wm-mode-label {
+  color: var(--an-fg-2);
+  font-size: 11px;
   white-space: nowrap;
 }
-/* 基础参数区：字段行纵向排列，行距统一 */
-.shot-ctx-fields
-{
+.an-mode-btn {
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--an-edge);
+  border-radius: var(--an-radius-pill);
+  background: var(--an-field-bg);
+  color: var(--an-fg-2);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+  transition: background var(--an-dur) var(--an-ease), color var(--an-dur) var(--an-ease),
+    border-color var(--an-dur) var(--an-ease);
+}
+.an-mode-btn:hover {
+  border-color: var(--an-edge-strong);
+  background: var(--an-hover-bg);
+  color: var(--an-fg);
+}
+.an-mode-btn.active {
+  border-color: var(--an-accent);
+  background: var(--an-accent);
+  color: var(--an-accent-fg);
+  font-weight: 600;
+}
+.an-wm-text-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--an-fg-2);
+}
+.an-wm-text-row > span {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+.an-wm-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--an-edge);
+  border-radius: var(--an-radius-ctrl);
+  background: var(--an-field-bg);
+  color: var(--an-fg);
+  font: inherit;
+  font-size: 12px;
+  outline: none;
+  transition: border-color var(--an-dur) var(--an-ease), box-shadow var(--an-dur) var(--an-ease),
+    background var(--an-dur) var(--an-ease);
+}
+.an-wm-text:hover {
+  background: var(--an-hover-bg);
+}
+.an-wm-text:focus {
+  border-color: color-mix(in srgb, var(--an-accent) 85%, transparent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--an-accent) 18%, transparent);
+}
+.an-wm-colors {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.an-wm-nums {
   display: flex;
   flex-direction: column;
+  gap: 4px;
+}
+.an-wm-hint {
+  color: var(--an-fg-2);
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+/* ---------------- 参数行 / 样式面板 ---------------- */
+.an-fields {
   gap: 10px;
   padding: 0;
   margin: 0;
@@ -981,154 +420,55 @@ html[data-theme="light"] .shot-ctx-title
   background: transparent;
   box-shadow: none;
 }
-/* 字段行：左标签固定 76px，右控件占满剩余宽度并右对齐 */
-.shot-ctx-field
-{
-  display: grid;
-  grid-template-columns: 76px minmax(0, 1fr);
-  align-items: center;
-  gap: 10px;
-  min-height: 30px;
+.an-field.is-slider {
+  grid-template-columns: 58px minmax(0, 1fr) 52px auto;
+  column-gap: 6px;
 }
-.shot-ctx-label
-{
-  flex: none;
-  color: var(--an-fg-2);
-  font-size: 12px;
-  line-height: 1.35;
-  white-space: nowrap;
+.an-field-ctrl.is-numrow {
+  gap: 6px;
 }
-.shot-ctx-control
-{
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-  min-width: 0;
-}
-/* 色板行：色板左对齐铺开，颜色输入框收尾 */
-.shot-ctx-swatches
-{
-  justify-content: flex-start;
+.an-field-ctrl.is-swatches {
   flex-wrap: wrap;
   gap: 6px;
 }
-/* 数字行：滑块占满，数字框/单位/预览固定靠右 */
-.shot-ctx-numrow
-{
-  justify-content: flex-start;
-  gap: 8px;
+.an-style-preview {
+  display: flex;
+  align-items: center;
+  min-width: 56px;
+  padding-left: 10px;
+  border-left: 1px solid var(--an-edge);
 }
-.shot-ctx-numrow .shot-style-unit,
-.shot-ctx-numrow .an-style-preview
-{
-  flex: 0 0 auto;
-}
-/* 模式切换行：两个按钮等宽 */
-.shot-ctx-modes
-{
-  justify-content: flex-start;
-  gap: 8px;
-}
-
-/* 样式展开/收起按钮 */
-.an-style-toggle
-{
+.an-style-toggle {
   height: 26px;
   padding: 0 12px;
   border: 1px solid var(--an-panel-edge);
-  border-radius: var(--ds-radius-control);
+  border-radius: var(--an-radius-ctrl);
   background: transparent;
   color: var(--an-fg-2);
   font-size: 12px;
   cursor: pointer;
-  transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
+  transition: background var(--an-dur) var(--an-ease), color var(--an-dur) var(--an-ease),
+    border-color var(--an-dur) var(--an-ease);
 }
 .an-style-toggle:hover,
-.an-style-toggle.active
-{
+.an-style-toggle.active {
   border-color: var(--an-accent);
   background: var(--an-hover-bg);
   color: var(--an-fg);
 }
-/* 样式区：作为属性区内的一个分区，不再独立浮层 */
-.an-style-section-wrap
-{
+.an-style-section-wrap {
   display: flex;
   flex-direction: column;
   gap: 8px;
   padding-top: 2px;
 }
-/* =========================================================
-   右键面板 · 视觉定稿（2026-11-24 第二十轮 / 像素君重构）
-   覆盖前面散落的重复定义。仅调整布局与对比度，
-   真玻璃材质（薄底 + 28px 模糊 + 高光边 + 圆角）完全不动。
-   ========================================================= */
-
-/* ---- 固定 7 色板：白色加深色描边，选中态=外圈 + 内勾 ---- */
-.an-swatch
-{
-  width: 20px;
-  height: 20px;
-  flex: 0 0 auto;
-  border: 1px solid rgba(10, 22, 42, 0.28);
-  border-radius: 50%;
-  background-clip: padding-box;
-  position: relative;
-}
-.an-swatch-light
-{
-  border-color: rgba(20, 43, 83, 0.55);
-}
-.an-swatch:hover
-{
-  transform: scale(1.08);
-}
-
-/* 面板内色板单行铺开，不换行 */
-.shot-ctx-swatches
-{
-  flex-wrap: nowrap;
-  gap: 7px;
-}
-/* ---- 字段行：标签列收窄到 52px，控件统一左对齐 ---- */
-.shot-ctx-field
-{
-  grid-template-columns: 52px minmax(0, 1fr);
-  gap: 8px;
-}
-.shot-ctx-control
-{
-  justify-content: flex-start;
-}
-/* ---- 文字预设：5 项紧凑一行，选中态用主题色填充 ---- */
-.an-tpl-row
-{
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-.shot-ctx-panel .an-tpl-btn
-{
-  flex: 0 0 auto;
-  height: 26px;
-  padding: 0 10px;
-  border-radius: 999px;
-  font-size: 11px;
-  font-weight: 500;
-}
-
-/* ---- 详细样式：4 张紧凑卡片，标题行开关 + 两列参数网格 ---- */
-.an-style-card
-{
+.an-style-card {
   border: 0.5px solid var(--an-edge);
-  border-radius: var(--ds-radius-control);
+  border-radius: var(--an-radius-ctrl);
   padding: 9px 11px;
   background: var(--an-field-bg);
 }
-
-.an-style-card-head
-{
+.an-style-card-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1138,8 +478,7 @@ html[data-theme="light"] .shot-ctx-title
   font-size: 12px;
   font-weight: 600;
 }
-.an-style-card-grid
-{
+.an-style-card-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px 10px;
@@ -1147,47 +486,49 @@ html[data-theme="light"] .shot-ctx-title
   padding-top: 9px;
   border-top: 1px solid var(--an-edge);
 }
-.shot-mini-item
-{
+.an-style-card-grid > .an-field-ctrl {
   display: flex;
   align-items: center;
   gap: 6px;
   min-width: 0;
+  min-height: 24px;
   font-size: 11px;
   color: var(--an-fg-2);
 }
-/* 带拉杆的数值项改为一格上下两行：标签一行，拉杆 + 输入框一行 */
-.shot-mini-item:has(.shot-mini-row)
-{
+.an-style-card-grid > .an-field-ctrl:has(> .an-field) {
   flex-direction: column;
   align-items: stretch;
   gap: 3px;
 }
-.shot-mini-item .shot-mini-label
-{
+.an-style-card-grid > .an-field-ctrl > span {
   flex: 0 0 auto;
-  white-space: nowrap;
+  min-width: 0;
   font-size: 11px;
   color: var(--an-fg-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
-.shot-mini-item .shot-mini-row
-{
+.an-style-card-grid > .an-field-ctrl > input[type="color"] {
+  flex: none;
+  margin-left: auto;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid var(--an-edge);
+  border-radius: var(--an-radius-ctrl);
+  background: var(--an-field-bg);
+  cursor: pointer;
+}
+.an-style-card-grid .an-field {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   min-width: 0;
+  min-height: 24px;
 }
-
-.shot-mini-item .shot-style-unit
-{
-  flex: 0 0 auto;
-  font-size: 11px;
-  font-style: normal;
-  color: var(--an-fg-2);
-}
-/* 迷你开关 */
-.an-mini-switch
-{
+.an-mini-switch {
+  position: relative;
   flex: 0 0 auto;
   width: 32px;
   height: 18px;
@@ -1196,16 +537,23 @@ html[data-theme="light"] .shot-ctx-title
   border-radius: 999px;
   background: var(--an-field-bg);
   cursor: pointer;
-  position: relative;
-  transition: background 140ms ease, border-color 140ms ease;
+  transition: background var(--an-dur) var(--an-ease), border-color var(--an-dur) var(--an-ease);
 }
-
-/* 面板/工具栏彻底无模糊，底为不透明白/深灰实色 */
-.an-toolbar,
-.shot-bar-settings,
-.shot-ctx-panel,
-.shot-style-panel
-{
-  box-shadow: none !important;
-  background-image: none !important;
+.an-mini-switch i {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--an-fg-3);
+  transition: transform var(--an-dur) var(--an-ease), background var(--an-dur) var(--an-ease);
+}
+.an-mini-switch.on {
+  background: var(--an-accent);
+  border-color: var(--an-accent);
+}
+.an-mini-switch.on i {
+  transform: translateX(14px);
+  background: var(--an-accent-fg);
 }

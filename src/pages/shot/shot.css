@@ -1,11 +1,9 @@
 /* =========================================================
    InfoCard · 截图覆盖层
-   2026-11 液态光学玻璃（Optical Liquid Glass）
-   - 颜色全部走 tokens：--glass-content / --glass-content-blur /
-     --glass-border / --accent / --gold / --jade / --text-1
-   -      主色/辅色（--shot-accent / --shot-secondary，来自 PALETTE_ANNOTATION[当前主题色]）
-   - 面板统一 24–30px 圆角 + 白色边缘高光
-   - 玻璃面板自带底色衬层，深色/浅色截图上都保持可读
+   - 颜色全部走全局明暗 token：--n* / --accent / --text-*
+   - 窗口本体保持透明，内部工具坞、属性面板使用统一不透明主题面板
+   - 主色/辅色（--shot-accent / --shot-secondary）来自 DEFAULT_ANNOTATION
+   - 选区/标注叠加层保留固定高对比色
    ========================================================= */
 
 html,
@@ -14,51 +12,40 @@ body
   /* 窗口透明：底图就绪前不露黑底，消除激活瞬间的黑屏闪烁 */
   background: transparent;
 }
-/* 窗口作用域：让设计系统的 [data-window="shot"] token 重映射拿到真实配方。
-   具体数值与下方 .shot-root 保持一致，仅提升到 html 以便跨层继承。 */
+/* 窗口作用域：让截图窗内部面板继承全局明暗 token。 */
 html[data-window="shot"]
 {
-  --shot-glass: rgba(10, 20, 38, 0.26);
-  --shot-glass-blur: 28px;
-  --shot-edge: rgba(255, 255, 255, 0.58);
-  --shot-saturate: 1.32;
-}
-html[data-theme="light"][data-window="shot"]
-{
-  /* 淡冷白玻璃：在浅色底图上也能靠冷色调 + 高光边读出边界，避免灰白塑料条 */
-  --shot-glass: rgba(232, 242, 252, 0.26);
-  --shot-edge: rgba(20, 43, 83, 0.24);
+  --shot-glass: var(--n1);
+  --shot-glass-blur: 0px;
+  --shot-edge: var(--n3);
+  --shot-saturate: 1;
 }
 .shot-root
 {
-  /* 标注默认色（运行时由 ShotPage 内联覆盖为主题 accent） */
-  --shot-accent: #5b8def;
-  --shot-accent-rgb: 91, 141, 239;
-  --shot-secondary: #a8d8e8;
-  --shot-secondary-rgb: 168, 216, 232;
+  /* 标注默认色（运行时由 ShotPage 内联覆盖为 DEFAULT_ANNOTATION） */
+  --shot-accent: #007AFF;
+  --shot-accent-rgb: 0, 122, 255;
+  --shot-secondary: #64D2FF;
+  --shot-secondary-rgb: 100, 210, 255;
   /* 选区/标注框墨色，运行时按底图亮度改写（见 ShotPage 的 frameInk） */
   --sel-ink: rgba(255, 255, 255, 0.95);
 
-  /* 玻璃面板：与 html[data-window="shot"] 保持同一套配方（唯一事实源在上方），
-     此处仅作为组件自包含的兜底值。真玻璃 = 薄冷色底 + 强模糊 + 1px 高光边 + 外圈勾边。 */
-  --shot-glass: rgba(10, 20, 38, 0.26);
-  --shot-glass-blur: 28px;
-  --shot-edge: rgba(255, 255, 255, 0.58);
+  /* 面板配色继承全局 token */
+  --shot-glass: var(--n1);
+  --shot-glass-blur: 0px;
+  --shot-edge: var(--n3);
 
-  /* 圆角统一走窗口级 token：html[data-window="shot"] 的 --ds-radius-*（见文件末尾实色收口） */
-
-  /* 深色主题默认值；浅色主题在下方覆盖 */
-  --shot-text: var(--text-1, #eaf2ff);
-  --shot-text-soft: rgba(234, 242, 255, 0.78);
-  --shot-text-dim: rgba(234, 242, 255, 0.54);
-  --shot-scrim: rgba(8, 16, 32, 0.12);
-  --shot-line: rgba(255, 255, 255, 0.16);
-  --shot-hover-bg: rgba(255, 255, 255, 0.14);
-  --shot-active-bg: rgba(255, 255, 255, 0.2);
-  --shot-field-bg: rgba(255, 255, 255, 0.1);
-  --shot-field-border: rgba(255, 255, 255, 0.26);
-  --shot-edge-outer: rgba(255, 255, 255, 0.16);
-  --shot-shadow: 0 22px 56px -26px rgba(6, 16, 34, 0.68), 0 3px 12px -6px rgba(6, 16, 34, 0.45);
+  --shot-text: var(--n7);
+  --shot-text-soft: var(--n5);
+  --shot-text-dim: var(--n8);
+  --shot-scrim: var(--n0);
+  --shot-line: var(--n3);
+  --shot-hover-bg: var(--n2);
+  --shot-active-bg: var(--n3);
+  --shot-field-bg: var(--n9);
+  --shot-field-border: var(--n3);
+  --shot-edge-outer: var(--n3);
+  --shot-shadow: var(--shadow-lift);
 
   position: fixed;
   inset: 0;
@@ -76,29 +63,6 @@ html[data-theme="light"][data-window="shot"]
 .shot-root.is-ready
 {
   opacity: 1;
-}
-
-html[data-theme="light"] .shot-root
-{
-  color-scheme: light;
-  --shot-text: var(--text-1, #142b53);
-  --shot-text-soft: rgba(20, 43, 83, 0.78);
-  --shot-text-dim: rgba(20, 43, 83, 0.52);
-  --shot-scrim: rgba(255, 255, 255, 0.06);
-  --shot-glass: rgba(232, 242, 252, 0.26);
-  /* 浅色主题：白底上靠深色描边勾边，白边只留内高光 */
-  --shot-edge: rgba(20, 43, 83, 0.24);
-  --shot-line: rgba(20, 43, 83, 0.14);
-  --shot-hover-bg: rgba(20, 43, 83, 0.08);
-  --shot-active-bg: rgba(91, 141, 239, 0.16);
-  --shot-field-bg: rgba(255, 255, 255, 0.66);
-  --shot-field-border: rgba(20, 43, 83, 0.18);
-  --shot-edge-outer: rgba(20, 43, 83, 0.22);
-  --shot-shadow: 0 22px 56px -28px rgba(20, 43, 83, 0.34), 0 3px 12px -8px rgba(20, 43, 83, 0.22);
-}
-html[data-theme="dark"] .shot-root
-{
-  color-scheme: dark;
 }
 
 .shot-crop
@@ -142,9 +106,9 @@ html[data-theme="dark"] .shot-root
   transform: translateX(-50%);
   padding: 6px 14px;
   border-radius: var(--ds-radius-control);
-  background: var(--shot-glass, rgba(24, 28, 36, 0.92));
-  border: 1px solid var(--shot-edge, rgba(255, 255, 255, 0.18));
-  color: var(--shot-text, #f5f6f8);
+  background: var(--shot-glass, var(--n1));
+  border: 1px solid var(--shot-edge, var(--n3));
+  color: var(--shot-text, var(--n7));
   font-size: 12px;
   letter-spacing: 0.2px;
   white-space: nowrap;
@@ -163,20 +127,13 @@ html[data-theme="dark"] .shot-root
   flex-direction: column;
   overflow: hidden;
   pointer-events: none;
-  border: 1px solid var(--ds-line, rgba(0, 0, 0, 0.14));
+  border: 1px solid var(--n3);
   border-radius: 10px;
-  background: var(--ds-fill-1, #ffffff);
-  color: var(--ds-text, #17263d);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.22);
+  background: var(--n1);
+  color: var(--n7);
+  box-shadow: var(--shadow-lift);
   font-family: var(--font-mono);
   font-size: 11px;
-}
-[data-theme="dark"] .shot-long-preview,
-html[data-theme="dark"] .shot-long-preview
-{
-  background: var(--ds-fill-1, #242a35);
-  color: var(--ds-text, #e9eff7);
-  border-color: var(--ds-line, rgba(255, 255, 255, 0.14));
 }
 .shot-long-preview-head
 {
@@ -184,7 +141,7 @@ html[data-theme="dark"] .shot-long-preview
   display: flex;
   justify-content: space-between;
   padding: 7px 10px;
-  border-bottom: 1px solid var(--ds-line, rgba(0, 0, 0, 0.1));
+  border-bottom: 1px solid var(--n3);
   font-weight: 600;
 }
 .shot-long-preview-body
@@ -239,44 +196,59 @@ html[data-theme="dark"] .shot-long-preview
 .shot-crop .ReactCrop__crop-selection
 {
   z-index: 4;
-  /* 单色单线：颜色由底图亮度决定（--sel-ink，深底白 / 浅底近黑），不再叠外发光 */
-  border: 2px solid var(--sel-ink, rgba(255, 255, 255, 0.95));
+  /* 高对比双色虚线：白/近黑交替 2px 实段，白底黑底、明暗主题都清晰；
+     不再依赖单色 --sel-ink，也不做滚动动画（静态虚线更稳）。 */
+  border: 0 !important;
   border-radius: 0;
   outline: none;
-  background-image: none !important;
+  background-color: transparent !important;
+  background-image:
+    linear-gradient(90deg, #ffffff 50%, #111318 50%),
+    linear-gradient(90deg, #ffffff 50%, #111318 50%),
+    linear-gradient(180deg, #ffffff 50%, #111318 50%),
+    linear-gradient(180deg, #ffffff 50%, #111318 50%) !important;
+  background-position: 0 0, 0 100%, 0 0, 100% 0 !important;
+  background-repeat: repeat-x, repeat-x, repeat-y, repeat-y !important;
+  background-size: 10px 2px, 10px 2px, 2px 10px, 2px 10px !important;
   animation: none !important;
-  box-shadow: none;
+  box-shadow:
+    0 0 0 1px rgba(0, 0, 0, 0.38),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.28) !important;
 }
-/* 关掉 react-image-crop 自带 CSS 里那条滚动虚线（marching ants）。
-   它的选择器 `.ReactCrop__crop-selection:not(...)` 权重高于普通类选择器，
-   不做 !important 覆盖会一直生效 —— 表现为选区内侧一圈不断滚动的黑白虚线。 */
-.shot-crop .ReactCrop__crop-selection,
-.shot-crop .ReactCrop__crop-selection:focus,
-.shot-crop .ReactCrop__crop-selection:not(.ReactCrop--no-animate .ReactCrop__crop-selection)
-{
-  background-image: none !important;
-  background: none !important;
-  animation: none !important;
-}
+/* 8 个锚点框（四角 + 四边中点）：白底深描边 + 外圈白环，
+   亮底靠深描边、暗底靠白填充，明暗主题下都清楚且不随主题变色。 */
 .shot-crop .ReactCrop__drag-handle
 {
-  width: 14px;
-  height: 14px;
-  background: var(--sel-ink, #fff);
-  border: 2px solid var(--sel-ink, #fff);
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+  width: 10px;
+  height: 10px;
+  box-sizing: border-box;
+  background: #ffffff;
+  border: 2px solid #111318;
+  border-radius: 2px;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.95), 0 1px 3px rgba(0, 0, 0, 0.55);
+  opacity: 1 !important;
+  visibility: visible !important;
 }
-/* 选区已确定且正在标注（sel-active）：隐藏 ReactCrop 自己那套青色多层框，
-   只保留标注画布上的单框（白虚线 + 深色投影），避免「双框叠加」。
-   选区边界仍由暗色 mask + 尺寸标签 + 工具栏位置表达；回到选择工具时青色框恢复。 */
-.shot-crop.sel-active .ReactCrop__crop-selection
+.shot-crop .ReactCrop__drag-handle:focus
 {
-  border-color: transparent;
-  box-shadow: none;
+  background: #007AFF;
+  border-color: #ffffff;
 }
-.shot-crop.sel-active .ReactCrop__drag-handle
+
+.shot-dim
 {
-  opacity: 0;
+  position: fixed;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  background:
+    radial-gradient(120% 100% at 50% 45%, rgba(16, 17, 20, .10) 0%, rgba(16, 17, 20, .26) 100%);
+  animation: shot-dim-in 160ms ease-out both;
+}
+@keyframes shot-dim-in
+{
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 
 .shot-window-hl
@@ -309,7 +281,7 @@ html[data-theme="dark"] .shot-long-preview
   box-shadow:
     0 0 0 1px rgba(255, 255, 255, 0.62),
     0 0 18px rgba(var(--shot-accent-rgb), 0.55),
-    0 0 0 100vmax rgba(6, 16, 34, 0.5);
+    0 0 0 100vmax rgba(29, 27, 24, 0.50);
 }
 .shot-window-hl > span
 {
@@ -324,7 +296,7 @@ html[data-theme="dark"] .shot-long-preview
     linear-gradient(180deg, rgba(255, 255, 255, 0.22), rgba(255, 255, 255, 0.04)),
     var(--shot-glass);
   border: 1px solid var(--shot-edge);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.5), 0 8px 20px -10px rgba(6, 16, 34, 0.6);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.5), 0 8px 20px -10px rgba(29, 27, 24, 0.45);
   color: var(--shot-text);
   font-size: 11px;
   white-space: nowrap;
@@ -338,7 +310,7 @@ html[data-theme="dark"] .shot-long-preview
   box-shadow:
     0 0 0 1px rgba(255, 255, 255, 0.65),
     0 0 18px rgba(var(--shot-secondary-rgb), 0.6),
-    0 0 0 100vmax rgba(6, 16, 34, 0.55);
+    0 0 0 100vmax rgba(29, 27, 24, 0.55);
 }
 .shot-window-hl-mode
 {
@@ -358,12 +330,38 @@ html[data-theme="dark"] .shot-long-preview
   background: rgba(var(--shot-secondary-rgb), 0.45);
 }
 
+.shot-size
+{
+  position: fixed;
+  z-index: 31;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.05) 0%, rgba(255, 255, 255, 0.02) 100%),
+    var(--shot-glass);
+  border: 1px solid var(--shot-edge);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.62),
+    0 0 0 1px var(--shot-edge),
+    0 12px 28px -16px rgba(29, 27, 24, 0.45);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.32);
+  color: var(--shot-text);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.2px;
+  line-height: 1.2;
+  white-space: nowrap;
+  pointer-events: none;
+}
 .shot-size.is-inside
 {
-  background: rgba(12, 18, 30, 0.34);
-  border-color: rgba(255, 255, 255, 0.3);
-  box-shadow: 0 2px 10px -6px rgba(0, 0, 0, 0.6);
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.55);
+  background: var(--n1);
+  border-color: var(--n3);
+  box-shadow: var(--shadow-lift);
+  text-shadow: none;
 }
 
 .shot-root[data-cursor="move"],
@@ -413,7 +411,7 @@ html[data-theme="dark"] .shot-long-preview
   z-index: 40;
   display: grid;
   place-items: center;
-  background: rgba(6, 16, 34, 0.28);
+  background: rgba(29, 27, 24, 0.32);
 }
 .shot-busy .spinner
 {
@@ -432,23 +430,16 @@ html[data-theme="dark"] .shot-long-preview
   max-width: 70vw;
   padding: 8px 16px;
   border-radius: 999px;
-  background:
-    linear-gradient(180deg, rgba(255, 255, 255, 0.28) 0%, rgba(255, 255, 255, 0.06) 100%),
-    rgba(var(--shot-secondary-rgb), 0.42);
-  border: 1px solid rgba(var(--shot-secondary-rgb), 0.85);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.55),
-    0 14px 32px -18px rgba(6, 16, 34, 0.65);
-  color: var(--shot-text);
+  background: var(--n1);
+  border: 1px solid color-mix(in srgb, var(--err) 45%, var(--n3));
+  box-shadow: var(--shadow-lift);
+  color: var(--err);
   font-size: 12px;
 }
 
 /* =========================================================
-   截图窗口实色材质收口（2026-11-24）：去玻璃，亮/暗两套。
-   覆盖本文件顶部 html[data-window="shot"] 与 .shot-root 的玻璃配方。
+   截图窗口几何收口：窗口级 --ds-radius-* 重映射为截图窗的紧凑档位（面板 10 / 控件 8）。
    ========================================================= */
-/* 实色收口：把窗口级 --ds-radius-* 重映射为截图窗的紧凑档位（面板 10 / 控件 8）。
-   shot.css 懒加载晚于 glass-system.css，此处覆盖其 24/24/12 默认值。 */
 html[data-window="shot"]
 {
   --shot-glass-blur: 0px;
@@ -456,43 +447,4 @@ html[data-window="shot"]
   --ds-radius-panel: 10px;
   --ds-radius-nav: 10px;
   --ds-radius-control: 8px;
-}
-html[data-theme="light"][data-window="shot"]
-{
-  --shot-glass: #FFFFFF;
-  --shot-edge: #D8DEE7;
-}
-html[data-theme="dark"][data-window="shot"]
-{
-  --shot-glass: #242A35;
-  --shot-edge: #3A4351;
-}
-.shot-root
-{
-  --shot-glass-blur: 0px;
-  --shot-saturate: 1;
-}
-html[data-theme="light"] .shot-root
-{
-  --shot-glass: #FFFFFF;
-  --shot-edge: #D8DEE7;
-  --shot-line: #E2E7EE;
-  --shot-hover-bg: #F0F3F8;
-  --shot-active-bg: #E8ECF3;
-  --shot-field-bg: #FFFFFF;
-  --shot-field-border: #D8DEE7;
-  --shot-edge-outer: #D8DEE7;
-  --shot-shadow: none;
-}
-html[data-theme="dark"] .shot-root
-{
-  --shot-glass: #242A35;
-  --shot-edge: #3A4351;
-  --shot-line: #333B48;
-  --shot-hover-bg: #2E3643;
-  --shot-active-bg: #343D4B;
-  --shot-field-bg: #202630;
-  --shot-field-border: #3A4351;
-  --shot-edge-outer: #3A4351;
-  --shot-shadow: none;
 }

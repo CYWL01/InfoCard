@@ -7,7 +7,7 @@
  * - 图层条 / 模式 / 资源 / 文字 / 颜色 / 清除 / 提示：本组件统一渲染；
  * - 数值参数区：截图用 StyleNum、贴图用 range，由父组件通过 renderNums 注入，
  *   以复用两边既有 CSS，零视觉回归。
- * - variant 选择 CSS 类名前缀（shot 或 pin）。
+ * - 所有类名统一走 .an-* 样式（annotator.css / annot.css）。
  */
 import type { PointerEvent as ReactPointerEvent, ReactNode } from "react";
 import type { WatermarkAsset } from "../../types";
@@ -44,7 +44,6 @@ export interface WmEffParams {
 }
 
 export interface WatermarkPanelProps {
-  variant: "shot" | "pin";
   /** 追加到根节点的额外类名（如贴图的 pin-float 定位类） */
   extraClass?: string;
   /** 根节点 pointerdown 拦截（贴图面板需要，避免触发画布手势） */
@@ -84,7 +83,6 @@ export interface WatermarkPanelProps {
 }
 
 export default function WatermarkPanel({
-  variant,
   extraClass = "",
   onRootPointerDown,
   layers,
@@ -103,8 +101,6 @@ export default function WatermarkPanel({
   onApply,
   onChooseAsset,
 }: WatermarkPanelProps) {
-  const p = variant === "shot" ? "shot" : "pin";
-  const cls = (base: string) => `${p}-${base}`;
   const tone = eff.tone ?? "auto";
   /** 只有内置单色矢量徽标能换色；用户自制图片 / 文字水印不显示这一行 */
   const tintable = !!eff.image && !!eff.assetId && eff.assetId.startsWith("builtin:");
@@ -114,15 +110,15 @@ export default function WatermarkPanel({
     { value: "white", label: labels.toneWhite ?? "白色" },
   ];
   return (
-    <div className={`${cls("wm-panel")}${extraClass ? ` ${extraClass}` : ""}`} onPointerDown={onRootPointerDown}>
+    <div className={`an-wm-panel${extraClass ? ` ${extraClass}` : ""}`} onPointerDown={onRootPointerDown}>
       {/* 图层编号：+ 叠加，编号切换要编辑的那层 */}
-      <div className={cls("wm-layers")}>
-        <div className={cls("wm-layer-chips")}>
+      <div className="an-wm-layers">
+        <div className="an-wm-layer-chips">
           {layers.map((l, i) => (
             <button
               key={l.id}
               type="button"
-              className={`${cls("wm-layer")}${l.id === selId ? " active" : ""}`}
+              className={`an-wm-layer${l.id === selId ? " active" : ""}`}
               onClick={() => onSelectLayer(l.id)}
               title={l.text || "图片"}
             >
@@ -131,7 +127,7 @@ export default function WatermarkPanel({
           ))}
           <button
             type="button"
-            className={cls("wm-add")}
+            className="an-wm-add"
             onClick={onAddLayer}
             title="再叠加一层水印"
           >
@@ -141,7 +137,7 @@ export default function WatermarkPanel({
         {selWm && (
           <button
             type="button"
-            className={cls("wm-del")}
+            className="an-wm-del"
             onClick={() => onRemoveLayer(selWm.id)}
           >
             {"删除本层"}
@@ -150,17 +146,17 @@ export default function WatermarkPanel({
       </div>
 
       {/* 平铺 / 单个模式 */}
-      <div className={cls("wm-modes")}>
+      <div className="an-wm-modes">
         <button
           type="button"
-          className={`${cls("mode-btn")}${eff.mode === "tile" ? " active" : ""}`}
+          className={`an-mode-btn${eff.mode === "tile" ? " active" : ""}`}
           onClick={() => onApply({ mode: "tile" })}
         >
           {labels.tile}
         </button>
         <button
           type="button"
-          className={`${cls("mode-btn")}${eff.mode === "single" ? " active" : ""}`}
+          className={`an-mode-btn${eff.mode === "single" ? " active" : ""}`}
           onClick={() => onApply({ mode: "single" })}
         >
           {labels.single}
@@ -168,14 +164,14 @@ export default function WatermarkPanel({
       </div>
 
       {/* 资源下拉（文字 / 图片水印，与设置资源库共用） */}
-      <label className={cls("wm-text-row")}>
+      <label className="an-wm-text-row">
         <span>{labels.resource}</span>
         <SelectField
-          className={variant === "shot" ? "shot-font-select" : "pin-wm-select"}
+          className="an-font-select"
           value={eff.assetId ?? "custom"}
           onChange={(value) => onChooseAsset(value)}
           ariaLabel={labels.resource}
-          variant="shot"
+          variant="annot"
           options={[
             { value: "custom", label: labels.customText },
             ...assets.map((a) => ({
@@ -188,13 +184,13 @@ export default function WatermarkPanel({
 
       {/* 内置徽标用色：自动跟随底图亮度，也可手动锁定深墨 / 白（用户自制图片不显示） */}
       {tintable && (
-        <div className={cls("wm-modes")}>
-          <span className={cls("wm-mode-label")}>{labels.tone ?? "颜色"}</span>
+        <div className="an-wm-modes">
+          <span className="an-wm-mode-label">{labels.tone ?? "颜色"}</span>
           {toneOptions.map((o) => (
             <button
               key={o.value}
               type="button"
-              className={`${cls("mode-btn")}${tone === o.value ? " active" : ""}`}
+              className={`an-mode-btn${tone === o.value ? " active" : ""}`}
               onClick={() => onApply({ tone: o.value })}
             >
               {o.label}
@@ -205,22 +201,22 @@ export default function WatermarkPanel({
 
       {/* 文字水印：文字内容与颜色（图片水印时隐藏） */}
       {!eff.image && (
-        <label className={cls("wm-text-row")}>
+        <label className="an-wm-text-row">
           <span>{labels.text}</span>
           <input
-            className={cls("wm-text")}
+            className="an-wm-text"
             value={eff.text}
             onChange={(e) => onApply({ text: e.target.value })}
           />
         </label>
       )}
       {!eff.image && (
-        <div className={cls("wm-colors")}>
+        <div className="an-wm-colors">
           {presetColors.map((c) => (
             <button
               key={c}
               type="button"
-              className={`${cls("swatch")}${c.toUpperCase() === lightSwatch.toUpperCase() ? ` ${cls("swatch-light")}` : ""}${eff.color.toLowerCase() === c.toLowerCase() ? " active" : ""}`}
+              className={`an-swatch${c.toUpperCase() === lightSwatch.toUpperCase() ? " an-swatch-light" : ""}${eff.color.toLowerCase() === c.toLowerCase() ? " active" : ""}`}
               style={{ background: c }}
               title={c}
               aria-label={c}
@@ -228,7 +224,7 @@ export default function WatermarkPanel({
             />
           ))}
           <input
-            className={variant === "shot" ? "shot-color-input" : "pin-wm-color-input"}
+            className="an-color-input"
             type="color"
             value={eff.color}
             aria-label={labels.color}
@@ -241,12 +237,12 @@ export default function WatermarkPanel({
       {renderNums()}
 
       {/* 清除全部 */}
-      <div className={cls("wm-modes")}>
-        <button type="button" className={cls("mode-btn")} onClick={onClearAll}>
+      <div className="an-wm-modes">
+        <button type="button" className="an-mode-btn" onClick={onClearAll}>
           {labels.clearAll}
         </button>
       </div>
-      <div className={cls("wm-hint")}>{labels.hint}</div>
+      <div className="an-wm-hint">{labels.hint}</div>
     </div>
   );
 }

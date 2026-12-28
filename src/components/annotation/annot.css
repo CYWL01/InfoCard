@@ -12,8 +12,8 @@
   --an-gap-3: var(--ds-section-gap, 12px);
   --an-pad: 10px;
 
-  --an-radius-panel: var(--ds-radius-window, 16px);
-  --an-radius-ctrl: var(--ds-radius-control, 10px);
+  --an-radius-panel: var(--ds-radius-window, 12px);
+  --an-radius-ctrl: var(--ds-radius-control, 8px);
   --an-radius-btn: 8px;
   --an-radius-pill: var(--ds-radius-pill, 999px);
 
@@ -34,8 +34,8 @@
   --an-fg-2: var(--an-fg-2-fixed);
   --an-fg-3: var(--an-fg-3-fixed);
   --an-accent: var(--accent);
-  --an-accent-fg: var(--accent-text, #182118);
-  --an-danger: #d96a5e;
+  --an-accent-fg: var(--accent-text);
+  --an-danger: var(--err);
 
   --an-field-bg: var(--an-field-bg-fixed);
   --an-hover-bg: var(--an-hover-fixed);
@@ -55,30 +55,17 @@
    ② 干脆写死深色 → 应用是浅色时，深色面板配深色文字，直接看不清。
    现在：只有 html[data-theme] 决定颜色，两个窗口同主题就同一套。 */
 .an-scope {
-  /* 深色（默认） */
-  --an-panel-bg: rgba(20, 24, 26, 0.82);
-  --an-panel-bg-solid: #14181a;
-  --an-panel-edge: rgba(255, 255, 255, 0.12);
-  --an-track: rgba(255, 255, 255, 0.20);
-  --an-fg-fixed: #f2f4f6;
-  --an-fg-2-fixed: #c9cfd6;
-  --an-fg-3-fixed: #98a1ab;
-  --an-field-bg-fixed: rgba(255, 255, 255, 0.06);
-  --an-edge-fixed: rgba(255, 255, 255, 0.12);
-  --an-hover-fixed: rgba(255, 255, 255, 0.08);
-}
-
-html[data-theme="light"] .an-scope {
-  --an-panel-bg: rgba(255, 255, 255, 0.92);
-  --an-panel-bg-solid: #ffffff;
-  --an-panel-edge: rgba(0, 0, 0, 0.10);
-  --an-track: rgba(0, 0, 0, 0.16);
-  --an-fg-fixed: #1b1f24;
-  --an-fg-2-fixed: #4a525b;
-  --an-fg-3-fixed: #6f7883;
-  --an-field-bg-fixed: rgba(0, 0, 0, 0.04);
-  --an-edge-fixed: rgba(0, 0, 0, 0.10);
-  --an-hover-fixed: rgba(0, 0, 0, 0.06);
+  /* 面板配色跟随全局明暗主题（--n* 由 tokens.css 提供） */
+  --an-panel-bg: var(--n1);
+  --an-panel-bg-solid: var(--n1);
+  --an-panel-edge: var(--n3);
+  --an-track: var(--n3);
+  --an-fg-fixed: var(--n7);
+  --an-fg-2-fixed: var(--n5);
+  --an-fg-3-fixed: var(--n8);
+  --an-field-bg-fixed: var(--n9);
+  --an-edge-fixed: var(--n3);
+  --an-hover-fixed: var(--n2);
 }
 
 /* ============================ 面板外壳 ============================ */
@@ -129,7 +116,7 @@ html[data-theme="light"] .an-scope {
     border-color var(--an-dur) var(--an-ease);
 }
 .an-head .an-close:hover {
-  background: var(--surface-hover, rgba(127, 127, 127, .18));
+  background: var(--surface-hover, var(--n2));
   border-color: var(--an-edge);
   color: var(--an-fg);
 }
@@ -302,12 +289,13 @@ html[data-theme="light"] .an-scope {
   width: 22px;
   height: 22px;
   padding: 0;
-  border: 1px solid rgba(127, 127, 127, .45);
+  border: 1px solid var(--n4);
   border-radius: 50%;
   cursor: pointer;
   transition: transform var(--an-dur) var(--an-ease), box-shadow var(--an-dur) var(--an-ease);
 }
 .an-swatch:hover { transform: scale(1.12); }
+.an-swatch.active,
 .an-swatch.is-active { box-shadow: 0 0 0 2px var(--an-panel-bg-solid), 0 0 0 4px var(--an-accent); }
 
 .an-color-pick {
@@ -377,7 +365,7 @@ html[data-theme="light"] .an-scope {
 .an-btn.is-ghost { background: transparent; border-color: transparent; color: var(--an-fg-2); }
 .an-btn.is-ghost:hover { background: var(--an-hover-bg); color: var(--an-fg); }
 .an-btn.is-danger { color: var(--an-danger); }
-.an-btn.is-danger:hover { background: rgba(217, 106, 94, .14); border-color: rgba(217, 106, 94, .45); }
+.an-btn.is-danger:hover { background: color-mix(in srgb, var(--err) 14%, transparent); border-color: color-mix(in srgb, var(--err) 45%, transparent); }
 .an-btn:disabled { opacity: .4; cursor: not-allowed; }
 .an-btn:disabled:hover { background: var(--an-field-bg); border-color: var(--an-edge); }
 
@@ -401,7 +389,9 @@ html[data-theme="light"] .an-scope {
   padding: 4px;
   border: 1px solid var(--an-panel-edge);
   border-radius: var(--an-radius-ctrl);
-  background: var(--an-panel-bg);
+  /* 实底不透明：不依赖 backdrop-filter，浅色画面上也不透底发虚 */
+  background: var(--an-panel-bg-solid);
+  backdrop-filter: none;
   box-shadow: 0 10px 30px -14px rgba(0, 0, 0, .5), var(--shadow-inset, inset 0 1px 0 rgba(255, 255, 255, .05));
 }
 .an-dock-sep { flex: none; width: 1px; height: 18px; margin: 0 3px; background: var(--an-edge); }
@@ -435,7 +425,7 @@ html[data-theme="light"] .an-scope {
 .an-tool.is-primary { background: var(--an-accent); border-color: var(--an-accent); color: var(--an-accent-fg); }
 .an-tool.is-primary:hover { filter: brightness(1.06); }
 .an-tool.is-danger { color: var(--an-danger); background: transparent; }
-.an-tool.is-danger:hover { background: rgba(217, 106, 94, .16); color: var(--an-danger); }
+.an-tool.is-danger:hover { background: color-mix(in srgb, var(--err) 16%, transparent); color: var(--an-danger); }
 .an-tool:disabled { opacity: .35; cursor: not-allowed; }
 .an-tool:disabled:hover { background: transparent; color: var(--an-fg-2); }
 
@@ -472,38 +462,6 @@ html[data-theme="light"] .an-scope {
   white-space: nowrap;
   pointer-events: none;
   z-index: 5;
-}
-
-/* ============================ 水印面板 ============================ */
-.an-wm-layers { display: flex; align-items: center; gap: var(--an-gap-1); }
-.an-wm-chips { display: flex; align-items: center; gap: 4px; flex: 1 1 auto; }
-.an-wm-chip {
-  width: 24px;
-  height: 24px;
-  padding: 0;
-  border: 1px solid var(--an-edge);
-  border-radius: 7px;
-  background: var(--an-field-bg);
-  color: var(--an-fg-2);
-  font: inherit;
-  font-size: var(--an-fs-cap);
-  font-family: var(--font-mono);
-  cursor: pointer;
-  transition: background var(--an-dur) var(--an-ease), color var(--an-dur) var(--an-ease), border-color var(--an-dur) var(--an-ease);
-}
-.an-wm-chip:hover { border-color: var(--an-edge-strong); color: var(--an-fg); }
-.an-wm-chip.is-active {
-  background: var(--an-accent);
-  border-color: var(--an-accent);
-  color: var(--an-accent-fg);
-  font-weight: 600;
-}
-.an-wm-chip.is-add { border-style: dashed; }
-
-.an-wm-hint {
-  font-size: var(--an-fs-label);
-  line-height: 1.55;
-  color: var(--an-fg-2);
 }
 
 /* 面板定位：由组件用 style 给 left/top，这里只管不挡住画布 */

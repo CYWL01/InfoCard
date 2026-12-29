@@ -34,6 +34,7 @@ import {
   drawTextEditGuide,
   drawWatermark,
   hitHandle,
+  hitShapeFrame,
   hitTestShape,
   layoutText,
   measureTextWidth,
@@ -1487,10 +1488,12 @@ const Annotator = forwardRef<AnnotatorHandle, AnnotatorProps>(function Annotator
         setCursor("move");
       };
       const copyDrag = (e.ctrlKey || e.metaKey) && e.altKey;
-      // While a drawing tool is active, plain clicks inside existing shapes keep
-      // drawing. Hold Ctrl/Cmd (or switch to the select tool) to pick and move
-      // an annotation instead. Anchor handles above stay draggable in any tool.
-      const canPick = tool === "select" || e.ctrlKey || e.metaKey;
+      // 绘制工具激活时，框内空白归新建（例如在已有矩形内部再画一个圆）；
+      // 只有贴在当前选中形状的「框线」上才抓起来拖动，锚点缩放则任何工具下都生效。
+      // 按住 Ctrl 仍可强制抓任意形状，切到「选择」工具则整框都可拖。
+      const curShape = cur != null ? shapesRef.current[cur] : undefined;
+      const pickAny = tool === "select" || e.ctrlKey || e.metaKey;
+      const canPick = pickAny || (curShape != null && hitShapeFrame(curShape, x, y));
       if (canPick) {
         if (cur != null) {
           const s = shapesRef.current[cur];
@@ -1501,13 +1504,16 @@ const Annotator = forwardRef<AnnotatorHandle, AnnotatorProps>(function Annotator
             return;
           }
         }
-        for (let i = shapesRef.current.length - 1; i >= 0; i--) {
-          const s = shapesRef.current[i];
-          if (!hitTestShape(s, x, y)) continue;
-          e.preventDefault();
-          e.stopPropagation();
-          startMove(i, s, copyDrag);
-          return;
+        // 其他形状只在「选择」工具或按住修饰键时才可抓，绘制工具下不抢新建
+        if (pickAny) {
+          for (let i = shapesRef.current.length - 1; i >= 0; i--) {
+            const s = shapesRef.current[i];
+            if (!hitTestShape(s, x, y)) continue;
+            e.preventDefault();
+            e.stopPropagation();
+            startMove(i, s, copyDrag);
+            return;
+          }
         }
         if (tool === "select" && selRef.current != null) selectShape(null);
       }
@@ -1627,17 +1633,18 @@ const Annotator = forwardRef<AnnotatorHandle, AnnotatorProps>(function Annotator
       }
       const { x, y } = posOf(e.clientX, e.clientY);
       let nextCursor = "default";
-      const canPick = tool === "select" || e.ctrlKey || e.metaKey;
+      const pickAny = tool === "select" || e.ctrlKey || e.metaKey;
       const cur = selRef.current;
       if (cur != null) {
         const s = shapesRef.current[cur];
         if (s) {
           const handle = hitHandle(s, x, y);
           if (handle != null) nextCursor = cursorForHandle(s, handle);
-          else if (canPick && hitTestShape(s, x, y)) nextCursor = "move";
+          // 绘制工具下只有框线给「可移动」光标，框内空白保持绘制光标，避免误以为能拖
+          else if (pickAny ? hitTestShape(s, x, y) : hitShapeFrame(s, x, y)) nextCursor = "move";
         }
       }
-      if (nextCursor === "default" && canPick) {
+      if (nextCursor === "default" && pickAny) {
         for (let i = shapesRef.current.length - 1; i >= 0; i--) {
           if (hitTestShape(shapesRef.current[i], x, y)) {
             nextCursor = "move";

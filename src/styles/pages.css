@@ -473,6 +473,21 @@
   text-overflow: ellipsis;
   max-width: 45%;
 }
+/* 卡片底部「来源 + 五颗动作按钮」同一行：来源贴在左侧（margin-right:auto 把它推到
+   已靠右的按钮行左端），过长则单行省略；按钮用 opacity 隐身但占位不变，
+   所以鼠标进出卡片时来源宽度不会跳。 */
+.entry-source-inline {
+  min-width: 0;
+  max-width: 100%;
+  margin-right: auto;
+  padding-right: 8px;
+  color: var(--text-3);
+  font-size: var(--ds-fs-caption);
+  line-height: var(--ds-lh-caption);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .entry-actions {
   display: flex;
   align-items: center;
@@ -2253,17 +2268,8 @@ html.editor-transparent .editor-app-shell {
 }
 /* 网盘链接归入 primary tone（§11.5），不再单独写色。 */
 
-/* 剪贴板 Card 信息来源：与卡片同一材质层，不再切出独立分隔区（布局规范 §11.7） */
-.entry-source-below {
-  margin-top: var(--ds-space-1);
-  padding: var(--ds-space-0) 2px 0;
-  color: var(--text-3);
-  font-size: var(--ds-fs-caption);
-  line-height: var(--ds-lh-caption);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
+/* 剪贴板 Card 信息来源：与卡片同一材质层，不再切出独立分隔区（布局规范 §11.7）；
+   自 2.2 起与动作按钮并排放在 .entry-foot 里，样式见 .entry-source-inline */
 
 /* =========================================================================
    编辑器整体边框 / 标签完整显示 / 命令面板 & 外观设置可读性

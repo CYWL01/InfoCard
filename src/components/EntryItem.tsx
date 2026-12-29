@@ -698,6 +698,13 @@ function EntryItemInner({ entry, q }: Props) {
         <div className="entry-preview">{preview}</div>
 
         <div className="entry-foot">
+          {/* 来源与动作按钮同一行：左边来源占满剩余宽度、单行省略，右边五颗按钮仍靠右。
+              按钮默认隐身但占位不变，所以鼠标进出卡片时来源宽度不会跳。 */}
+          {entry.source && entry.source !== "未知" && (
+            <div className="entry-source-inline" title={entry.source}>
+              {entry.source}
+            </div>
+          )}
           {/* 整行动作按钮拦掉 click + dblclick：双击下拉菜单/贴图/置顶/收藏/删除
               都不许漏到卡片上（卡片双击是贴图或打开编辑器） */}
           <div
@@ -871,11 +878,6 @@ function EntryItemInner({ entry, q }: Props) {
             </button>
           </div>
         </div>
-        {entry.source && entry.source !== "未知" && (
-          <div className="entry-source-below" title={entry.source}>
-            {entry.source}
-          </div>
-        )}
       </div>
     </div>
   </motion.div>

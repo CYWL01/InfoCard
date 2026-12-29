@@ -625,6 +625,37 @@ function distToSeg(px: number, py: number, x1: number, y1: number, x2: number, y
   return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
 }
 
+/**
+ * 形状「框线」命中：只有当点贴在描边/线本身附近时才算命中，框内空白一律不算。
+ * 用于绘制工具激活时的拖动判定——画完矩形后抓边线能移动，而框内空白仍归新建，
+ * 这样才能在已有矩形内部继续画圆/写字。容差与锚点判定（±7px）对齐取 8px。
+ */
+export function hitShapeFrame(s: Shape, x: number, y: number, tol = 8): boolean {
+  // 画笔与箭头本来就是"线"，直接复用既有的线段距离判定
+  if (s.kind === "pen" || s.kind === "arrow") return hitTestShape(s, x, y);
+  const b = shapeBounds(s);
+  const inOuter =
+    x >= b.x - tol && x <= b.x + b.w + tol && y >= b.y - tol && y <= b.y + b.h + tol;
+  if (!inOuter) return false;
+  if (s.kind === "mosaic") {
+    // 马赛克是实心覆盖块，没有可辨认的边线，整块都算可拖
+    return true;
+  }
+  if (s.kind === "ellipse") {
+    const cx = b.x + b.w / 2;
+    const cy = b.y + b.h / 2;
+    const rx = Math.max(b.w / 2, 0.5);
+    const ry = Math.max(b.h / 2, 0.5);
+    const r = Math.hypot((x - cx) / rx, (y - cy) / ry);
+    // 用短半轴把归一化距离换算回像素，椭圆越扁误差越小
+    return Math.abs(r - 1) * Math.min(rx, ry) <= tol;
+  }
+  // 矩形与文字：外圈 ±tol 的窄环算框线，环内（框里）留给新建 / 编辑
+  const inInner =
+    x >= b.x + tol && x <= b.x + b.w - tol && y >= b.y + tol && y <= b.y + b.h - tol;
+  return !inInner;
+}
+
 export function hitTestShape(s: Shape, x: number, y: number): boolean {
   if (s.kind === "pen") {
     const tol = Math.max(s.width / 2, 6);

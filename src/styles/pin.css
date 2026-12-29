@@ -136,13 +136,14 @@ html.pin-window #root {
   scrollbar-width: thin;
 }
 
-/* 独立菜单窗：窗口尺寸 = 菜单真实内容 + 6px 外圈（阴影/描边），
-   由 PinMenuPage 按内容测量后 setSize；不再铺满固定 232×448 透明区。 */
+/* 独立菜单窗：窗口尺寸 = 菜单真实内容（不再给阴影留外圈）。
+   这是一个透明置顶窗，透明区域里的投影会渲染成一圈半透明灰晕（用户反馈的"蒙版"），
+   所以这里既不放 padding，也必须把 .pin-menu 的投影按掉，只留 1px 发丝边。 */
 .pin-menu-host {
   width: fit-content;
   height: fit-content;
   box-sizing: border-box;
-  padding: 6px;
+  padding: 0;
   overflow: visible;
   user-select: none;
   -webkit-user-select: none;
@@ -156,6 +157,7 @@ html.pin-window #root {
   max-height: none;
   overflow: visible;
   animation: none;
+  box-shadow: none !important;
 }
 
 .pin-menu button {

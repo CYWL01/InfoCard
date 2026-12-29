@@ -213,15 +213,61 @@
 .list-virtual.reflowing .list-slot {
   transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
 }
-.list-slot:has(.paste-menu) {
-  z-index: 20;
-}
 .list-slot .card {
   width: 100%;
   border: 2px solid var(--border-card);
   border-radius: var(--radius-card);
   box-shadow: none;
   background: var(--surface);
+}
+
+/* 「一圈描边」：hover 与置顶 / 收藏共用同一层伪元素。
+   solid-skin.css 用 !important 把列表卡片的 border 与 box-shadow 全重置了（写 border
+   一律不生效），所以用伪元素画一圈环形：整块铺满 + content-box 挖空（mask 排除），
+   padding 就是描边粗细。
+   关键四点：
+   ① 伪元素每张列表卡都生成，默认 --ring: transparent 即不可见，所以只有这一套粗细；
+   ② inset 取 -2px 并同步放大圆角，环永远落在卡片边框外侧、四边等粗；
+   ③ hover = 主题蓝，置顶 = 青绿，收藏 = 金黄，两者同时成立 = 两色各占一半的斜向渐变；
+   ④ 顺序与权重：hover 那条写在最前、和 .pinned 同权重（0,3,1），靠源码顺序让标记色
+      压过 hover 蓝——所以带标记的卡 hover 时不会变成蓝色，也不需要透明边框兜底。 */
+.list-slot .card::before {
+  content: "";
+  position: absolute;
+  inset: -2px;
+  box-sizing: border-box;
+  border-radius: calc(var(--radius-card) + 2px);
+  padding: 2px;
+  background: var(--ring, transparent);
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  mask-composite: exclude;
+  pointer-events: none;
+}
+/* hover：没有标记的普通卡也走这一层，粗细 / 位置 / 圆角与标记环完全一致 */
+.list-slot .card:hover::before {
+  --ring: var(--accent);
+}
+.list-slot .card.pinned::before {
+  --ring: var(--mark-pin);
+}
+.list-slot .card.favorite::before {
+  --ring: var(--mark-gold);
+}
+.list-slot .card.pinned.favorite::before {
+  /* 平滑过渡：两端各留 32% 纯色，中间 36% 自然晕开，视觉上两色各占一半而不是硬切 */
+  --ring: linear-gradient(
+    135deg,
+    var(--mark-pin) 0%,
+    var(--mark-pin) 32%,
+    var(--mark-gold) 68%,
+    var(--mark-gold) 100%
+  );
 }
 
 .entry {
@@ -253,6 +299,38 @@
 }
 .entry-head .entry-kind {
   flex-shrink: 0;
+}
+/* 置顶角标：跟在类型徽章后面，小图钉 + 强调色，不抢预览。
+   margin-right:auto 抵消 .entry-head 的 space-between，避免角标被推到正中、时间被挤到中间 */
+/* 收藏 chip 激活态用鎏金：实色皮肤里的激活样式带 !important，所以真正的规则写在
+   solid-skin.css 15.4（这里不再重复，避免两处打架）。 */
+
+/* 卡片头部标记徽标：置顶（青绿箭头）/ 收藏（金黄星星）各一枚，
+   用一层 .entry-marks 容器把它们并排塞在类型标签后面、时间前面 */
+.entry-marks {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  margin-right: auto;
+}
+.entry-pin-badge,
+.entry-fav-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 18px;
+  height: 18px;
+  border-radius: var(--ds-radius-pill);
+}
+.entry-pin-badge {
+  color: var(--mark-pin);
+  background: rgba(var(--mark-pin-rgb), 0.1);
+}
+.entry-fav-badge {
+  color: var(--mark-gold);
+  background: rgba(var(--mark-gold-rgb), 0.14);
 }
 .entry-kind-sensitive {
   flex-shrink: 1;
@@ -399,13 +477,18 @@
   display: flex;
   align-items: center;
   gap: 3px;
-  opacity: 0.75;
+  /* 五颗动作按钮默认隐身，鼠标进到卡片上才浮现；
+     用 opacity 而不是 display，占位不变，列表不会因为 hover 而跳动 */
+  opacity: 0;
+  pointer-events: none;
   transition: opacity var(--dur-base) var(--ease-out);
   position: relative;
 }
 .entry:hover .entry-actions,
-.entry:focus-within .entry-actions {
+.entry:focus-within .entry-actions,
+.entry-actions.menu-open {
   opacity: 1;
+  pointer-events: auto;
 }
 /* 2026-11-25 卡片按钮统一：全部为同规格透明图标按钮 */
 .entry-actions .icon-btn {
@@ -432,42 +515,71 @@
 }
 /* 收藏激活态：金色星标 + 淡金底，与置顶/删除保持同一图标按钮结构 */
 .entry-actions .icon-btn.fav.active {
-  color: var(--gold);
-  background: rgba(var(--gold-rgb), 0.14);
-  border-color: rgba(var(--gold-rgb), 0.3);
+  color: var(--mark-gold);
+  background: rgba(var(--mark-gold-rgb), 0.14);
+  border-color: rgba(var(--mark-gold-rgb), 0.32);
+}
+/* 置顶激活态：主题色 + 向上箭头（箭头多一道横线），与收藏的鎏金星星区分 */
+.entry-actions .icon-btn.pin.active {
+  color: var(--mark-pin);
+  background: rgba(var(--mark-pin-rgb), 0.12);
+  border-color: rgba(var(--mark-pin-rgb), 0.28);
 }
 .entry-actions .icon-btn:disabled {
   opacity: 0.45;
   cursor: default;
 }
-.paste-menu-wrap { position: static; }
-.paste-menu {
-  position: absolute;
-  right: 0;
-  top: calc(100% + 4px);
-  z-index: 60;
-  min-width: 128px;
+/* 卡片下拉菜单：portal 到 body、position: fixed，层级压过整个主窗口内容。
+   位置由 EntryItem 按按钮 rect + 视口边界算好写在 inline style 上（下方放不下就翻上方），
+   所以这里只管外观，不再管 left/top。 */
+.card-menu {
+  position: fixed;
+  z-index: 2147483000;
+  /* 定宽：所有卡的下拉都是同一块，宽度不随菜单项文字长短变化 */
+  width: 208px;
   padding: 5px;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 4px;
   animation: pop-in 200ms var(--spring) both;
 }
-.paste-menu button {
+/* 菜单不透明：卡片上的浮层下面就是卡片正文，半透明底会让正文透上来影响读菜单。
+   选择器带 html[data-theme] + .list-slot，确保压过 solid-skin 里的那一层覆盖。 */
+html[data-theme] .card-menu {
+  background-color: var(--n1) !important;
+  background-image: none !important;
+  border: 1px solid var(--border-soft, var(--border-card));
+}
+.card-menu-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+/* 分组之间一条发丝线：粘贴方式 / 其它动作 / OCR+翻译 三组分开，别连成一长条 */
+.card-menu-group + .card-menu-group {
+  padding-top: 4px;
+  border-top: 1px solid var(--border-soft, var(--border-card));
+}
+.card-menu button {
   background: transparent;
   border: none;
   color: var(--text-1);
   font-size: 12.5px;
   font-weight: 500;
-  padding: 8px 10px;
+  padding: 7px 10px;
   border-radius: var(--ds-radius-control);
   text-align: left;
   cursor: pointer;
+  white-space: nowrap;
   transition: background var(--dur-fast) ease;
 }
-.paste-menu button:hover {
+.card-menu button:hover:not(:disabled) {
   background: var(--surface-hover);
-  color: var(--gold-soft);
+  color: var(--accent);
+}
+.card-menu button:disabled {
+  opacity: 0.55;
+  cursor: default;
 }
 
 .loading-wrap {

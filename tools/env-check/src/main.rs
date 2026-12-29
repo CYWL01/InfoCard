@@ -790,7 +790,7 @@ fn main() {
             let rest = &rest[rest.find('"')? + 1..];
             rest.find('"').map(|q| rest[..q].to_string())
         })
-        .unwrap_or_else(|| "2.1.0".to_string());
+        .unwrap_or_else(|| "2.2.0".to_string());
 
     println!();
     match &project {

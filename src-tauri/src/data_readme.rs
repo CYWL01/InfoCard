@@ -15,7 +15,7 @@ pub const TXT_NAME: &str = "说明.txt";
 pub const HTML_NAME: &str = "说明.html";
 
 /// 写进文件头的版本号，改清单时一起改，方便用户判断说明是否对应当前版本。
-const DOC_VERSION: &str = "2.1.0";
+const DOC_VERSION: &str = "2.2.0";
 
 #[derive(Clone, Copy, PartialEq)]
 enum Level {

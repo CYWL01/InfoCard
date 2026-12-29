@@ -159,7 +159,7 @@ impl SearchIndex {
                 }
             },
         };
-        // 命中 id 随后统一按 favorite/ts/id 在 SQLite 里排序，score 从未使用；
+        // 命中 id 随后统一按 pinned/ts/id 在 SQLite 里排序，score 从未使用；
         // 用 DocSetCollector 收集地址，省去按 score 建堆排序的开销。
         let addrs = match searcher.search(&query, &DocSetCollector) {
             Ok(t) => t,
@@ -197,6 +197,7 @@ impl SearchIndex {
         q: &str,
         kind_filter: Option<&str>,
         favorite_only: bool,
+        pinned_only: bool,
         editable_only: bool,
         page: i64,
         page_size: i64,
@@ -207,6 +208,7 @@ impl SearchIndex {
             q,
             kind_filter,
             favorite_only,
+            pinned_only,
             editable_only,
             page,
             page_size,
@@ -217,7 +219,7 @@ impl SearchIndex {
         )
     }
 
-    /// 审计 A5：keyset 分页（游标 = 上一页最后一条的 favorite/ts/id），
+    /// 审计 A5：keyset 分页（游标 = 上一页最后一条的 pinned/favorite/ts/id），
     /// 头部插入新条目时不会造成 offset 位移漏项。
     /// 目前仅由测试直接调用，生产链路使用 `search_keyset_range`。
     #[allow(dead_code, clippy::too_many_arguments)]
@@ -227,6 +229,7 @@ impl SearchIndex {
         q: &str,
         kind_filter: Option<&str>,
         favorite_only: bool,
+        pinned_only: bool,
         editable_only: bool,
         page: i64,
         page_size: i64,
@@ -238,6 +241,7 @@ impl SearchIndex {
             q,
             kind_filter,
             favorite_only,
+            pinned_only,
             editable_only,
             page,
             page_size,
@@ -259,6 +263,7 @@ impl SearchIndex {
         q: &str,
         kind_filter: Option<&str>,
         favorite_only: bool,
+        pinned_only: bool,
         editable_only: bool,
         page: i64,
         page_size: i64,
@@ -272,6 +277,7 @@ impl SearchIndex {
             q,
             kind_filter,
             favorite_only,
+            pinned_only,
             editable_only,
             page,
             page_size,
@@ -289,6 +295,7 @@ impl SearchIndex {
         q: &str,
         kind_filter: Option<&str>,
         favorite_only: bool,
+        pinned_only: bool,
         editable_only: bool,
         page: i64,
         page_size: i64,
@@ -317,7 +324,7 @@ impl SearchIndex {
             let conn = db.conn();
 
             let mut sql = String::from(
-                "SELECT e.id, e.kind, e.text, e.html, e.image_path, e.files_json, e.source, e.ts, e.favorite, e.size,
+                "SELECT e.id, e.kind, e.text, e.html, e.image_path, e.files_json, e.source, e.ts, e.favorite, e.pinned, e.size,
                         CASE WHEN e.kind='text' OR e.kind='rich' OR e.kind='rtf' OR e.kind='netdisk' OR e.kind='code' OR e.kind LIKE 'code:%' OR e.kind='token'
                              THEN COALESCE(e.text,'')
                         WHEN e.kind='file' THEN COALESCE(e.files_json,'')
@@ -345,6 +352,10 @@ impl SearchIndex {
             if favorite_only {
                 sql.push_str(" AND e.favorite=1");
             }
+            // 置顶筛选：与收藏筛选可叠加（两个都开 = 既置顶又收藏）
+            if pinned_only {
+                sql.push_str(" AND e.pinned=1");
+            }
             if editable_only && kind_filter.is_none() {
                 sql.push_str(" AND (e.kind IN ('text','rich','rtf','url','netdisk','code','token') OR e.kind LIKE 'code:%')");
             }
@@ -365,18 +376,19 @@ impl SearchIndex {
                 sql.push_str(" AND e.ts <= ?");
                 params.push(Box::new(to));
             }
-            // 审计 A5：keyset 游标（favorite DESC, ts DESC, id DESC），避免 offset 头部插入漏项
-            if let Some((cp, ct, cid)) = cursor {
+            // 审计 A5：keyset 游标（pinned DESC, ts DESC, id DESC），避免 offset 头部插入漏项。
+            // 收藏不参与排序（收藏只是标记，只有置顶会跑到最前），所以游标是三元组。
+            if let Some((cpin, ct, cid)) = cursor {
                 sql.push_str(
-                    " AND (e.favorite < ? OR (e.favorite = ? AND (e.ts < ? OR (e.ts = ? AND e.id < ?))))",
+                    " AND (e.pinned < ? OR (e.pinned = ? AND (e.ts < ? OR (e.ts = ? AND e.id < ?))))",
                 );
-                params.push(Box::new(cp));
-                params.push(Box::new(cp));
+                params.push(Box::new(cpin));
+                params.push(Box::new(cpin));
                 params.push(Box::new(ct));
                 params.push(Box::new(ct));
                 params.push(Box::new(cid));
             }
-            sql.push_str(" ORDER BY e.favorite DESC, e.ts DESC, e.id DESC LIMIT ?");
+            sql.push_str(" ORDER BY e.pinned DESC, e.ts DESC, e.id DESC LIMIT ?");
             params.push(Box::new(page_size));
             if cursor.is_none() {
                 sql.push_str(" OFFSET ?");
@@ -413,6 +425,9 @@ impl SearchIndex {
             }
             if favorite_only {
                 sql.push_str(" AND favorite=1");
+            }
+            if pinned_only {
+                sql.push_str(" AND pinned=1");
             }
             if editable_only && kind_filter.is_none() {
                 sql.push_str(" AND (kind IN ('text','rich','rtf','url','netdisk','code','token') OR kind LIKE 'code:%')");
@@ -452,9 +467,10 @@ impl SearchIndex {
         let source: String = r.get(6)?;
         let ts: i64 = r.get(7)?;
         let favorite_int: i64 = r.get(8)?;
-        let size: i64 = r.get(9)?;
-        let snippet: String = r.get(10)?;
-        let tags_json: String = r.get(11)?;
+        let pinned_int: i64 = r.get(9)?;
+        let size: i64 = r.get(10)?;
+        let snippet: String = r.get(11)?;
+        let tags_json: String = r.get(12)?;
 
         let mut files: Option<Vec<String>> = None;
         let mut file_names: Option<Vec<String>> = None;
@@ -482,6 +498,7 @@ impl SearchIndex {
             source,
             ts,
             favorite: favorite_int != 0,
+            pinned: pinned_int != 0,
             size,
             snippet,
             tags,
@@ -612,13 +629,13 @@ mod tests {
         index.upsert(id, "text", text, "").unwrap();
         index.commit().unwrap();
 
-        let (entries, total, _ms) = index.search(&db, "腾讯", None, false, false, 1, 10, None).unwrap();
+        let (entries, total, _ms) = index.search(&db, "腾讯", None, false, false, false, 1, 10, None).unwrap();
         assert_eq!(total, 1);
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].id, id);
         assert!(entries[0].text.as_deref().unwrap().contains("腾讯"));
 
-        let (entries2, total2, _) = index.search(&db, "不存在的关键词xyz", None, false, false, 1, 10, None).unwrap();
+        let (entries2, total2, _) = index.search(&db, "不存在的关键词xyz", None, false, false, false, 1, 10, None).unwrap();
         assert_eq!(total2, 0);
         assert!(entries2.is_empty());
     }
@@ -634,7 +651,7 @@ mod tests {
         index.upsert(id, "text", "北京字节跳动科技有限公司", "").unwrap();
         index.upsert(id, "text", "北京字节跳动科技有限公司 AI Lab", "").unwrap();
         index.commit().unwrap();
-        let (_, total, _) = index.search(&db, "字节跳动", None, false, false, 1, 10, None).unwrap();
+        let (_, total, _) = index.search(&db, "字节跳动", None, false, false, false, 1, 10, None).unwrap();
         assert_eq!(total, 1, "同 id 重复 upsert 只能命中一次");
     }
 
@@ -662,15 +679,15 @@ mod tests {
         index.commit().unwrap();
         assert_eq!(db.total_count().unwrap(), 10_000);
 
-        let (_, total, ms) = index.search(&db, "腾讯", None, false, false, 1, 20, None).unwrap();
+        let (_, total, ms) = index.search(&db, "腾讯", None, false, false, false, 1, 20, None).unwrap();
         assert_eq!(total, 1000, "1 万文档中应命中 1000 条含'腾讯'的条目");
         assert!(ms < 80, "1 万级检索需毫秒级,实际 {}ms", ms);
 
-        let (_, chinese_total, _warm_ms) = index.search(&db, "经营范围 软件开发", None, false, false, 1, 10, None).unwrap();
+        let (_, chinese_total, _warm_ms) = index.search(&db, "经营范围 软件开发", None, false, false, false, 1, 10, None).unwrap();
         assert!(chinese_total > 0);
         let mut best = u64::MAX;
         for _ in 0..3 {
-            let (_, _, chinese_ms) = index.search(&db, "经营范围 软件开发", None, false, false, 1, 10, None).unwrap();
+            let (_, _, chinese_ms) = index.search(&db, "经营范围 软件开发", None, false, false, false, 1, 10, None).unwrap();
             best = best.min(chinese_ms);
         }
         // debug 构建未优化，同一进程内还承担 1 万次 upsert 后的 GC 压力，
@@ -679,7 +696,7 @@ mod tests {
         assert!(best < budget, "中文多词检索需毫秒级,实际 {}ms", best);
 
         for _ in 0..3 {
-            let (_, _, warm_ms) = index.search(&db, "第5555个", None, false, false, 1, 10, None).unwrap();
+            let (_, _, warm_ms) = index.search(&db, "第5555个", None, false, false, false, 1, 10, None).unwrap();
             assert!(warm_ms < 20, "热查询需 <20ms,实际 {}ms", warm_ms);
         }
     }
@@ -704,7 +721,7 @@ mod tests {
         index.commit().unwrap();
 
         let (entries, total, _) = index
-            .search(&db, "", Some("text"), false, false, 1, 10, None)
+            .search(&db, "", Some("text"), false, false, false, 1, 10, None)
             .unwrap();
         assert_eq!(total, 3, "text 筛选必须包含 text/rich/rtf 三类");
         assert_eq!(entries.len(), 3);
@@ -712,11 +729,11 @@ mod tests {
 
         // 旧调用若还传 rich/rtf，也按合并文本处理
         let (_, rich_total, _) = index
-            .search(&db, "", Some("rich"), false, false, 1, 10, None)
+            .search(&db, "", Some("rich"), false, false, false, 1, 10, None)
             .unwrap();
         assert_eq!(rich_total, 3);
         let (_, image_total, _) = index
-            .search(&db, "", Some("image"), false, false, 1, 10, None)
+            .search(&db, "", Some("image"), false, false, false, 1, 10, None)
             .unwrap();
         assert_eq!(image_total, 1, "合并不能影响 image");
     }
@@ -743,20 +760,20 @@ mod tests {
         index.commit().unwrap();
 
         let (entries, total, _) = index
-            .search(&db, "测试", None, false, false, 1, 10, None)
+            .search(&db, "测试", None, false, false, false, 1, 10, None)
             .unwrap();
         assert_eq!(total, 2, "不过滤时应命中 text + image 两条");
         assert_eq!(entries.len(), 2);
 
         let (entries2, total2, _) = index
-            .search(&db, "测试", None, false, true, 1, 10, None)
+            .search(&db, "测试", None, false, false, true, 1, 10, None)
             .unwrap();
         assert_eq!(total2, 1, "过滤后只剩 text 一条");
         assert_eq!(entries2.len(), 1);
         assert_eq!(entries2[0].kind, "text");
 
         let (entries3, total3, _) = index
-            .search(&db, "", None, false, true, 1, 10, None)
+            .search(&db, "", None, false, false, true, 1, 10, None)
             .unwrap();
         assert_eq!(total3, 5, "空查询过滤后应排除 image/file");
         assert_eq!(entries3.len(), 5);
@@ -787,21 +804,21 @@ mod tests {
         db.set_favorite(t, true).unwrap();
         index.commit().unwrap();
 
-        let (_, total, _) = index.search(&db, "审计关键词", None, false, false, 1, 10, None).unwrap();
+        let (_, total, _) = index.search(&db, "审计关键词", None, false, false, false, 1, 10, None).unwrap();
         assert_eq!(total, 2, "软删条目不应计入 total");
 
         let (_, total_image, _) = index
-            .search(&db, "审计关键词", Some("image"), false, false, 1, 10, None)
+            .search(&db, "审计关键词", Some("image"), false, false, false, 1, 10, None)
             .unwrap();
         assert_eq!(total_image, 1, "kind 过滤后 total 必须同步过滤");
 
         let (_, total_favorite, _) = index
-            .search(&db, "审计关键词", None, true, false, 1, 10, None)
+            .search(&db, "审计关键词", None, true, false, false, 1, 10, None)
             .unwrap();
         assert_eq!(total_favorite, 1, "favorite_only 过滤后 total 必须同步过滤");
 
         // 翻页不影响 total（旧实现第二页会给出错误的总数）
-        let (_, total_page2, _) = index.search(&db, "审计关键词", None, false, false, 2, 10, None).unwrap();
+        let (_, total_page2, _) = index.search(&db, "审计关键词", None, false, false, false, 2, 10, None).unwrap();
         assert_eq!(total_page2, 2, "分页不影响 total");
     }
 
@@ -844,7 +861,7 @@ mod tests {
         index.rebuild_from_db(&db).unwrap();
         assert!(!index.needs_rebuild(&db));
         let (entries, total, _) = index
-            .search(&db, "索引重建门闩关键词", None, false, false, 1, 10, None)
+            .search(&db, "索引重建门闩关键词", None, false, false, false, 1, 10, None)
             .unwrap();
         assert_eq!(total, 1);
         assert_eq!(entries[0].id, id);
@@ -868,7 +885,7 @@ mod tests {
         assert!(!index.needs_rebuild(&db));
         index.force_rebuild_from_db(&db).unwrap();
         assert!(!index.needs_rebuild(&db));
-        let (_, total, _) = index.search(&db, "强制重建", None, false, false, 1, 10, None).unwrap();
+        let (_, total, _) = index.search(&db, "强制重建", None, false, false, false, 1, 10, None).unwrap();
         assert_eq!(total, 1);
         assert_eq!(index.index_doc_count(), Some(1));
     }
@@ -934,7 +951,7 @@ mod tests {
         index.commit().unwrap();
 
         let (entries, total, _) = index
-            .search(&db, "", Some("sensitive"), false, false, 1, 10, None)
+            .search(&db, "", Some("sensitive"), false, false, false, 1, 10, None)
             .unwrap();
         assert_eq!(total, 2, "sensitive = token + 非网盘 text，网盘残留标签不计");
         assert!(entries.iter().all(|e| e.kind != "netdisk"));
@@ -965,7 +982,7 @@ mod tests {
         let from = base + day;
         let to = base + 3 * day - 1;
         let (entries, total, _) = index
-            .search_keyset_range(&db, "", None, false, false, 1, 10, None, None, Some(from), Some(to))
+            .search_keyset_range(&db, "", None, false, false, false, 1, 10, None, None, Some(from), Some(to))
             .unwrap();
         assert_eq!(total, 3, "total 必须同步应用日期过滤");
         assert_eq!(entries.len(), 3);
@@ -973,17 +990,17 @@ mod tests {
 
         // 只加下界/只加上界
         let (_, total_from, _) = index
-            .search_keyset_range(&db, "", None, false, false, 1, 10, None, None, Some(base + 2 * day), None)
+            .search_keyset_range(&db, "", None, false, false, false, 1, 10, None, None, Some(base + 2 * day), None)
             .unwrap();
         assert_eq!(total_from, 3, "df-3/df-4/df-5");
         let (_, total_to, _) = index
-            .search_keyset_range(&db, "", None, false, false, 1, 10, None, None, None, Some(base + day))
+            .search_keyset_range(&db, "", None, false, false, false, 1, 10, None, None, None, Some(base + day))
             .unwrap();
         assert_eq!(total_to, 2, "df-1/df-2");
 
         // 与 kind 组合：不存在的 kind 返回 0，说明条件为 AND 组合
         let (_, total_kind, _) = index
-            .search_keyset_range(&db, "", Some("image"), false, false, 1, 10, None, None, Some(from), Some(to))
+            .search_keyset_range(&db, "", Some("image"), false, false, false, 1, 10, None, None, Some(from), Some(to))
             .unwrap();
         assert_eq!(total_kind, 0);
     }
@@ -1014,12 +1031,12 @@ mod tests {
         index.commit().unwrap();
 
         let (p1, total, _) = index
-            .search_keyset(&db, "", None, false, false, 1, 10, None, None)
+            .search_keyset(&db, "", None, false, false, false, 1, 10, None, None)
             .unwrap();
         assert_eq!(total, 25);
         assert_eq!(p1.len(), 10);
         let last = p1.last().unwrap();
-        let cursor = (last.favorite as i64, last.ts, last.id);
+        let cursor = (last.pinned as i64, last.ts, last.id);
 
         let new_id = db
             .upsert_entry(
@@ -1040,7 +1057,7 @@ mod tests {
         index.commit().unwrap();
 
         let (p2, total2, _) = index
-            .search_keyset(&db, "", None, false, false, 2, 10, None, Some(cursor))
+            .search_keyset(&db, "", None, false, false, false, 2, 10, None, Some(cursor))
             .unwrap();
         assert_eq!(total2, 26);
         assert_eq!(p2.len(), 10);
@@ -1050,8 +1067,91 @@ mod tests {
             "keyset 第二页不能与第一页重复"
         );
         assert!(
-            p2.iter().all(|e| (e.favorite as i64, e.ts, e.id) < cursor),
+            p2.iter().all(|e| (e.pinned as i64, e.ts, e.id) < cursor),
             "keyset 第二页必须严格位于游标之后"
         );
+    }
+
+    #[test]
+    fn pinned_sorts_first_favorite_does_not_reorder() {
+        // 置顶（pinned）与收藏（favorite）是两个独立标记：
+        // 只有置顶会跑到最前；收藏只做标记、不参与排序，靠筛选查看。
+        let index = tmp_index("pinned_order");
+        let db = tmp_db("pinned_order");
+        let mut ids = Vec::new();
+        for (i, hash) in ["pin-old", "pin-mid", "pin-new"].iter().enumerate() {
+            let id = db
+                .upsert_entry("text", hash, Some("置顶排序"), None, None, None, "s", 100 + i as i64, 1, "[]")
+                .unwrap()
+                .unwrap();
+            index.upsert(id, "text", "置顶排序", "").unwrap();
+            ids.push(id);
+        }
+        index.commit().unwrap();
+
+        // 最旧的一条置顶 + 最早那条只收藏
+        db.set_pinned(ids[0], true).unwrap();
+        db.set_favorite(ids[0], true).unwrap();
+        db.set_favorite(ids[1], true).unwrap();
+
+        let (entries, total, _) = index
+            .search_keyset(&db, "", None, false, false, false, 1, 10, None, None)
+            .unwrap();
+        assert_eq!(total, 3);
+        assert_eq!(entries[0].id, ids[0], "置顶条目必须排在最前，即使它最旧");
+        assert!(entries[0].pinned && entries[0].favorite, "两个标记可同时成立");
+        assert_eq!(
+            entries[1].id, ids[2],
+            "收藏不参与排序：取消置顶前，非置顶部分仍按时间倒序（最新一条在前）"
+        );
+        assert_eq!(entries[2].id, ids[1], "被收藏的条目不会往上跑");
+
+        // 取消置顶：全部按时间倒序，收藏位置不变
+        db.set_pinned(ids[0], false).unwrap();
+        let (entries2, _, _) = index
+            .search_keyset(&db, "", None, false, false, false, 1, 10, None, None)
+            .unwrap();
+        assert_eq!(entries2.iter().map(|e| e.id).collect::<Vec<_>>(), vec![ids[2], ids[1], ids[0]]);
+        assert_eq!(entries2.iter().filter(|e| e.pinned).count(), 0);
+    }
+
+    #[test]
+    fn pinned_and_favorite_filters_are_independent_and_combine() {
+        let index = tmp_index("flag_filters");
+        let db = tmp_db("flag_filters");
+        let mut ids = Vec::new();
+        for (i, hash) in ["f-none", "f-pin", "f-fav", "f-both"].iter().enumerate() {
+            let id = db
+                .upsert_entry("text", hash, Some("标记筛选"), None, None, None, "s", 100 + i as i64, 1, "[]")
+                .unwrap()
+                .unwrap();
+            index.upsert(id, "text", "标记筛选", "").unwrap();
+            ids.push(id);
+        }
+        index.commit().unwrap();
+        db.set_pinned(ids[1], true).unwrap();
+        db.set_pinned(ids[3], true).unwrap();
+        db.set_favorite(ids[2], true).unwrap();
+        db.set_favorite(ids[3], true).unwrap();
+
+        let (pinned, total_pinned, _) = index
+            .search_keyset(&db, "", None, false, true, false, 1, 10, None, None)
+            .unwrap();
+        assert_eq!(total_pinned, 2, "只看置顶：total 同步过滤");
+        assert!(pinned.iter().all(|e| e.pinned));
+
+        let (fav, total_fav, _) = index
+            .search_keyset(&db, "", None, true, false, false, 1, 10, None, None)
+            .unwrap();
+        assert_eq!(total_fav, 2, "只看收藏：total 同步过滤");
+        assert!(fav.iter().all(|e| e.favorite));
+
+        // 两个都开 = 既置顶又收藏（AND）
+        let (both, total_both, _) = index
+            .search_keyset(&db, "", None, true, true, false, 1, 10, None, None)
+            .unwrap();
+        assert_eq!(total_both, 1);
+        assert_eq!(both[0].id, ids[3]);
+        assert!(both[0].pinned && both[0].favorite);
     }
 }

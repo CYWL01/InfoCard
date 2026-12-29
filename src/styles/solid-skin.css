@@ -355,7 +355,7 @@ html[data-theme="dark"] .app-shell::after {
 /* ---------- 6. L4 临时浮层：菜单 / 弹窗 / 下拉 ---------- */
 :is(
   .ctx-menu,
-  .paste-menu,
+  .card-menu,
   .skin-pop,
   .date-panel,
   .cmd-palette,
@@ -720,12 +720,19 @@ html[data-theme] :is(.st-filter-chip, .sec-nav-chip, .chip):not(.active):hover {
   color: var(--text-1) !important;
 }
 html[data-theme] :is(.st-filter-chip, .sec-nav-chip, .chip).active {
-  background-color: color-mix(in srgb, var(--accent) 20%, var(--solid-panel)) !important;
+  background-color: color-mix(in srgb, var(--mark-pin) 20%, var(--solid-panel)) !important;
   background-image: none !important;
-  border-color: color-mix(in srgb, var(--accent) 58%, var(--solid-edge)) !important;
-  color: color-mix(in srgb, var(--accent) 72%, var(--n7)) !important;
+  border-color: color-mix(in srgb, var(--mark-pin) 58%, var(--solid-edge)) !important;
+  color: color-mix(in srgb, var(--mark-pin) 72%, var(--n7)) !important;
   box-shadow: none !important;
   font-weight: 600 !important;
+}
+/* 15.3b 「收藏」筛选 chip 激活态用鎏金，和卡片那圈鎏金描边对上；
+   「置顶」那颗仍走上面的主题色配方。 */
+html[data-theme] .chip.chip-fav.active {
+  background-color: color-mix(in srgb, var(--mark-gold) 18%, var(--solid-panel)) !important;
+  border-color: color-mix(in srgb, var(--mark-gold) 58%, var(--solid-edge)) !important;
+  color: color-mix(in srgb, var(--mark-gold) 82%, var(--n7)) !important;
 }
 html[data-theme] .chip.active .chip-count {
   background: color-mix(in srgb, var(--accent) 16%, transparent) !important;
@@ -735,8 +742,8 @@ html[data-theme] .chip .chip-count {
   font-weight: 500 !important;
 }
 html[data-theme="dark"] :is(.st-filter-chip, .sec-nav-chip, .chip).active {
-  color: color-mix(in srgb, var(--accent) 62%, var(--n7)) !important;
-  border-color: color-mix(in srgb, var(--accent) 52%, var(--solid-edge)) !important;
+  color: color-mix(in srgb, var(--mark-pin) 62%, var(--n7)) !important;
+  border-color: color-mix(in srgb, var(--mark-pin) 52%, var(--solid-edge)) !important;
 }
 
 /* 15.4 输入域做成「凹槽」：界面是一整块白面，凹槽才有纵深；
@@ -803,7 +810,7 @@ html[data-theme] :is(.clipboard-toolbar, .cardpage-toolbar) .btn {
 
 /* 15.7 浮层 / 弹窗圆角：菜单 10，弹窗 12（与控件 8 形成三档体系） */
 html[data-theme] :is(
-  .ctx-menu, .paste-menu, .skin-pop, .date-panel, .cmd-palette,
+  .ctx-menu, .card-menu, .skin-pop, .date-panel, .cmd-palette,
   .prefs-box, .st-popover, .select-field-menu, .rich-table-menu, .ee-export-menu
 ) {
   border-radius: 10px !important;
@@ -812,3 +819,34 @@ html[data-theme] .modal {
   border-radius: 12px !important;
 }
 
+/* 15.9 剪贴板卡片 hover 的描边由 pages.css 的 .list-slot .card::before（mask 环）统一画，
+   这里只把卡片自身的矩形边框让开，避免"环 + 内层一条边"叠成两层双色。
+   注意：环是 2px、画在卡片边框外侧，所以普通卡 hover 与置顶 / 收藏的环粗细完全一致。 */
+html[data-theme] .list-slot .card:hover {
+  border-color: transparent !important;
+}
+
+/* 15.10 「置顶」「收藏」两颗标记 chip：各自吃自己的标记色，
+   和卡片那圈描边、动作行按钮完全同色。放在文件末尾是为了压过
+   polish.css §4 那套「所有激活 chip 一律主题色」的配方（同权重后加载者胜）。 */
+html[data-theme] .chip.chip-pin.active {
+  background-color: color-mix(in srgb, var(--mark-pin) 18%, var(--solid-panel)) !important;
+  border-color: color-mix(in srgb, var(--mark-pin) 58%, var(--solid-edge)) !important;
+  color: color-mix(in srgb, var(--mark-pin) 78%, var(--n7)) !important;
+}
+html[data-theme] .chip.chip-fav.active {
+  background-color: color-mix(in srgb, var(--mark-gold) 18%, var(--solid-panel)) !important;
+  border-color: color-mix(in srgb, var(--mark-gold) 58%, var(--solid-edge)) !important;
+  color: color-mix(in srgb, var(--mark-gold) 82%, var(--n7)) !important;
+}
+
+/* 15.11 筛选栏「置顶 / 收藏」两颗标记 chip：
+   - 纯图标方块（无文字），和打码那颗同一尺寸语言；
+   - 不做鼠标感应：有没有出现只看「库里有没有数据」（逻辑在 FilterChips 里），
+     激活时高亮常驻，鼠标移开也不消失；
+   - 颜色各吃自己的标记色（青绿 / 金黄），与卡片描边、动作行按钮一致。 */
+html[data-theme] .filter-chips .chip.chip-marker {
+  padding: 0 8px !important;
+  min-width: 32px;
+  justify-content: center;
+}

@@ -1,4 +1,4 @@
-import { Cloud, Code2, Envelope, FileText, Files, Folder, Image, Inbox, Link, Phone, ShieldAlert, Eye, EyeOff } from "../lib/phosphor-icons";
+import { Cloud, Code2, Envelope, FileText, Files, Folder, Image, Inbox, Link, Phone, ShieldAlert, Star, ArrowUp, Eye, EyeOff } from "../lib/phosphor-icons";
 import { useRef, useState } from "react";
 import type { EntryKind } from "../types";
 import { kindLabelZh } from "../lib/format";
@@ -17,13 +17,19 @@ const POP_W = 236;
  * 筛选栏分两层：
  *  - 第一行：源组（资料夹 / 剪切板，互斥，切源即清空所有筛选）+ 打码开关；
  *    剪切板源在行尾追加日期筛选，资料夹源不显示日期。
- *  - 第二行：源内筛选（类型 chip / 资料夹分组标签，再点取消）
+ *  - 第二行：源内筛选（剪切板：置顶 / 收藏标记 + 类型 chip；资料夹：分组标签，再点取消）
  */
 export default function FilterChips() {
   const t = useI18nStore((s) => s.t);
   const kind = useClipboardStore((s) => s.kind);
   const setKind = useClipboardStore((s) => s.setKind);
   const stashMode = useClipboardStore((s) => s.stashMode);
+  const favoriteOnly = useClipboardStore((s) => s.favoriteOnly);
+  const setFavoriteOnly = useClipboardStore((s) => s.setFavoriteOnly);
+  const pinnedOnly = useClipboardStore((s) => s.pinnedOnly);
+  const setPinnedOnly = useClipboardStore((s) => s.setPinnedOnly);
+  const pinnedCount = useClipboardStore((s) => s.pinnedCount);
+  const favoriteCount = useClipboardStore((s) => s.favoriteCount);
   const switchSource = useClipboardStore((s) => s.switchSource);
   const kinds = useClipboardStore((s) => s.kinds);
   const stashCounts = useClipboardStore((s) => s.stashCounts);
@@ -76,6 +82,11 @@ export default function FilterChips() {
   };
 
   const source: "stash" | "clip" = stashMode ? "stash" : "clip";
+
+  // 两颗标记 chip 只在「真有置顶/收藏条目」时出现；正激活的那颗即使计数暂时归零也保留，
+  // 否则取消掉最后一条置顶后，筛选还开着却没有入口可关。
+  const showPin = pinnedCount > 0 || pinnedOnly;
+  const showFav = favoriteCount > 0 || favoriteOnly;
 
   // 打码开关跟着当前源走：资料夹切 stash_mask_sensitive，剪切板切 mask_sensitive
   const maskOn = stashMode ? stashMask : clipMask;
@@ -220,8 +231,39 @@ export default function FilterChips() {
         {/* 日期筛选只在剪切板源显示，放在第一行右侧 */}
         {!stashMode && <DateFilter />}
 
+        {/* 置顶 / 收藏：紧挨日期按钮右侧，纯图标（无文字），默认隐身、鼠标进筛选栏才浮现。
+            只在库里真有该类条目时才出现，且两颗二选一（点一个即取代另一个）。 */}
+        {!stashMode && (showPin || showFav) && (
+          <span className="chip-group marker-group">
+            {showPin && (
+              <button
+                className={`chip chip-act chip-marker chip-pin ${pinnedOnly ? "active" : ""}`}
+                onClick={() => setPinnedOnly(!pinnedOnly)}
+                title={pinnedOnly ? "取消置顶筛选" : "只看置顶的条目"}
+                aria-label={t("pinnedOnly")}
+                aria-pressed={pinnedOnly}
+              >
+                <ArrowUp size={13} />
+              </button>
+            )}
+            {showFav && (
+              <button
+                className={`chip chip-act chip-marker chip-fav ${favoriteOnly ? "active" : ""}`}
+                onClick={() => setFavoriteOnly(!favoriteOnly)}
+                title={favoriteOnly ? "取消收藏筛选" : "只看收藏的条目"}
+                aria-label={t("favoriteOnly")}
+                aria-pressed={favoriteOnly}
+              >
+                <Star size={13} />
+              </button>
+            )}
+          </span>
+        )}
+
         {(!stashMode || stashGroups.length > 0) && (
         <div className="chip-group filter-group">
+          {/* 置顶 / 收藏两颗标记已移到第一行日期按钮右侧，这一行从这里开始就是类型筛选，
+              因此不再有前导竖线。 */}
           {/* 第二行：类型筛选 / 资料夹分组标签 */}
           {stashMode && stashGroups.length > 0 && (
             <button

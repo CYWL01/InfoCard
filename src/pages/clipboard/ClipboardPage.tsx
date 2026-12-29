@@ -226,7 +226,25 @@ export default function ClipboardPage({ onCards }: { onCards: () => void }) {
   const items = s.order.map((id) => s.entries[id]).filter(Boolean);
   // 日期筛选也算“有筛选条件”：空态不能显示成“剪贴板还没有内容”
   const hasFilter =
-    !!s.q || !!s.kind || s.favoriteOnly || s.dateFrom != null || s.dateTo != null;
+    !!s.q || !!s.kind || s.favoriteOnly || s.pinnedOnly || s.dateFrom != null || s.dateTo != null;
+
+  // 只开了置顶/收藏筛选且没搜到东西时，用专门的引导文案（区分“压根没内容”和“筛掉了”）。
+  // 两个标记互斥，所以不存在「既置顶又收藏」的空态。
+  const onlyPinFav = (s.pinnedOnly || s.favoriteOnly) && s.total === 0 && !s.q && !s.kind;
+  const emptyTitle = onlyPinFav
+    ? s.pinnedOnly
+      ? t("emptyPinned")
+      : t("emptyFavorite")
+    : s.total === 0 && !hasFilter
+      ? t("empty")
+      : t("noResult");
+  const emptySub = onlyPinFav
+    ? s.pinnedOnly
+      ? t("emptyPinnedSub")
+      : t("emptyFavoriteSub")
+    : s.total === 0 && !hasFilter
+      ? t("emptySub")
+      : t("noResultSub");
 
   return (
     <div className="clipboard-page">
@@ -277,10 +295,7 @@ export default function ClipboardPage({ onCards }: { onCards: () => void }) {
         // 审计 A4：加载失败时不再显示“剪贴板还没有内容/没有匹配条目”误导文案，
         // 错误态由上方 banner + 重试按钮承担。
         s.error ? null : (
-          <EmptyState
-            title={s.total === 0 && !hasFilter ? t("empty") : t("noResult")}
-            sub={s.total === 0 && !hasFilter ? t("emptySub") : t("noResultSub")}
-          />
+          <EmptyState title={emptyTitle} sub={emptySub} />
         )
       ) : (
         <div className="list-viewport" ref={parentRef}>

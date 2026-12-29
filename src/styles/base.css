@@ -225,10 +225,9 @@ svg {
   border-color: var(--border-strong);
   box-shadow: 0 0 0 1px var(--border-strong), var(--shadow-brand);
 }
-.card.favorite {
-  border-color: rgba(var(--gold-rgb), 0.4);
-  box-shadow: 0 0 20px -6px var(--glow-gold);
-}
+/* 置顶 / 收藏的可视标记不在这里做：实色皮肤（solid-skin.css）用 !important 重置了
+   列表卡片的 border 与 box-shadow，写在这里会被整段盖掉。实际样式统一是 pages.css 的
+   .list-slot .card::before（用 mask 挖空画出「一圈描边」的伪元素，不参与那套覆盖）。 */
 
 /* ---------- 输入 ---------- */
 .input {

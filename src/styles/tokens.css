@@ -144,6 +144,14 @@
   --gold: var(--accent);
   --gold-rgb: var(--accent-rgb);
   --gold-soft: #64D2FF;
+  /* 标记色「金黄色」：只用于「收藏」的一圈描边与星标，跟主题色区分开。
+     --gold 系列历史上其实是主题蓝的别名，不能拿来表示金色。 */
+  /* 置顶色：与「收藏」的金黄配套的对比色，单独一个变量方便一处替换 */
+  --mark-pin: #00A6A6;
+  --mark-pin-rgb: 0, 166, 166;
+  --mark-gold: #EFB700;
+  --mark-gold-rgb: 239, 183, 0;
+  --mark-gold-soft: #FFD84D;
   --jade: var(--accent);
   --jade-rgb: var(--accent-rgb);
   --jade-hover: #007AFF;
@@ -297,6 +305,12 @@ html[data-theme="dark"] {
   --gold: var(--accent);
   --gold-rgb: var(--accent-rgb);
   --gold-soft: #64D2FF;
+  /* 金黄色（暗底提亮，避免在深色卡片上发闷） */
+  --mark-pin: #00A6A6;
+  --mark-pin-rgb: 0, 166, 166;
+  --mark-gold: #FFD24A;
+  --mark-gold-rgb: 255, 210, 74;
+  --mark-gold-soft: #FFE38A;
   --jade: var(--accent);
   --jade-rgb: var(--accent-rgb);
   --jade-hover: #64D2FF;

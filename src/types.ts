@@ -39,6 +39,8 @@ export interface ClipboardEntry {
   source: string;
   ts: number;
   favorite: boolean;
+  /** 列表置顶：只影响排序（置顶优先），与收藏是两个独立标记 */
+  pinned: boolean;
   size: number;
   snippet: string;
   tags: string[];
@@ -51,6 +53,9 @@ export interface SearchResult {
   page_size: number;
   elapsed_ms: number;
   kinds: [string, number][];
+  /** 全库已置顶 / 已收藏的条目数（不受筛选影响）：筛选栏据此决定那两颗标记 chip 是否出现 */
+  pinned_count: number;
+  favorite_count: number;
   /**
    * 仅 `get_entries(include_days=true)` 返回：历史记录中存在的日期（本地时区
    * `YYYY-MM-DD`，升序）+ 当日数量。日期筛选面板用它只突出有记录的日期。

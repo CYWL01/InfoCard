@@ -625,10 +625,11 @@ pub fn get_entries(
     page_size: Option<i64>,
     kind: Option<String>,
     favorite_only: Option<bool>,
+    pinned_only: Option<bool>,
     editable_only: Option<bool>,
     q: Option<String>,
     tag: Option<String>,
-    cursor_favorite: Option<i64>,
+    cursor_pinned: Option<i64>,
     cursor_ts: Option<i64>,
     cursor_id: Option<i64>,
     date_from: Option<i64>,
@@ -638,9 +639,10 @@ pub fn get_entries(
     let page = page.unwrap_or(1).max(1);
     let ps = page_size.unwrap_or(20);
     let favorite = favorite_only.unwrap_or(false);
+    let pinned = pinned_only.unwrap_or(false);
     let editable = editable_only.unwrap_or(false);
-    let cursor = match (cursor_favorite, cursor_ts, cursor_id) {
-        (Some(p), Some(t), Some(id)) => Some((p, t, id)),
+    let cursor = match (cursor_pinned, cursor_ts, cursor_id) {
+        (Some(pin), Some(t), Some(id)) => Some((pin, t, id)),
         _ => None,
     };
     let db = state.db.lock().map_err(|e| e.to_string())?;
@@ -651,6 +653,7 @@ pub fn get_entries(
             q.as_deref().unwrap_or(""),
             kind.as_deref(),
             favorite,
+            pinned,
             editable,
             page,
             ps,
@@ -661,6 +664,7 @@ pub fn get_entries(
         )
         .map_err(|e| e.to_string())?;
     let kinds = db.kind_counts().map_err(|e| e.to_string())?;
+    let (pinned_count, favorite_count) = db.marker_counts().map_err(|e| e.to_string())?;
     // 日期面板的聚合（历史存在日期 + 每日数量）只在显式请求时返回，避免每次翻页都多一次 GROUP BY。
     let days = if include_days.unwrap_or(false) {
         Some(db.history_days().map_err(|e| e.to_string())?)
@@ -674,6 +678,8 @@ pub fn get_entries(
         page_size: ps,
         elapsed_ms,
         kinds,
+        pinned_count,
+        favorite_count,
         days,
     })
 }
@@ -1027,6 +1033,15 @@ pub fn delete_entry(state: State<AppState>, id: i64) -> Result<(), String> {
 pub fn favorite_entry(state: State<AppState>, id: i64, favorite: bool) -> Result<(), String> {
     let db = state.db.lock().map_err(|e| e.to_string())?;
     db.set_favorite(id, favorite).map_err(|e| e.to_string())?;
+    notify_clipboard(&state);
+    Ok(())
+}
+
+/// 剪贴板条目置顶（只影响列表排序：pinned DESC 在最前，与收藏是两个独立标记）。
+#[tauri::command]
+pub fn pinned_entry(state: State<AppState>, id: i64, pinned: bool) -> Result<(), String> {
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+    db.set_pinned(id, pinned).map_err(|e| e.to_string())?;
     notify_clipboard(&state);
     Ok(())
 }
@@ -1478,6 +1493,7 @@ fn entry_id_at(state: &AppState, idx: usize) -> Option<i64> {
             &db,
             "",
             None,
+            false,
             false,
             false,
             1,
@@ -2197,20 +2213,21 @@ pub fn export_backup(
             let conn = db.conn();
             let mut stmt = conn
                 .prepare(
-                    "SELECT id, kind, text, html, image_path, files_json, source, ts, favorite, size, COALESCE(tags, '[]'), hash FROM entries WHERE deleted=0 ORDER BY ts DESC",
+                    "SELECT id, kind, text, html, image_path, files_json, source, ts, favorite, pinned, size, COALESCE(tags, '[]'), hash FROM entries WHERE deleted=0 ORDER BY ts DESC",
                 )
                 .map_err(|e| e.to_string())?;
             let rows = stmt
                 .query_map([], |r| {
-                    let tags_json: String = r.get(10)?;
+                    let tags_json: String = r.get(11)?;
                     let tags: Vec<String> = serde_json::from_str(&tags_json).unwrap_or_default();
-                    let hash: String = r.get(11)?;
+                    let hash: String = r.get(12)?;
                     Ok((ClipboardEntry {
                         id: r.get(0)?, kind: r.get(1)?, text: r.get(2)?, html: r.get(3)?,
                         image_path: r.get(4)?,
                         files: serde_json::from_str::<Vec<String>>(&r.get::<_, String>(5).unwrap_or_default()).ok(),
                         file_names: None, source: r.get(6)?, ts: r.get(7)?,
-                        favorite: r.get::<_, i64>(8)? != 0, size: r.get(9)?,
+                        favorite: r.get::<_, i64>(8)? != 0, pinned: r.get::<_, i64>(9)? != 0,
+                        size: r.get(10)?,
                         snippet: String::new(), tags,
                     }, hash))
                 })
@@ -2472,6 +2489,7 @@ pub fn import_backup(state: State<AppState>, json: String) -> Result<ImportResul
         let ts = item.get("ts").and_then(|v| v.as_i64()).unwrap_or_else(|| Utc::now().timestamp_millis());
         let source = item.get("source").and_then(|v| v.as_str()).unwrap_or("导入").to_string();
         let favorite = item.get("favorite").and_then(|v| v.as_bool()).unwrap_or(false);
+        let pinned = item.get("pinned").and_then(|v| v.as_bool()).unwrap_or(false);
         let size = item.get("size").and_then(|v| v.as_i64())
             .unwrap_or_else(|| text.as_ref().map(|t| t.len() as i64).unwrap_or(0));
         let tags = item.get("tags").cloned().unwrap_or_else(|| serde_json::json!([]));
@@ -2537,7 +2555,7 @@ pub fn import_backup(state: State<AppState>, json: String) -> Result<ImportResul
         let db = state.db.lock().map_err(|e| e.to_string())?;
         let new_id = db.import_entry(
             &kind, &hash, text.as_deref(), html.as_deref(), image_path.as_deref(),
-            files_json.as_deref(), &source, ts, size, &tags_json, favorite, is_v4,
+            files_json.as_deref(), &source, ts, size, &tags_json, favorite, pinned, is_v4,
         ).map_err(|e| e.to_string())?;
         match new_id {
             Some(id) => {

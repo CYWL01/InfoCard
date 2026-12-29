@@ -1,4 +1,5 @@
-import React, { memo, useEffect, useMemo, useRef, useState } from "react";
+import React, { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { motion } from "framer-motion";
 import { listen } from "@tauri-apps/api/event";
 import {
@@ -6,26 +7,19 @@ import {
   Cloud,
   FileText,
   Files,
-  FolderOpen,
-  FolderPlus,
   Image as ImageIcon,
   Trash2,
-  Clipboard,
   Braces,
   Code,
   Link,
-  ExternalLink,
   Key,
   Eye,
   EyeOff,
-  ScanText,
-  Languages,
   Envelope,
   Phone,
-  X,
   Pin,
-  Pencil,
-  Download,
+  Star,
+  EllipsisVertical,
 } from "../lib/phosphor-icons";
 import type { AnyEntryKind, ClipboardEntry, PasteMode } from "../types";
 import { isCodeKind, codeLang } from "../types";
@@ -36,7 +30,6 @@ import { useI18nStore } from "../store/i18n";
 import { useToastStore } from "../store/toast";
 import { useClipboardStore } from "../store/clipboard";
 import { canPinAsNote, exportTextNoteImage } from "../lib/note-pin";
-import ExportChoice from "./ExportChoice";
 import { exportEntryImage } from "../lib/image-export";
 
 export function escapeRegExp(s: string): string {
@@ -219,17 +212,20 @@ function EntryItemInner({ entry, q }: Props) {
   const t = useI18nStore((s) => s.t);
   const push = useToastStore((s) => s.push);
   const removeFromList = useClipboardStore((s) => s.removeFromList);
-  const bump = useClipboardStore((s) => s.bump);
+  const togglePinned = useClipboardStore((s) => s.togglePinned);
+  const toggleFavorite = useClipboardStore((s) => s.toggleFavorite);
   const maskOn = useClipboardStore((s) => s.settings.mask_sensitive);
   const [menuOpen, setMenuOpen] = useState(false);
   const [removing, setRemoving] = useState(false);
   const [reveal, setReveal] = useState(false);
   const [pinBusy, setPinBusy] = useState(false);
   const [exporting, setExporting] = useState(false);
-  const [exportChoiceOpen, setExportChoiceOpen] = useState(false);
-  const [exportMenuOpen, setExportMenuOpen] = useState(false);
-  const pasteMenuRef = useRef<HTMLSpanElement | null>(null);
-  const exportMenuRef = useRef<HTMLSpanElement | null>(null);
+  // 卡片上只留 5 颗按钮，其余低频动作（粘贴方式 / 收进资料夹 / 导出 / OCR / 翻译）全进这一颗下拉菜单。
+  // 菜单 portal 到 body 上用 fixed 定位：列表是 overflow 滚动容器，留在卡片里会被裁掉，
+  // 也会被相邻卡片的层叠上下文压住——不论卡片在哪个位置，菜单都要能完整露出来。
+  const menuBtnRef = useRef<HTMLButtonElement | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+  const [menuPos, setMenuPos] = useState<{ left: number; top: number } | null>(null);
   // OCR 为秒级操作（auto 最坏 15s）：识别期间禁用按钮并显示“识别中…”，避免连点排队
   const [ocrBusy, setOcrBusy] = useState(false);
   const [ocrStage, setOcrStage] = useState("");
@@ -249,31 +245,60 @@ function EntryItemInner({ entry, q }: Props) {
     return () => un();
   }, [ocrBusy]);
 
-  // 粘贴下拉菜单 / 图片导出下拉：点击菜单外任意位置（或按 Esc）自动收起（2026-12-28 需求）
+  // 菜单定位：贴着触发按钮向下展开；下方放不下就翻到上方，左右也夹在窗内（不留半个菜单）。
+  const placeMenu = useCallback(() => {
+    const btn = menuBtnRef.current;
+    const el = menuRef.current;
+    if (!btn) return;
+    const r = btn.getBoundingClientRect();
+    const w = el?.offsetWidth ?? 180;
+    const h = el?.offsetHeight ?? 0;
+    const vw = window.innerWidth || 400;
+    const vh = window.innerHeight || 600;
+    const GAP = 4;
+    const EDGE = 8;
+    const left = Math.min(Math.max(EDGE, r.left), Math.max(EDGE, vw - w - EDGE));
+    let top = r.bottom + GAP;
+    if (h > 0 && top + h > vh - EDGE) {
+      const up = r.top - GAP - h;
+      top = up >= EDGE ? up : Math.max(EDGE, vh - h - EDGE);
+    }
+    setMenuPos((prev) =>
+      prev && Math.abs(prev.left - left) < 0.5 && Math.abs(prev.top - top) < 0.5
+        ? prev
+        : { left, top },
+    );
+  }, []);
+
+  // 打开后先按按钮位置落位，再按菜单真实尺寸夹一次（layoutEffect 里做，不会闪）
+  useLayoutEffect(() => {
+    if (menuOpen) placeMenu();
+  }, [menuOpen, placeMenu]);
+
+  // 菜单开着时跟着滚动 / 缩放重新贴按钮；点菜单外任意位置或按 Esc 收起
   useEffect(() => {
-    if (!menuOpen && !exportMenuOpen) return;
+    if (!menuOpen) return;
     const onDown = (e: PointerEvent) => {
-      const t = e.target as Node | null;
-      if (menuOpen && !(pasteMenuRef.current && t && pasteMenuRef.current.contains(t))) {
-        setMenuOpen(false);
-      }
-      if (exportMenuOpen && !(exportMenuRef.current && t && exportMenuRef.current.contains(t))) {
-        setExportMenuOpen(false);
-      }
+      const el = e.target as Node | null;
+      if (!el) return;
+      if (menuRef.current?.contains(el)) return;
+      if (menuBtnRef.current?.contains(el)) return;
+      setMenuOpen(false);
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        setMenuOpen(false);
-        setExportMenuOpen(false);
-      }
+      if (e.key === "Escape") setMenuOpen(false);
     };
-    document.addEventListener("pointerdown", onDown, true);
-    document.addEventListener("keydown", onKey, true);
+    window.addEventListener("pointerdown", onDown, true);
+    window.addEventListener("keydown", onKey, true);
+    window.addEventListener("scroll", placeMenu, true);
+    window.addEventListener("resize", placeMenu);
     return () => {
-      document.removeEventListener("pointerdown", onDown, true);
-      document.removeEventListener("keydown", onKey, true);
+      window.removeEventListener("pointerdown", onDown, true);
+      window.removeEventListener("keydown", onKey, true);
+      window.removeEventListener("scroll", placeMenu, true);
+      window.removeEventListener("resize", placeMenu);
     };
-  }, [menuOpen, exportMenuOpen]);
+  }, [menuOpen, placeMenu]);
 
   const doOpenUrl = async (t0: string) => {
     const url = t0.split(/\r?\n/).map((s) => s.trim()).find(Boolean) ?? t0;
@@ -397,6 +422,22 @@ function EntryItemInner({ entry, q }: Props) {
     }
   };
 
+  // 收藏 / 置顶（两个独立标记）：乐观更新在 store 里做，失败只提示不改数据
+  const doTogglePinned = async () => {
+    try {
+      await togglePinned(entry.id);
+    } catch (e) {
+      push(String(e).replace(/^Error:\s*/, ""), "err");
+    }
+  };
+  const doToggleFavorite = async () => {
+    try {
+      await toggleFavorite(entry.id);
+    } catch (e) {
+      push(String(e).replace(/^Error:\s*/, ""), "err");
+    }
+  };
+
   const doDelete = async () => {
     if (removing) return;
     setRemoving(true);
@@ -516,16 +557,16 @@ function EntryItemInner({ entry, q }: Props) {
     }
   };
 
-  /** 编辑：打开现有编辑器（图片卡为图片预览/缩放窗口） */
-  const doEdit = () => {
-    void api.openEntryEditor(entry.id).catch((e) => push(String(e), "err"));
-  };
-
-  /** 短文本/链接类贴图：贴出「无窗口迷你编辑器」（可点击、可编辑的真实文本贴图） */
+  /** 贴图：图片卡 = 把图片贴到桌面（和双击同一条路）；短文本/链接 = 贴出可编辑的迷你编辑器 */
   const doPinNote = async () => {
     if (pinBusy) return;
     setPinBusy(true);
     try {
+      if (entry.kind === "image") {
+        if (!entry.image_path) throw new Error("图片路径缺失，无法贴图");
+        await api.showPin(entry.image_path);
+        return;
+      }
       const full = (await api.getEntryText(entry.id)) ?? entry.text ?? entry.snippet ?? "";
       await api.showNotePin(full, entry.id);
     } catch (e) {
@@ -596,6 +637,10 @@ function EntryItemInner({ entry, q }: Props) {
   // 但卡片上不再渲染任何额外标签（"链接 + 英文"、敏感标签等），避免视觉重复。
 
   const canNote = canPinAsNote(entry);
+  // 图片卡同样要有「贴图」按钮：双击就是贴图，按钮走同一条路（贴到桌面）
+  const canPin = canNote || (entry.kind === "image" && !!entry.image_path);
+  // 导出为图片对所有卡统一成一条入口：图片卡导图，文本/链接卡导成图片
+  const canExport = entry.kind === "image" ? !!entry.image_path : canNote;
 
   return (
     <motion.div
@@ -606,7 +651,7 @@ function EntryItemInner({ entry, q }: Props) {
       transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
     >
       <div
-        className="card entry"
+        className={`card entry${entry.favorite ? " favorite" : ""}${entry.pinned ? " pinned" : ""}`}
         draggable
         onDragStart={dragData}
         onClick={handleCardClick}
@@ -619,6 +664,30 @@ function EntryItemInner({ entry, q }: Props) {
             <Icon size={12} />
             {badgeLabel}
           </span>
+          {/* 卡片头部的标记徽标：置顶和收藏各一枚（青绿箭头 / 金黄星星），
+              两个标记同时成立时两枚都在，不是只留一枚 */}
+          {(entry.pinned || entry.favorite) && (
+            <span className="entry-marks">
+              {entry.pinned && (
+                <span
+                  className="entry-pin-badge"
+                  title={t("pinnedBadge")}
+                  aria-label={t("pinnedBadge")}
+                >
+                  <ArrowUp size={11} />
+                </span>
+              )}
+              {entry.favorite && (
+                <span
+                  className="entry-fav-badge"
+                  title={t("favoriteBadge")}
+                  aria-label={t("favoriteBadge")}
+                >
+                  <Star size={11} weight="fill" />
+                </span>
+              )}
+            </span>
+          )}
           <span className="entry-meta">
             <span>{timeAgo(entry.ts)}</span>
             {entry.size > 0 && <span className="dot">·</span>}
@@ -629,7 +698,14 @@ function EntryItemInner({ entry, q }: Props) {
         <div className="entry-preview">{preview}</div>
 
         <div className="entry-foot">
-          <div className="entry-actions" onClick={(e) => e.stopPropagation()}>
+          {/* 整行动作按钮拦掉 click + dblclick：双击下拉菜单/贴图/置顶/收藏/删除
+              都不许漏到卡片上（卡片双击是贴图或打开编辑器） */}
+          <div
+            className={`entry-actions${menuOpen ? " menu-open" : ""}`}
+            onClick={(e) => e.stopPropagation()}
+            onDoubleClick={(e) => e.stopPropagation()}
+            onPointerDown={(e) => e.stopPropagation()}
+          >
             {maskOn && isSensitiveEntry(entry) && (
               <button
                 className="icon-btn"
@@ -639,150 +715,156 @@ function EntryItemInner({ entry, q }: Props) {
                 {reveal ? <EyeOff size={16} /> : <Eye size={16} />}
               </button>
             )}
-            {entry.kind === "image" ? (
-              <>
-                <button
-                  className="icon-btn"
-                  title={t("pastePath")}
-                  onClick={() => void doPaste("path")}
+            {/* 下拉菜单：卡片上只留 5 颗按钮，粘贴方式 / 收进资料夹 / 导出 / OCR / 翻译都收进这里。
+                用 portal 挂到 body + fixed 定位，才能保证在任何位置都完整显示、且层级高于主窗口内容 */}
+            <button
+              ref={menuBtnRef}
+              className={`icon-btn more ${menuOpen ? "active" : ""}`}
+              title="更多操作"
+              aria-haspopup="menu"
+              aria-expanded={menuOpen}
+              onClick={() => setMenuOpen((v) => !v)}
+            >
+              <ChevronDown />
+            </button>
+            {menuOpen &&
+              createPortal(
+                <div
+                  ref={menuRef}
+                  className="card-menu"
+                  role="menu"
+                  aria-label="更多操作"
+                  style={{
+                    left: menuPos?.left ?? 0,
+                    top: menuPos?.top ?? 0,
+                    visibility: menuPos ? "visible" : "hidden",
+                  }}
+                  // 菜单里的双击 / 单击都不能漏到卡片上（双击卡片是贴图/编辑）
+                  onClick={(e) => e.stopPropagation()}
+                  onDoubleClick={(e) => e.stopPropagation()}
+                  onPointerDown={(e) => e.stopPropagation()}
                 >
-                  <FolderOpen size={16} />
-                </button>
-                <button
-                  className="icon-btn"
-                  title={t("pasteFileName")}
-                  onClick={() => void doPaste("filename")}
-                >
-                  <FileIcon size={16} />
-                </button>
-                <button
-                  className="icon-btn"
-                  title={
-                    ocrBusy
-                      ? `${t("ocrRunning")}${ocrStage ? ` ${ocrStage}` : ""} · ${t("ocrCancel")}`
-                      : t("ocr")
-                  }
-                  onClick={() => void doOcr()}
-                >
-                  {ocrBusy ? <X size={16} /> : <ScanText size={16} />}
-                </button>
-                <span className="paste-menu-wrap export-menu-wrap" ref={exportMenuRef}>
-                  <button
-                    className="icon-btn"
-                    title={exporting ? "正在导出图片…" : "导出为图片（可选带水印/不带水印）"}
-                    disabled={exporting}
-                    aria-haspopup="menu"
-                    aria-expanded={exportMenuOpen}
-                    onClick={() => setExportMenuOpen((v) => !v)}
-                  >
-                    <Download size={16} />
-                  </button>
-                  {exportMenuOpen && (
-                    <div className="paste-menu export-menu" role="menu" aria-label="导出为图片">
-                      <button
-                        type="button"
-                        role="menuitem"
-                        onClick={() => {
-                          setExportMenuOpen(false);
-                          void doExportImage(true);
-                        }}
-                      >
-                        带水印
-                      </button>
-                      <button
-                        type="button"
-                        role="menuitem"
-                        onClick={() => {
-                          setExportMenuOpen(false);
-                          void doExportImage(false);
-                        }}
-                      >
-                        不带水印
+                  {/* 粘贴方式：单击卡片就是粘贴，只有多种方式时才需要在这里选 */}
+                  {modes.length > 1 && (
+                    <div className="card-menu-group">
+                      {modes.map((m) => (
+                        <button
+                          key={m.mode}
+                          type="button"
+                          role="menuitem"
+                          onClick={() => void doPaste(m.mode)}
+                        >
+                          {m.label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  {entry.kind === "url" && entry.text && extractUrls(entry.text).length > 1 && (
+                    <div className="card-menu-group">
+                      <button type="button" role="menuitem" onClick={() => void doOpenAllUrls()}>
+                        {t("openAllUrls")}
                       </button>
                     </div>
                   )}
-                </span>
-              </>
-            ) : (
-              <>
-                <button
-                  className="icon-btn entry-action-paste"
-                  title={modes[0].label}
-                  onClick={() => void doPaste(modes[0].mode)}
-                >
-                  <Clipboard size={16} />
-                </button>
-                {modes.length > 1 && (
-                  <span className="paste-menu-wrap" ref={pasteMenuRef}>
+                  <div className="card-menu-group">
                     <button
-                      className="icon-btn"
-                      title="更多粘贴方式"
-                      aria-haspopup="menu"
-                      aria-expanded={menuOpen}
-                      onClick={() => setMenuOpen((v) => !v)}
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        void doStash();
+                      }}
                     >
-                      <Chevron />
+                      收进资料夹
                     </button>
-                    {menuOpen && (
-                      <div className="paste-menu">
-                        {modes.map((m) => (
-                          <button key={m.mode} onClick={() => void doPaste(m.mode)}>
-                            {m.label}
-                          </button>
-                        ))}
-                      </div>
+                    {canExport && (
+                      <>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          disabled={exporting}
+                          onClick={() => {
+                            setMenuOpen(false);
+                            void doExportImage(true);
+                          }}
+                        >
+                          {exporting ? "正在导出图片…" : "导出为图片（带水印）"}
+                        </button>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          disabled={exporting}
+                          onClick={() => {
+                            setMenuOpen(false);
+                            void doExportImage(false);
+                          }}
+                        >
+                          {exporting ? "正在导出图片…" : "导出为图片（不带水印）"}
+                        </button>
+                      </>
                     )}
-                  </span>
-                )}
-              </>
-            )}
-            {entry.kind === "url" && entry.text && extractUrls(entry.text).length > 1 && (
+                    {entry.kind === "image" && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setMenuOpen(false);
+                          void doOcr();
+                        }}
+                        title={
+                          ocrBusy
+                            ? `${t("ocrRunning")}${ocrStage ? ` ${ocrStage}` : ""} · ${t("ocrCancel")}`
+                            : t("ocr")
+                        }
+                      >
+                        {ocrBusy ? t("ocrCancel") : t("ocr")}
+                      </button>
+                    )}
+                    {entry.kind !== "file" &&
+                      entry.kind !== "url" &&
+                      (entry.kind as string) !== "netdisk" && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setMenuOpen(false);
+                            void doTranslate();
+                          }}
+                        >
+                          翻译
+                        </button>
+                      )}
+                  </div>
+                </div>,
+                document.body,
+              )}
+            {/* 贴图：贴到桌面（图片 = 原图贴到桌面；文本/链接 = 可编辑的迷你编辑器） */}
+            {canPin && (
               <button
                 className="icon-btn"
-                title={t("openAllUrls")}
-                onClick={() => void doOpenAllUrls()}
+                title={pinBusy ? "正在贴图…" : "贴图（贴到桌面，可点击可编辑）"}
+                disabled={pinBusy}
+                onClick={() => void doPinNote()}
               >
-                <ExternalLink size={16} />
+                <Pin size={16} />
               </button>
             )}
-            {canNote && (
-              <>
-                <button
-                  className="icon-btn"
-                  title={pinBusy ? "正在贴图…" : "贴图（贴到桌面，可点击可编辑）"}
-                  disabled={pinBusy}
-                  onClick={() => void doPinNote()}
-                >
-                  <Pin size={16} />
-                </button>
-                <button
-                  className="icon-btn"
-                  title={exporting ? "正在导出图片…" : "导出为图片（可选带水印/不带水印）"}
-                  disabled={exporting}
-                  onClick={() => setExportChoiceOpen(true)}
-                >
-                  <Download size={16} />
-                </button>
-              </>
-            )}
+            {/* 置顶 / 收藏：两个独立标记。置顶只管排序，收藏只管筛选，互不影响 */}
             <button
-              className="icon-btn stash-add"
-              title="收进资料夹"
-              onClick={() => void doStash()}
+              className={`icon-btn pin ${entry.pinned ? "active" : ""}`}
+              title={entry.pinned ? t("unpin") : t("pin")}
+              aria-pressed={entry.pinned}
+              onClick={() => void doTogglePinned()}
             >
-              <FolderPlus size={16} />
+              <ArrowUp />
             </button>
-            {entry.kind !== "file" && entry.kind !== "url" && (entry.kind as string) !== "netdisk" && (
-              <button
-                className="icon-btn"
-                title="翻译（本地模型，中英互译，仅供参考）"
-                onClick={() => void doTranslate()}
-              >
-                <Languages size={16} />
-              </button>
-            )}
-            <button className="icon-btn" title="编辑" onClick={doEdit}>
-              <Pencil size={16} />
+            <button
+              className={`icon-btn fav ${entry.favorite ? "active" : ""}`}
+              title={entry.favorite ? t("unfavorite") : t("favorite")}
+              aria-pressed={entry.favorite}
+              onClick={() => void doToggleFavorite()}
+            >
+              <Star size={16} weight={entry.favorite ? "fill" : "regular"} />
             </button>
             <button className="icon-btn del" title={t("delete")} onClick={() => void doDelete()}>
               <Trash2 size={16} />
@@ -795,24 +877,48 @@ function EntryItemInner({ entry, q }: Props) {
           </div>
         )}
       </div>
-      <ExportChoice
-        open={exportChoiceOpen}
-        busy={exporting}
-        onClose={() => setExportChoiceOpen(false)}
-        onChoose={(wm) => {
-          setExportChoiceOpen(false);
-          void doExportImage(wm);
-        }}
-      />
     </div>
   </motion.div>
 );
 }
 
-function Chevron() {
+/** 下拉菜单图标：一根向下的 chevron（下拉的通用语义，不用三点省略号） */
+function ChevronDown({ size = 16 }: { size?: number }) {
   return (
-    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
       <path d="m6 9 6 6 6-6" />
+    </svg>
+  );
+}
+
+/** 置顶图标：一根向上的箭头（和「贴图」的图钉区分开）。
+    激活态靠按钮底色 + 卡片描边表达，不在箭头上面再加横线——小尺寸下那一道线
+    会和箭头挤成「不」字的形状，反而看不清。 */
+function ArrowUp({ size = 16 }: { size?: number }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M12 20V5" />
+      <path d="m6 11 6-6 6 6" />
     </svg>
   );
 }

@@ -3,6 +3,7 @@
 **Windows 上的剪贴板管理器 + 截图标注 + 贴图 + 企业信息卡片，一个窗口全搞定。**
 
 按 `Win+V` 弹剪贴板历史，`Win+W` 打开资料夹，`Alt+Q` 截图标注，`Alt+W` / `Alt+E` 开信息卡片（窄版 / 宽版），`Ctrl+O` 收起或放回全部贴图；另有 `Alt+1`～`Alt+0` 十个键位可直接粘贴历史第 1–10 条（默认关闭，可在设置里开）。
+剪贴板条目可以**置顶**（只改排序，永远排在最前）和**收藏**（只做标记、不参与排序），两者互不影响、可同时加在同一条上；筛选栏各有一颗图标，同一时间只开一个。
 默认本地离线运行、不上传数据；仅在主动检查更新（含 OCR 卡片的「检测模型更新」）或下载模型时联网访问 GitHub / ModelScope / HuggingFace。
 
 ![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue) ![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-lightgrey) ![Tauri](https://img.shields.io/badge/Tauri-2.x-24C8D8)
@@ -44,9 +45,9 @@
 
 | 产物 | 含什么 | 体积 | 用途 |
 | --- | --- | --- | --- |
-| `InfoCard_2.1.0_x64_setup_lite.exe` | 软件本体 + OCR 模型 + 推理运行时 | 约 1.1 GB | 发 GitHub Release，普通用户装 |
-| `InfoCard_2.1.0_x64_setup.exe` | 上一行全部 + 翻译 / 智能整理模型 | 约 2.6 GB | 本地留存或另找渠道分发 |
-| `InfoCard_2.1.0_x64_setup_minimal.exe` | 仅软件本体 + 使用说明（不含 OCR / 翻译模型与推理运行时） | 约 30～50 MB（实测为准） | 已有模型的机器覆盖更新 / 极简安装；也发 GitHub Release |
+| `InfoCard_2.2.0_x64_setup_lite.exe` | 软件本体 + OCR 模型 + 推理运行时 | 约 1.1 GB | 发 GitHub Release，普通用户装 |
+| `InfoCard_2.2.0_x64_setup.exe` | 上一行全部 + 翻译 / 智能整理模型 | 约 2.6 GB | 本地留存或另找渠道分发 |
+| `InfoCard_2.2.0_x64_setup_minimal.exe` | 仅软件本体 + 使用说明（不含 OCR / 翻译模型与推理运行时） | 约 30～50 MB（实测为准） | 已有模型的机器覆盖更新 / 极简安装；也发 GitHub Release |
 
 全程约 40～90 分钟，绝大部分时间在下载和首次编译（Rust 首编 5～15 分钟）。
 
@@ -266,7 +267,7 @@ src-tauri\resources\
 
 | 内容 | 官方 | 国内镜像 / 加速 |
 | --- | --- | --- |
-| vlm 模型 + 运行时（打成一个包） | Release 页 <https://github.com/CYWL01/InfoCard/releases/tag/v2.1.0> 的 `vlm.zip` | 同一页面加下载加速前缀，例如 `https://ghfast.top/https://github.com/.../vlm.zip` |
+| vlm 模型 + 运行时（打成一个包） | Release 页 <https://github.com/CYWL01/InfoCard/releases/tag/v2.2.0> 的 `vlm.zip` | 同一页面加下载加速前缀，例如 `https://ghfast.top/https://github.com/.../vlm.zip` |
 | 翻译 / 智能整理模型 | 同一 Release 页的 `textai.zip` | 同上加速前缀 |
 | llama.cpp 运行时单独取（想换新版） | <https://github.com/ggml-org/llama.cpp/releases> 选 `llama-b*-bin-win-vulkan-x64.zip` 作为基础，再合并同版本的 `llama-b*-bin-win-cuda-12.4-x64.zip`（取 `ggml-cuda.dll`）与 `cudart-llama-bin-win-cuda-12.4-x64.zip`（取三个 `cu*.dll`）；没有 NVIDIA 显卡可只放 Vulkan/CPU 版 | `https://gh-proxy.com/` + 原始链接 |
 
@@ -303,7 +304,7 @@ C:\InfoCard\
 
 | 下载项 | 官方源 | 国内高速镜像 / 加速源 |
 | --- | --- | --- |
-| OCR 默认包 `vlm.zip`（含运行时，约 1.47 GB） | GitHub Release `v2.1.0/vlm.zip` | `ghfast.top`、`gh-proxy.com`、`ghproxy.net` 前缀加速（同一份官方资产） |
+| OCR 默认包 `vlm.zip`（含运行时，约 1.47 GB） | GitHub Release `v2.2.0/vlm.zip` | `ghfast.top`、`gh-proxy.com`、`ghproxy.net` 前缀加速（同一份官方资产） |
 | 默认文本 MiniCPM5-2B（约 1.49 GB） | 魔搭 ModelScope `OpenBMB/MiniCPM5-2B-GGUF`；HuggingFace 官方 | `hf-mirror.com` 同路径 |
 | 其他文本档位（MiniCPM5-1B、Qwen3-4B/8B/14B/30B-A3B） | 魔搭 ModelScope；HuggingFace 官方 | `hf-mirror.com` 同路径 |
 | 社区新版 OCR 权重（约 754 MB，不含运行时） | HuggingFace `prithivMLmods/Xiaomi-OCR-0-GGUF` | `hf-mirror.com` 同路径 |
@@ -339,7 +340,7 @@ npm run installer    # 构建 + Inno 打包 + 自动复制一份到桌面
 ```
 
 - 首次会编译 Rust（**5～15 分钟**，满屏编译日志正常），之后增量很快；
-- 产物：`dist-installer\InfoCard_2.1.0_x64_setup.exe`（约 2.6 GB，含模型与 GPU 运行时），同时复制到桌面；
+- 产物：`dist-installer\InfoCard_2.2.0_x64_setup.exe`（约 2.6 GB，含模型与 GPU 运行时），同时复制到桌面；
 - 想换输出目录：`npm run installer -- --out "D:\xxx"`；
 - 只想开发调试、不打包：`npm run tauri:dev`。
 
@@ -349,20 +350,20 @@ npm run installer    # 构建 + Inno 打包 + 自动复制一份到桌面
 
 | 形态 | 命令 | 产物 | 含什么 |
 | --- | --- | --- | --- |
-| 完整版（默认） | `npm run installer` | `InfoCard_2.1.0_x64_setup.exe`（约 2.6 GB） | 本体 + OCR + 翻译两套模型 + CPU/Vulkan/CUDA 运行时，装完即全离线全功能 |
-| 轻量版 | `npm run installer -- --lite` | `InfoCard_2.1.0_x64_setup_lite.exe`（约 1.1 GB） | 本体 + OCR + 运行时，不含 1.49 GB 翻译模型 |
-| **极简版** | `npm run installer -- --minimal` | `InfoCard_2.1.0_x64_setup_minimal.exe`（约 30～50 MB，实测为准） | **仅本体 + 使用说明**；不含 `vlm\`（OCR 模型与运行时）和 `textai\`（翻译模型）；即使 `resources\` 里有模型也不打进包 |
+| 完整版（默认） | `npm run installer` | `InfoCard_2.2.0_x64_setup.exe`（约 2.6 GB） | 本体 + OCR + 翻译两套模型 + CPU/Vulkan/CUDA 运行时，装完即全离线全功能 |
+| 轻量版 | `npm run installer -- --lite` | `InfoCard_2.2.0_x64_setup_lite.exe`（约 1.1 GB） | 本体 + OCR + 运行时，不含 1.49 GB 翻译模型 |
+| **极简版** | `npm run installer -- --minimal` | `InfoCard_2.2.0_x64_setup_minimal.exe`（约 30～50 MB，实测为准） | **仅本体 + 使用说明**；不含 `vlm\`（OCR 模型与运行时）和 `textai\`（翻译模型）；即使 `resources\` 里有模型也不打进包 |
 
 - 完整版**超过 GitHub Release 单文件 2 GiB 上限**，只能本地留存或另找渠道分发。
 - 轻量版装完截图识别直接可用；翻译 / 智能整理在「设置 → 模型 → 下载与管理模型」按档位下载（或导入本地模型），也可把 `textai.zip` 解压到安装目录。**发版到 GitHub 用这个。**
 - 极简版装完只有本体；OCR 在「设置 → 模型 → 下载与管理模型 → OCR 模型」下载「默认版（含运行时）」（或安装轻量版/完整版）；翻译 / 智能整理在模型中心下载默认 2B 或其他档位。**极简版也发 GitHub Release**（体积只有几十 MB，适合已有模型的机器覆盖更新 / 只更新本体）。
 
-Release 页（`v2.1.0`）放四个资产，与上表一一对应：
+Release 页（`v2.2.0`）放四个资产，与上表一一对应：
 
 | 资产 | 是什么 | 体积 | 使用者怎么用 |
 | --- | --- | --- | --- |
-| `InfoCard_2.1.0_x64_setup_lite.exe` | 轻量版安装包（内置 OCR） | 约 1.1 GB | 普通用户直接装 |
-| `InfoCard_2.1.0_x64_setup_minimal.exe` | 极简版安装包（仅本体 + 使用说明） | 约 30～50 MB | 已有 `vlm\` / `textai\` 的机器覆盖更新，或只想换本体 |
+| `InfoCard_2.2.0_x64_setup_lite.exe` | 轻量版安装包（内置 OCR） | 约 1.1 GB | 普通用户直接装 |
+| `InfoCard_2.2.0_x64_setup_minimal.exe` | 极简版安装包（仅本体 + 使用说明） | 约 30～50 MB | 已有 `vlm\` / `textai\` 的机器覆盖更新，或只想换本体 |
 | `vlm.zip` | OCR 模型 + llama.cpp 运行时 | 约 1.4 GB | 从源码构建的人解压到 `src-tauri\resources\vlm\`；极简版 / 安装版用户解压到安装目录形成 `<安装目录>\vlm\`（或直接在模型中心下载默认 OCR 包） |
 | `textai.zip` | 翻译 / 智能整理模型（不压缩） | 约 1.45 GB | 同上，解压到 `src-tauri\resources\textai\`；安装版也可解压到 `<安装目录>\textai\`，或在模型中心直接下载默认 2B / 其他档位 |
 

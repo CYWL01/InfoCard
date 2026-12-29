@@ -21,11 +21,12 @@ export default function PinMenuPage() {
   const [noteText, setNoteText] = useState("");
   const menuRef = useRef<HTMLDivElement | null>(null);
 
-  /** 菜单窗按内容真实尺寸收缩（不再保留 232×448 的固定透明区） */
+  /** 菜单窗按内容真实尺寸收缩（不再保留 232×448 的固定透明区）。
+      不再额外留外圈：透明窗里多余的像素就是那圈半透明灰晕（pin.css 里已把投影按掉）。 */
   useEffect(() => {
     const el = menuRef.current;
     if (!el) return;
-    const PAD = 6;
+    const PAD = 0;
     let lastW = 0;
     let lastH = 0;
     let alive = true;

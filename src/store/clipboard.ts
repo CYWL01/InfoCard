@@ -11,16 +11,21 @@ interface ClipboardState {
   page: number;
   elapsedMs: number;
   kinds: [string, number][];
+  /** 全库「置顶 / 收藏」条目数：为 0 时筛选栏不摆对应的 chip */
+  pinnedCount: number;
+  favoriteCount: number;
   loading: boolean;
   loadingMore: boolean;
   /** 审计 A4：最近一次列表/搜索请求的失败原因；成功后自动清空，供 UI 显示错误态 + 重试 */
   error: string | null;
   kind: AnyEntryKind | "sensitive" | "";
   favoriteOnly: boolean;
+  /** 只看置顶：与 favoriteOnly 二选一（开一个自动关掉另一个） */
+  pinnedOnly: boolean;
   q: string;
   selectedId: number | null;
-  /** 审计 A5：keyset 分页游标（上一页最后一条 favorite/ts/id）；null=从头开始 */
-  cursor: { favorite: number; ts: number; id: number } | null;
+  /** 审计 A5：keyset 分页游标（上一页最后一条 pinned/favorite/ts/id）；null=从头开始 */
+  cursor: { pinned: number; ts: number; id: number } | null;
   /** 日期筛选：本地日界毫秒时间戳（闭区间）；两者都为 null 表示不限日期 */
   dateFrom: number | null;
   dateTo: number | null;
@@ -51,6 +56,7 @@ interface ClipboardState {
   loadMore: () => Promise<void>;
   setKind: (k: AnyEntryKind | "sensitive" | "") => void;
   setFavoriteOnly: (b: boolean) => void;
+  setPinnedOnly: (b: boolean) => void;
   setQ: (q: string) => void;
   /** 应用日期区间（毫秒，已含本地日界；失败回滚筛选状态） */
   setDateRange: (from: number | null, to: number | null) => void;
@@ -58,7 +64,10 @@ interface ClipboardState {
   clearDateRange: () => void;
   select: (id: number | null) => void;
   removeFromList: (id: number) => void;
-  bump: (id: number) => void;
+  /** 置顶/取消置顶：乐观更新（置顶条目立即挪到列表头），失败回滚并抛出 */
+  togglePinned: (id: number) => Promise<void>;
+  /** 收藏/取消收藏：乐观更新（只改标记，排序由后端 favorite 次键决定），失败回滚并抛出 */
+  toggleFavorite: (id: number) => Promise<void>;
   /** 仅刷新筛选 chip 的计数（删除/收藏后使用），不改动列表与分页 */
   refreshKinds: () => Promise<void>;
   clearState: () => void;
@@ -68,10 +77,12 @@ let fetchSeq = 0;
 let stateRaceRetries = 0;
 
 /** 从当前已加载列表推导 keyset 游标（兼容旧状态/事件合并后的状态） */
-function cursorFromState(s: ClipboardState): { favorite: number; ts: number; id: number } | null {
+function cursorFromState(s: ClipboardState): { pinned: number; ts: number; id: number } | null {
   const lastId = s.order[s.order.length - 1];
   const last = lastId != null ? s.entries[lastId] : null;
-  return last ? { favorite: last.favorite ? 1 : 0, ts: last.ts, id: last.id } : null;
+  return last
+    ? { pinned: last.pinned ? 1 : 0, ts: last.ts, id: last.id }
+    : null;
 }
 
 export const useClipboardStore = create<ClipboardState>((set, get) => ({
@@ -81,11 +92,14 @@ export const useClipboardStore = create<ClipboardState>((set, get) => ({
   page: 0,
   elapsedMs: 0,
   kinds: [],
+  pinnedCount: 0,
+  favoriteCount: 0,
   loading: false,
   loadingMore: false,
   error: null,
   kind: "",
   favoriteOnly: false,
+  pinnedOnly: false,
   q: "",
   selectedId: null,
   cursor: null,
@@ -128,8 +142,9 @@ export const useClipboardStore = create<ClipboardState>((set, get) => ({
         page_size: PAGE_SIZE,
         kind: s.kind,
         favorite_only: s.favoriteOnly,
+        pinned_only: s.pinnedOnly,
         q: s.q,
-        cursor_favorite: cursor?.favorite,
+        cursor_pinned: cursor?.pinned,
         cursor_ts: cursor?.ts,
         cursor_id: cursor?.id,
         date_from: s.dateFrom ?? undefined,
@@ -156,8 +171,10 @@ export const useClipboardStore = create<ClipboardState>((set, get) => ({
           page: nextPage,
           elapsedMs: res.elapsed_ms,
           kinds: res.kinds ?? [],
+          pinnedCount: res.pinned_count ?? 0,
+          favoriteCount: res.favorite_count ?? 0,
           error: null,
-          cursor: last ? { favorite: last.favorite ? 1 : 0, ts: last.ts, id: last.id } : null,
+          cursor: last ? { pinned: last.pinned ? 1 : 0, ts: last.ts, id: last.id } : null,
         };
       });
       stateRaceRetries = 0;
@@ -196,6 +213,7 @@ export const useClipboardStore = create<ClipboardState>((set, get) => ({
         page_size: PAGE_SIZE,
         kind: s.kind,
         favorite_only: s.favoriteOnly,
+        pinned_only: s.pinnedOnly,
         q: s.q,
         date_from: s.dateFrom ?? undefined,
         date_to: s.dateTo ?? undefined,
@@ -215,9 +233,11 @@ export const useClipboardStore = create<ClipboardState>((set, get) => ({
           order: nextOrder,
           total: res.total,
           kinds: res.kinds ?? st.kinds,
+          pinnedCount: res.pinned_count ?? st.pinnedCount,
+          favoriteCount: res.favorite_count ?? st.favoriteCount,
           elapsedMs: res.elapsed_ms,
           error: null,
-          cursor: last ? { favorite: last.favorite ? 1 : 0, ts: last.ts, id: last.id } : null,
+          cursor: last ? { pinned: last.pinned ? 1 : 0, ts: last.ts, id: last.id } : null,
         };
       });
       return true;
@@ -245,25 +265,41 @@ export const useClipboardStore = create<ClipboardState>((set, get) => ({
         if (!ok && get().kind === k) set({ kind: prev, selectedId: prevSel });
       });
   },
-  setFavoriteOnly: (b) => {
-    const prev = get().favoriteOnly;
+  setPinnedOnly: (b) => {
+    // 置顶 / 收藏是二选一的筛选：开一个就自动关掉另一个，不存在「既置顶又收藏」的组合态
+    const prevPin = get().pinnedOnly;
+    const prevFav = get().favoriteOnly;
     const prevSel = get().selectedId;
-    set({ favoriteOnly: b, selectedId: null });
+    set({ pinnedOnly: b, favoriteOnly: b ? false : prevFav, selectedId: null });
     void get()
       .fetch({ reset: true })
       .then((ok) => {
-        if (!ok && get().favoriteOnly === b) set({ favoriteOnly: prev, selectedId: prevSel });
+        if (!ok && get().pinnedOnly === b)
+          set({ pinnedOnly: prevPin, favoriteOnly: prevFav, selectedId: prevSel });
+      });
+  },
+  setFavoriteOnly: (b) => {
+    const prevFav = get().favoriteOnly;
+    const prevPin = get().pinnedOnly;
+    const prevSel = get().selectedId;
+    set({ favoriteOnly: b, pinnedOnly: b ? false : prevPin, selectedId: null });
+    void get()
+      .fetch({ reset: true })
+      .then((ok) => {
+        if (!ok && get().favoriteOnly === b)
+          set({ favoriteOnly: prevFav, pinnedOnly: prevPin, selectedId: prevSel });
       });
   },
   setQ: (q) => set({ q }),
   setStashMode: (b) => set({ stashMode: b, selectedId: null }),
   switchSource: (src) => {
-    // 三个源互斥：点任一颗（包括当前已选中的那颗）都回到该源的全量状态。
-    // 清空所有筛选（类型 / 星标 / 日期 / 搜索词）与剪贴板分页游标。
+    // 两个源互斥：资料夹 / 剪切板。点任一颗（包括当前已选中的那颗）都回到该源的全量状态。
+    // 清空所有筛选（类型 / 置顶 / 收藏 / 日期 / 搜索词）与剪贴板分页游标。
     ++fetchSeq;
     set({
       stashMode: src === "stash",
-      favoriteOnly: src === "fav",
+      favoriteOnly: false,
+      pinnedOnly: false,
       kind: "",
       stashKind: "",
       stashGroup: null,
@@ -334,26 +370,56 @@ export const useClipboardStore = create<ClipboardState>((set, get) => ({
       void get().fetch({ reset: true });
     }
   },
-  bump: (id) => {
-    const s = get();
-    if (!s.entries[id]) return;
-    // A7：收藏筛选下不本地重排（排序由后端 favorite DESC, ts DESC 决定，等事件刷新）；
-    // 非筛选态只把条目挪到列表头。
-    if (s.favoriteOnly) return;
-    set((st) => ({ order: [id, ...st.order.filter((x) => x !== id)] }));
+  togglePinned: async (id) => {
+    const e = get().entries[id];
+    if (!e) return;
+    const next = !e.pinned;
+    // 乐观更新：标记立即生效；置顶条目同时挪到列表头（与后端 pinned DESC 一致）
+    set((st) => {
+      const entries = { ...st.entries, [id]: { ...e, pinned: next } };
+      const order = next ? [id, ...st.order.filter((x) => x !== id)] : st.order;
+      return { entries, order };
+    });
+    try {
+      await api.pinnedEntry(id, next);
+      void get().refreshKinds();
+    } catch (err) {
+      set((st) => ({ entries: { ...st.entries, [id]: { ...e, pinned: !next } } }));
+      if (next) void get().fetch({ reset: true });
+      throw err;
+    }
+  },
+  toggleFavorite: async (id) => {
+    const e = get().entries[id];
+    if (!e) return;
+    const next = !e.favorite;
+    set((st) => ({ entries: { ...st.entries, [id]: { ...e, favorite: next } } }));
+    try {
+      await api.favoriteEntry(id, next);
+      void get().refreshKinds();
+      // 收藏源里取消收藏 → 该条目应离开列表；其余情况交给事件刷新重新排序
+      if (get().favoriteOnly && !next) void get().fetch({ reset: true });
+    } catch (err) {
+      set((st) => ({ entries: { ...st.entries, [id]: { ...e, favorite: !next } } }));
+      throw err;
+    }
   },
   refreshKinds: async () => {
     // A3：删除/收藏后刷新 chip 计数。kinds 与筛选条件无关，用 page_size=1 的最小
     // 请求换取后端返回的 kind_counts，避免整表 reset 造成滚动位置丢失。
     try {
       const res = await api.getEntries({ page: 1, page_size: 1 });
-      set((st) => ({ kinds: res.kinds ?? st.kinds }));
+      set((st) => ({
+        kinds: res.kinds ?? st.kinds,
+        pinnedCount: res.pinned_count ?? st.pinnedCount,
+        favoriteCount: res.favorite_count ?? st.favoriteCount,
+      }));
     } catch {
       // 计数刷新失败不影响主流程，等下一次事件刷新自愈
     }
   },
   clearState: () => {
-    // A1：完整复位到初始值（含 kinds/loadingMore/selectedId/q/kind/favoriteOnly），
+    // A1：完整复位到初始值（含 kinds/loadingMore/selectedId/q/kind/favoriteOnly/pinnedOnly），
     // 否则清空全部后筛选 chip、搜索词、分页标志会残留，且 loadingMore 可能永久卡住。
     ++fetchSeq;
     set({
@@ -363,6 +429,8 @@ export const useClipboardStore = create<ClipboardState>((set, get) => ({
       page: 0,
       elapsedMs: 0,
       kinds: [],
+      pinnedCount: 0,
+      favoriteCount: 0,
       loading: false,
       loadingMore: false,
       error: null,
@@ -371,6 +439,7 @@ export const useClipboardStore = create<ClipboardState>((set, get) => ({
       q: "",
       kind: "",
       favoriteOnly: false,
+      pinnedOnly: false,
       dateFrom: null,
       dateTo: null,
       stashKind: "",

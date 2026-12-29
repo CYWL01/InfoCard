@@ -1289,6 +1289,7 @@ pub fn run() {
             commands::get_entries,
             commands::delete_entry,
             commands::favorite_entry,
+            commands::pinned_entry,
             commands::clear_all,
             commands::clear_selected_data,
             commands::get_entry_text,

@@ -152,6 +152,24 @@ impl Db {
         // 此时 favorite 列一定存在（新库建表即含，旧库已 RENAME），统一补建索引。
         // 注意不能放进最前面的建表 batch：旧库那时尚无 favorite 列会导致整个 batch 失败。
         let _ = conn.execute("CREATE INDEX IF NOT EXISTS idx_entries_favorite ON entries(favorite, ts DESC)", []);
+        // 剪贴板条目「置顶」列（列表排序用，与 favorite 收藏是两个独立标记）。
+        // 必须在上面 schema_favorite 迁移之后：旧库的 pinned 列已被 RENAME 成 favorite，
+        // 若提前补列，迁移会把新建的 pinned 再改名一次（与既有 favorite 冲突）。
+        {
+            let has_pin: bool = conn
+                .prepare("SELECT name FROM pragma_table_info('entries') WHERE name='pinned'")
+                .and_then(|mut stmt| stmt.query_row([], |r| r.get::<_, String>(0)))
+                .ok()
+                .is_some();
+            if !has_pin {
+                let _ = conn.execute_batch("ALTER TABLE entries ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0");
+            }
+            // 排序索引：pinned DESC, ts DESC, id DESC（与 keyset 分页完全对齐；收藏不参与排序）
+            let _ = conn.execute_batch(
+                "CREATE INDEX IF NOT EXISTS idx_entries_pin_ts_id
+                 ON entries(pinned DESC, ts DESC, id DESC);",
+            );
+        }
         // 条目级「置顶窗口」状态（编辑器窗口关掉重开还在）：旧库 ALTER 补列。
         {
             let has_on_top: bool = conn
@@ -163,8 +181,7 @@ impl Db {
                 let _ = conn.execute_batch("ALTER TABLE entries ADD COLUMN on_top INTEGER NOT NULL DEFAULT 0");
             }
         }
-        // 索引补 id DESC，与 keyset 分页 ORDER BY favorite DESC, ts DESC, id DESC 完全对齐；
-        // 用 kv 版本标记保证只迁移一次。
+        // 收藏筛选用的索引（收藏已不参与排序，只做 favorite_only 过滤）；用 kv 版本标记保证只迁移一次。
         let need_upgrade = conn
             .query_row("SELECT value FROM kv WHERE key='idx_fav_ts_id_v1'", [], |r| r.get::<_, String>(0))
             .optional()
@@ -249,6 +266,7 @@ impl Db {
         size: i64,
         tags: &str,
         favorite: bool,
+        pinned: bool,
         fill_image_only: bool,
     ) -> Result<Option<i64>, rusqlite::Error> {
         let exists: Option<i64> = self
@@ -271,9 +289,9 @@ impl Db {
             return Ok(None);
         }
         self.conn.execute(
-            "INSERT INTO entries (kind, hash, text, html, image_path, files_json, source, ts, size, tags, favorite)
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
-            params![kind, hash, text, html, image_path, files_json, source, ts, size, tags, favorite as i64],
+            "INSERT INTO entries (kind, hash, text, html, image_path, files_json, source, ts, size, tags, favorite, pinned)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
+            params![kind, hash, text, html, image_path, files_json, source, ts, size, tags, favorite as i64, pinned as i64],
         )?;
         Ok(Some(self.conn.last_insert_rowid()))
     }
@@ -597,6 +615,13 @@ impl Db {
         Ok(())
     }
 
+    /// 剪贴板条目「置顶」：只影响列表排序（pinned 优先），与收藏互不影响。
+    pub fn set_pinned(&self, id: i64, pinned: bool) -> Result<(), rusqlite::Error> {
+        self.conn
+            .execute("UPDATE entries SET pinned=?1 WHERE id=?2", params![pinned as i32, id])?;
+        Ok(())
+    }
+
     /// 条目级「置顶窗口」：编辑器关掉重开时按它恢复 always-on-top。
     pub fn set_on_top(&self, id: i64, on: bool) -> Result<(), rusqlite::Error> {
         self.conn.execute("UPDATE entries SET on_top=?1 WHERE id=?2", params![on as i32, id])?;
@@ -703,6 +728,16 @@ impl Db {
     /// 固定顺序：text / image / file / url / netdisk / code / token；
     /// 末尾附伪 kind sensitive（token 或打了「敏感信息」标签的条目，与其它 kind 可重叠）。
     /// 前端隐藏 token chip、展示 sensitive；「全部」计数 = 除 sensitive 外之和。
+    /// 全库「置顶 / 收藏」条目数（不含软删）。两次 SUM 合在一条 SQL 里，只扫一遍。
+    pub fn marker_counts(&self) -> Result<(i64, i64), rusqlite::Error> {
+        self.conn.query_row(
+            "SELECT COALESCE(SUM(pinned=1),0), COALESCE(SUM(favorite=1),0)
+             FROM entries WHERE deleted=0",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+    }
+
     pub fn kind_counts(&self) -> Result<Vec<(String, i64)>, rusqlite::Error> {
         // 用 SQLite 的 total_changes 作版本号：任何写操作都会自增，读到相同版本直接复用缓存。
         let version = self.conn.total_changes();
@@ -841,7 +876,7 @@ impl Db {
     /// 获取单条完整条目（详情窗口用）
     pub fn get_entry_full(&self, id: i64) -> Result<Option<crate::models::ClipboardEntry>, rusqlite::Error> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, kind, text, html, image_path, files_json, source, ts, favorite, size, COALESCE(tags, '[]') FROM entries WHERE id=?1 AND deleted=0 LIMIT 1",
+            "SELECT id, kind, text, html, image_path, files_json, source, ts, favorite, pinned, size, COALESCE(tags, '[]') FROM entries WHERE id=?1 AND deleted=0 LIMIT 1",
         )?;
         let mut rows = stmt.query_map(params![id], |r| {
             let id: i64 = r.get(0)?;
@@ -853,12 +888,13 @@ impl Db {
             let source: String = r.get(6)?;
             let ts: i64 = r.get(7)?;
             let favorite: bool = r.get::<_, i32>(8)? != 0;
-            let size: i64 = r.get(9)?;
-            let tags_str: String = r.get(10)?;
+            let pinned: bool = r.get::<_, i32>(9)? != 0;
+            let size: i64 = r.get(10)?;
+            let tags_str: String = r.get(11)?;
             let tags: Vec<String> = serde_json::from_str(&tags_str).unwrap_or_default();
             let snippet = text.as_deref().unwrap_or("").chars().take(200).collect::<String>();
             Ok(crate::models::ClipboardEntry {
-                id, kind, text, html, image_path, files: files_json.and_then(|s| serde_json::from_str(&s).ok()), file_names: None, source, ts, favorite, size, snippet, tags,
+                id, kind, text, html, image_path, files: files_json.and_then(|s| serde_json::from_str(&s).ok()), file_names: None, source, ts, favorite, pinned, size, snippet, tags,
             })
         })?;
         rows.next().transpose().map_err(Into::into)
@@ -873,13 +909,13 @@ impl Db {
         let cutoff = now - max_days * 86_400_000;
         self.conn.execute(
             "UPDATE entries SET deleted=1 WHERE deleted=0 AND (ts<?1 OR id IN (
-                SELECT id FROM entries WHERE deleted=0 AND favorite=0 ORDER BY ts DESC LIMIT -1 OFFSET ?2
-            )) AND favorite=0",
+                SELECT id FROM entries WHERE deleted=0 AND favorite=0 AND pinned=0 ORDER BY ts DESC LIMIT -1 OFFSET ?2
+            )) AND favorite=0 AND pinned=0",
             params![cutoff, max_items],
         )?;
         let removed = self
             .conn
-            .execute("DELETE FROM entries WHERE deleted=1 AND favorite=0", [])?;
+            .execute("DELETE FROM entries WHERE deleted=1 AND favorite=0 AND pinned=0", [])?;
         Ok(removed as i64)
     }
 
@@ -896,7 +932,7 @@ impl Db {
     pub fn recent_ids(&self, limit: i64) -> Result<Vec<i64>, rusqlite::Error> {
         let mut stmt = self
             .conn
-            .prepare("SELECT id FROM entries WHERE deleted=0 ORDER BY favorite DESC, ts DESC LIMIT ?1")?;
+            .prepare("SELECT id FROM entries WHERE deleted=0 ORDER BY pinned DESC, ts DESC LIMIT ?1")?;
         let rows = stmt
             .query_map(params![limit], |r| r.get(0))?
             .collect::<Result<Vec<_>, _>>()?;
@@ -1239,6 +1275,40 @@ mod tests {
         Db::open(&dir.join("test.db")).unwrap()
     }
 
+    /// 回归：旧库的 pinned 列会被迁移成 favorite（2026-11-25 语义变更），
+    /// 新增的 pinned（置顶）列必须在这段迁移之后才补，否则会被改名掉、导致查询报 no such column。
+    #[test]
+    fn migration_adds_pinned_after_pinned_to_favorite_rename() {
+        let dir = std::env::temp_dir().join(format!("icdbtest_migpin_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("old.db");
+        {
+            let conn = rusqlite::Connection::open(&path).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE entries (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    kind TEXT NOT NULL, hash TEXT UNIQUE NOT NULL, text TEXT, html TEXT,
+                    image_path TEXT, files_json TEXT, source TEXT NOT NULL, ts INTEGER NOT NULL,
+                    pinned INTEGER NOT NULL DEFAULT 0, size INTEGER NOT NULL DEFAULT 0,
+                    deleted INTEGER NOT NULL DEFAULT 0
+                );
+                CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT);
+                INSERT INTO entries (kind, hash, text, source, ts, pinned)
+                VALUES ('text', 'old-1', '旧置顶条目', 's', 100, 1);",
+            )
+            .unwrap();
+        }
+        let db = Db::open(&path).unwrap();
+        let e = db.get_entry_full(1).unwrap().unwrap();
+        assert!(e.favorite, "旧 pinned=1 应保留为收藏");
+        assert!(!e.pinned, "新置顶列默认未置顶");
+        db.set_pinned(1, true).unwrap();
+        assert!(db.get_entry_full(1).unwrap().unwrap().pinned);
+        drop(db);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn upsert_dedup_by_hash() {
         let db = tmp_db("dedup");
@@ -1391,6 +1461,40 @@ mod tests {
         assert!(ids.contains(&id_url));
         assert!(ids.contains(&id_netdisk));
         assert_eq!(ids.len(), 2);
+    }
+
+    #[test]
+    fn marker_counts_ignore_deleted_and_stay_independent() {
+        // 筛选栏那两颗 chip 靠这个计数决定出现与否：软删不算、两个标记互不影响
+        let db = tmp_db("marker_counts");
+        let ts = 1_700_000_000_000i64;
+        let add = |hash: &str| {
+            db.upsert_entry("text", hash, Some("x"), None, None, None, "s", ts, 1, "[]")
+                .unwrap()
+                .unwrap()
+        };
+        let a = add("mc-1");
+        let b = add("mc-2");
+        let c = add("mc-3");
+        assert_eq!(db.marker_counts().unwrap(), (0, 0));
+
+        db.set_pinned(a, true).unwrap();
+        assert_eq!(db.marker_counts().unwrap(), (1, 0));
+        db.set_favorite(a, true).unwrap();
+        // 同一条既置顶又收藏：两个计数各算一次，互不吞并
+        assert_eq!(db.marker_counts().unwrap(), (1, 1));
+
+        db.set_pinned(b, true).unwrap();
+        db.set_favorite(c, true).unwrap();
+        assert_eq!(db.marker_counts().unwrap(), (2, 2));
+
+        // 取消置顶只减置顶数
+        db.set_pinned(b, false).unwrap();
+        assert_eq!(db.marker_counts().unwrap(), (1, 2));
+
+        // 软删的条目不再计入
+        db.delete_entry(c).unwrap();
+        assert_eq!(db.marker_counts().unwrap(), (1, 1));
     }
 
     #[test]

@@ -8,13 +8,13 @@
 ;
 ; 构建：
 ;   1) node node_modules\@tauri-apps\cli\tauri.js build --no-bundle
-;   2) ISCC.exe /DMinimal=1 /DAppVer=2.1.0 installer\infocard.iss
+;   2) ISCC.exe /DMinimal=1 /DAppVer=2.2.0 installer\infocard.iss
 ; 版本号由 scripts/inno.mjs 从 package.json 读出后以 /DAppVer 传入，这里只是兜底默认值。
 ; 产物：dist-installer\InfoCard_<版本>_x64_setup[_lite|_minimal].exe
 
 #define AppName "InfoCard"
 #ifndef AppVer
-  #define AppVer "2.1.0"
+  #define AppVer "2.2.0"
 #endif
 #define AppPublisher "InfoCard"
 #define AppExe "infocard.exe"

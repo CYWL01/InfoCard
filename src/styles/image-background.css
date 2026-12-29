@@ -300,7 +300,8 @@ html[data-bg="image"][data-theme] body :is(
 
 html[data-bg="image"][data-theme] body .list-slot .card:hover {
   background-color: var(--img-control) !important;
-  border-color: var(--img-border-strong) !important;
+  /* 描边环由 pages.css 统一画（2px，与置顶 / 收藏同粗细），这里让开矩形边框 */
+  border-color: transparent !important;
 }
 html[data-bg="image"][data-theme] body .stash-card:hover {
   background-color: var(--img-control) !important;
@@ -492,7 +493,7 @@ html[data-bg="image"][data-theme] body :is(
 /* ---------- 6. Menus, popovers and dialogs: near-solid ---------- */
 html[data-bg="image"][data-theme] body :is(
   .ctx-menu,
-  .paste-menu,
+  .card-menu,
   .skin-pop,
   .date-panel,
   .cmd-palette,

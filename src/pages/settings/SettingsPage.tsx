@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { listen } from "@tauri-apps/api/event";
+import { getVersion } from "@tauri-apps/api/app";
 import {
   ChevronRight,
   Clipboard,
@@ -734,6 +735,8 @@ export default function SettingsPage() {
   const [bgRenameDraft, setBgRenameDraft] = useState("");
   const [wmRenaming, setWmRenaming] = useState<string | null>(null);
   const [wmRenameDraft, setWmRenameDraft] = useState("");
+  /** 应用真实版本号（来自 tauri.conf.json，源头是 package.json，不在这里写死） */
+  const [appVersion, setAppVersion] = useState("");
   const [backupStats, setBackupStats] = useState<BackupStats | null>(null);
   const [backupStatsLoading, setBackupStatsLoading] = useState(false);
   const [backupProgress, setBackupProgress] = useState<{ percent: number; phase: string; message?: string } | null>(null);
@@ -782,12 +785,27 @@ export default function SettingsPage() {
     }
   }, []);
 
+  /** 重新统计「剪贴板数据 / 信息卡片 / 资料夹」的条数与体积。
+      清空动作之后必须重拉：这些数字是备份统计，不会自己跟着数据库走。 */
+  const refreshBackupStats = useCallback(async () => {
+    try {
+      setBackupStats(await api.getBackupStats());
+    } catch {
+      // 统计失败不影响清空结果本身，保持旧值即可
+    }
+  }, []);
+
+  // 版本号随包走，取一次就够；取不到时页面不显示 pill，不写兜底字面量
+  useEffect(() => {
+    void getVersion().then(setAppVersion).catch(() => {});
+  }, []);
+
   // 进入数据与维护页立即读一次；仅窗口可见时每 3 秒静默刷新，
   // 且内容未变化时不触发重新渲染，避免全量记录带来额外内存/CPU 开销。
   useEffect(() => {
     if (activeSection !== "sec-data") return;
     void loadLogs();
-    void api.getBackupStats().then(setBackupStats).catch(() => {});
+    void refreshBackupStats();
     void api.ocrCacheStats().then(setOcrStats).catch(() => {});
     const timer = window.setInterval(() => {
       if (document.visibilityState !== "visible") return;
@@ -800,13 +818,13 @@ export default function SettingsPage() {
       }).catch(() => {});
     }, 3000);
     return () => window.clearInterval(timer);
-  }, [activeSection, loadLogs]);
+  }, [activeSection, loadLogs, refreshBackupStats]);
 
   const clearLogs = useCallback(async () => {
     try {
       await api.clearLogs();
       push("日志已清空", "ok");
-      void loadLogs();
+      await loadLogs();
     } catch (e) {
       push(String(e), "err");
     }
@@ -1836,7 +1854,9 @@ export default function SettingsPage() {
       useClipboardStore.getState().clearState();
       setConfirmClear(false);
       push("已清空全部剪贴板记录与 OCR 缓存");
-      void refreshOcrStats();
+      // 界面上的条数必须跟着真实数据走：清空后立即重拉统计
+      await Promise.all([refreshBackupStats(), refreshOcrStats()]);
+      await loadLogs();
     } catch (e) {
       push(String(e), "err");
     } finally {
@@ -1858,7 +1878,8 @@ export default function SettingsPage() {
       }
       setConfirmSelectedClear(false);
       push(`已清空：${parts.map((k) => CLEAR_PART_LABEL[k]).join("、")}`);
-      await refreshOcrStats();
+      // 界面上的条数必须跟着真实数据走：清空后立即重拉统计（含剪贴板/信息卡片/资料夹）
+      await Promise.all([refreshBackupStats(), refreshOcrStats()]);
       await loadLogs();
     } catch (e) {
       push(String(e), "err");
@@ -3290,7 +3311,7 @@ export default function SettingsPage() {
               <div className="st-about-hero-text">
                 <div className="st-about-title-row">
                   <h2>InfoCard</h2>
-                  <span className="st-about-ver-pill">v2.1.0</span>
+                  {appVersion ? <span className="st-about-ver-pill">v{appVersion}</span> : null}
                   <span
                     className={`st-update-tag ${
                       updateState.state === "error"

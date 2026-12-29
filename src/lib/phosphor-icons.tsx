@@ -4,6 +4,7 @@ import {
   ArrowCounterClockwise as PArrowCounterClockwise,
   ArrowLeft as PArrowLeft,
   ArrowSquareOut as PArrowSquareOut,
+  ArrowUp as PArrowUp,
   ArrowUUpLeft as PArrowUUpLeft,
   ArrowsClockwise as PArrowsClockwise,
   ArrowsIn as PArrowsIn,
@@ -110,6 +111,7 @@ export const AlignJustify = PTextAlignJustify;
 export const AlignLeft = PTextAlignLeft;
 export const AlignRight = PTextAlignRight;
 export const ArrowLeft = PArrowLeft;
+export const ArrowUp = PArrowUp;
 export const Bold = PTextB;
 export const Braces = PBracketsCurly;
 export const Building2 = PBuildings;

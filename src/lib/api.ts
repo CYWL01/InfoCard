@@ -55,10 +55,11 @@ export const api = {
     page_size?: number;
     kind?: EntryKind | "sensitive" | "" | "netdisk";
     favorite_only?: boolean;
+    pinned_only?: boolean;
     editable_only?: boolean;
     q?: string;
     tag?: string;
-    cursor_favorite?: number;
+    cursor_pinned?: number;
     cursor_ts?: number;
     cursor_id?: number;
     /** 本地日界毫秒时间戳（闭区间）；由前端按本地时区计算 */
@@ -72,10 +73,11 @@ export const api = {
       pageSize: p.page_size ?? 20,
       kind: p.kind || null,
       favoriteOnly: p.favorite_only ?? false,
+      pinnedOnly: p.pinned_only ?? false,
       editableOnly: p.editable_only ?? false,
       q: p.q || null,
       tag: p.tag || null,
-      cursorFavorite: p.cursor_favorite ?? null,
+      cursorPinned: p.cursor_pinned ?? null,
       cursorTs: p.cursor_ts ?? null,
       cursorId: p.cursor_id ?? null,
       dateFrom: p.date_from ?? null,
@@ -93,10 +95,11 @@ export const api = {
       pageSize: 1,
       kind: null,
       favoriteOnly: false,
+      pinnedOnly: false,
       editableOnly: false,
       q: null,
       tag: null,
-      cursorFavorite: null,
+      cursorPinned: null,
       cursorTs: null,
       cursorId: null,
       dateFrom: null,
@@ -110,6 +113,10 @@ export const api = {
 
   favoriteEntry: (id: number, favorite: boolean) =>
     invoke<void>("favorite_entry", { id, favorite }),
+
+  /** 剪贴板条目置顶（只影响排序，与收藏独立） */
+  pinnedEntry: (id: number, pinned: boolean) =>
+    invoke<void>("pinned_entry", { id, pinned }),
 
   clearAll: () => invoke<void>("clear_all"),
   clearSelectedData: (parts: string[]) => invoke<void>("clear_selected_data", { parts }),

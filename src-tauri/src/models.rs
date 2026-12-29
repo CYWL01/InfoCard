@@ -28,6 +28,9 @@ pub struct ClipboardEntry {
     pub source: String,
     pub ts: i64,
     pub favorite: bool,
+    /// 剪贴板列表「置顶」：只影响排序，与 favorite（收藏）互不影响。
+    #[serde(default)]
+    pub pinned: bool,
     pub size: i64,
     pub snippet: String,
     #[serde(default)]
@@ -52,6 +55,10 @@ pub struct SearchResult {
     pub page_size: i64,
     pub elapsed_ms: u64,
     pub kinds: Vec<(String, i64)>,
+    /// 全库「已置顶 / 已收藏」的条目数（不受筛选条件影响）。筛选栏据此决定
+    /// 那两颗标记 chip 要不要出现：一个置顶都没有时就不该摆一个「置顶」筛选。
+    pub pinned_count: i64,
+    pub favorite_count: i64,
     /// 仅 `get_entries(include_days=true)` 返回：历史记录中存在的日期（本地时区
     /// `YYYY-MM-DD`）+ 当日数量，供剪贴板日期筛选面板使用；普通翻页请求不返回。
     #[serde(skip_serializing_if = "Option::is_none")]

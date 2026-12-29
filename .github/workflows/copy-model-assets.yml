@@ -1,0 +1,54 @@
+name: copy-model-assets
+
+# 一次性用途：把旧 release 里的大模型资产（vlm.zip / textai.zip）复制到新 release，
+# 避免在本机用 0.05 MB/s 的链路下载 3 GB。用完即可删除本文件。
+on:
+  workflow_dispatch:
+    inputs:
+      source_tag:
+        description: '源 release tag'
+        required: true
+        default: 'v2.1.0'
+      target_tag:
+        description: '目标 release tag'
+        required: true
+        default: 'v2.2.0'
+      patterns:
+        description: '资产文件名，英文逗号分隔'
+        required: true
+        default: 'vlm.zip,textai.zip'
+
+permissions:
+  contents: write
+
+jobs:
+  copy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Download from source release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          mkdir -p dl
+          IFS=',' read -ra arr <<< "${{ inputs.patterns }}"
+          for p in "${arr[@]}"; do
+            echo "== downloading $p from ${{ inputs.source_tag }}"
+            gh release download "${{ inputs.source_tag }}" \
+              --repo "${{ github.repository }}" \
+              --pattern "$p" --dir dl --clobber
+          done
+          ls -l --block-size=M dl
+
+      - name: Upload to target release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          gh release upload "${{ inputs.target_tag }}" dl/* \
+            --repo "${{ github.repository }}" --clobber
+          echo "== target release assets now:"
+          gh release view "${{ inputs.target_tag }}" \
+            --repo "${{ github.repository }}" \
+            --json assets --jq '.assets[] | "\(.name)  \(.size) bytes  \(.state)"'

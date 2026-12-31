@@ -19,10 +19,13 @@ function globalMathJax(): MathJaxLike {
   return (window as unknown as { MathJax?: MathJaxLike }).MathJax ?? {};
 }
 
+import { ensureMathJax } from "./mathjax-loader";
+
 const shim = {
-  /** 浏览器分支兜底：等 window.MathJax 就绪（静态 script 已同步加载） */
+  /** 浏览器分支兜底：等 MathJax 懒加载完成 */
   async init(_cfg?: unknown): Promise<MathJaxLike> {
-    const mj = globalMathJax();
+    const loaded = (await ensureMathJax()) as MathJaxLike | null;
+    const mj = loaded ?? globalMathJax();
     if (mj.startup?.promise) await mj.startup.promise;
     return mj;
   },

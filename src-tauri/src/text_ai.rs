@@ -11,9 +11,9 @@ use std::io::{Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use tauri::Manager;
 use tauri::Emitter;
@@ -35,6 +35,47 @@ static SERVER: OnceLock<Mutex<Option<Child>>> = OnceLock::new();
 
 fn server_slot() -> &'static Mutex<Option<Child>> {
     SERVER.get_or_init(|| Mutex::new(None))
+}
+
+/// 空闲自动卸载：最近一次引擎使用时间 + 在途任务计数。
+/// 本地文本模型（2B～8B GGUF）加载后常驻内存/显存可达数百 MB～数 GB；空闲超时后主动回收。
+static LAST_ACTIVE: Mutex<Option<Instant>> = Mutex::new(None);
+static ACTIVE_USERS: AtomicUsize = AtomicUsize::new(0);
+const IDLE_UNLOAD_AFTER: Duration = Duration::from_secs(300);
+
+fn touch_active() {
+    if let Ok(mut g) = LAST_ACTIVE.lock() {
+        *g = Some(Instant::now());
+    }
+}
+
+/// 作用域内标记「文本引擎正在被使用」，Drop 时刷新活动时间并减少在途计数。
+struct EngineActivity;
+impl EngineActivity {
+    fn enter() -> Self {
+        ACTIVE_USERS.fetch_add(1, Ordering::SeqCst);
+        touch_active();
+        EngineActivity
+    }
+}
+impl Drop for EngineActivity {
+    fn drop(&mut self) {
+        touch_active();
+        ACTIVE_USERS.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// 引擎是否空闲超时且没有请求在途（供后台看门狗判断能否卸载）。
+pub fn idle_expired() -> bool {
+    if ACTIVE_USERS.load(Ordering::SeqCst) != 0 {
+        return false;
+    }
+    LAST_ACTIVE
+        .lock()
+        .ok()
+        .and_then(|g| *g)
+        .map(|t| t.elapsed() >= IDLE_UNLOAD_AFTER)
+        .unwrap_or(false)
 }
 
 #[derive(serde::Serialize)]
@@ -144,16 +185,29 @@ fn health() -> bool {
     String::from_utf8_lossy(&buf).contains("\"status\":\"ok\"")
 }
 
-/// Start the text engine once and wait until /health is ready.
-fn spawn_and_wait(bin: &Path, model: &Path, threads: u32, extra: &[String]) -> Result<(), String> {
-    let mut slot = server_slot()
+/// 启动互斥：并发请求同时冷启动时只允许一个线程拉起引擎，其余线程等锁后复用已就绪的进程。
+static STARTUP_LOCK: Mutex<()> = Mutex::new(());
+
+/// 取出并结束 slot 里的旧子进程；kill/wait 在锁外进行，避免持锁阻塞其它线程。
+fn stop_slot_child() {
+    let old = server_slot()
         .lock()
-        .map_err(|e| format!("文本引擎状态异常: {e}"))?;
-    if let Some(child) = slot.as_mut() {
+        .unwrap_or_else(|e| e.into_inner())
+        .take();
+    if let Some(mut child) = old {
         let _ = child.kill();
         let _ = child.wait();
     }
-    *slot = None;
+}
+
+/// Start the text engine once and wait until /health is ready.
+fn spawn_and_wait(bin: &Path, model: &Path, threads: u32, extra: &[String]) -> Result<(), String> {
+    let _startup = STARTUP_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    // 等锁期间可能已被别的线程拉起并就绪，直接复用
+    if health() {
+        return Ok(());
+    }
+    stop_slot_child();
 
     let mut cmd = Command::new(bin);
     cmd.arg("-m")
@@ -177,25 +231,23 @@ fn spawn_and_wait(bin: &Path, model: &Path, threads: u32, extra: &[String]) -> R
     cmd.creation_flags(CREATE_NO_WINDOW);
 
     let child = cmd.spawn().map_err(|e| format!("启动文本引擎失败: {e}"))?;
-    *slot = Some(child);
+    {
+        let mut g = server_slot().lock().unwrap_or_else(|e| e.into_inner());
+        *g = Some(child);
+    }
 
     // Poll /health: CPU takes 2-5s, GPU needs longer (first CUDA launch can
     // spend about a minute on kernel JIT). Fail fast when the process exits
     // early so the next fallback plan runs immediately.
+    // 注意：此处绝不持有 server_slot 锁做 sleep/健康检查——早期版本二次加锁导致自死锁。
     for _ in 0..720 {
         std::thread::sleep(Duration::from_millis(250));
         if health() {
             return Ok(());
         }
         let early = {
-            let mut guard = match server_slot().lock() {
-                Ok(g) => g,
-                Err(_) => return Err("文本引擎状态异常".to_string()),
-            };
-            let status = match guard.as_mut() {
-                Some(c) => c.try_wait().ok().flatten(),
-                None => None,
-            };
+            let mut guard = server_slot().lock().unwrap_or_else(|e| e.into_inner());
+            let status = guard.as_mut().and_then(|c| c.try_wait().ok().flatten());
             if status.is_some() {
                 *guard = None;
             }
@@ -205,15 +257,12 @@ fn spawn_and_wait(bin: &Path, model: &Path, threads: u32, extra: &[String]) -> R
             return Err(format!("文本引擎进程提前退出（{st}）"));
         }
     }
-    if let Some(child) = slot.as_mut() {
-        let _ = child.kill();
-        let _ = child.wait();
-    }
-    *slot = None;
+    stop_slot_child();
     Err("文本引擎启动超时，请检查模型文件是否完整".to_string())
 }
 
 fn ensure_server(app: &tauri::AppHandle, model: &Path) -> Result<(), String> {
+    let _activity = EngineActivity::enter();
     if health() {
         return Ok(());
     }
@@ -241,12 +290,10 @@ fn ensure_server(app: &tauri::AppHandle, model: &Path) -> Result<(), String> {
 }
 
 fn shut_server() -> Result<(), String> {
-    if let Ok(mut slot) = server_slot().lock() {
-        if let Some(child) = slot.as_mut() {
-            let _ = child.kill();
-            let _ = child.wait();
-        }
-        *slot = None;
+    stop_slot_child();
+    // 已卸载：清掉活动时间，避免看门狗反复触发空卸载
+    if let Ok(mut g) = LAST_ACTIVE.lock() {
+        *g = None;
     }
     Ok(())
 }
@@ -261,7 +308,6 @@ struct ChatReply {
     content: String,
     /// stop / length / ...
     finish: String,
-    tokens: u32,
 }
 
 /// 与 llama-server 的一次非流式对话。
@@ -274,6 +320,7 @@ fn chat_full(
     repeat_penalty: f64,
     timeout: Duration,
 ) -> Result<ChatReply, String> {
+    let _activity = EngineActivity::enter();
     let mut payload = serde_json::json!({
         "model": "text-ai",
         "messages": [
@@ -331,7 +378,6 @@ fn chat_full(
             .as_str()
             .unwrap_or("stop")
             .to_string(),
-        tokens: value["usage"]["completion_tokens"].as_u64().unwrap_or(0) as u32,
     })
 }
 
@@ -409,9 +455,7 @@ pub async fn text_ai_structurize(app: tauri::AppHandle, text: String) -> Result<
     })?;
 
     let result = (|| -> Result<String, String> {
-        let _gate = translate_gate()
-            .lock()
-            .map_err(|_| "文本引擎队列状态异常，请重试".to_string())?;
+        let _gate = translate_gate();
         ensure_server(&app, &model)?;
         let prompt = format!("请整理下面这段文字：\n\n{trimmed}");
         chat(SYSTEM_PROMPT, &prompt, 900, true, 0.0, REQ_TIMEOUT)
@@ -468,8 +512,12 @@ static TRANSLATE_CANCEL: AtomicBool = AtomicBool::new(false);
 /// 分段译文缓存（同一段原文重翻时直接复用，只补失败段）。容量小，纯内存。
 static CHUNK_CACHE: OnceLock<Mutex<Vec<(String, String)>>> = OnceLock::new();
 
-fn translate_gate() -> &'static Mutex<()> {
-    TRANSLATE_GATE.get_or_init(|| Mutex::new(()))
+/// 取得翻译队列闸门。锁毒化（持锁线程 panic）后沿用内部数据继续，避免永久报「队列状态异常」。
+fn translate_gate() -> std::sync::MutexGuard<'static, ()> {
+    TRANSLATE_GATE
+        .get_or_init(|| Mutex::new(()))
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
 }
 
 fn chunk_cache() -> &'static Mutex<Vec<(String, String)>> {
@@ -963,9 +1011,7 @@ fn run_translate(
     };
 
     emit("queued", 0, 0, "排队中，等待上一个任务结束");
-    let _gate = translate_gate()
-        .lock()
-        .map_err(|_| "翻译队列状态异常，请重试".to_string())?;
+    let _gate = translate_gate();
 
     let pieces = build_segments(text);
     let total = pieces.len().max(1);
@@ -1109,9 +1155,7 @@ pub async fn translate_retry_segments(
     let total = segs.len();
     let app2 = app.clone();
     let segs = tauri::async_runtime::spawn_blocking(move || -> Result<Vec<Segment>, String> {
-        let _gate = translate_gate()
-            .lock()
-            .map_err(|_| "翻译队列状态异常，请重试".to_string())?;
+        let _gate = translate_gate();
         ensure_server(&app2, &model)?;
         for (idx, seg) in segs.iter_mut().enumerate() {
             if !indices.contains(&seg.i) {
@@ -1473,9 +1517,7 @@ pub async fn translate_units(
 
     let app2 = app.clone();
     let outs = tauri::async_runtime::spawn_blocking(move || -> Result<Vec<DocUnitOut>, String> {
-        let _gate = translate_gate()
-            .lock()
-            .map_err(|_| "翻译队列状态异常，请重试".to_string())?;
+        let _gate = translate_gate();
         let total = units.len();
         let _ = app2.emit(
             "translate-progress",
@@ -1803,10 +1845,7 @@ pub async fn text_ai_import_model(
     let app2 = app.clone();
     let model2 = p.clone();
     let probe = tauri::async_runtime::spawn_blocking(move || -> Vec<ProbeItem> {
-        let _gate = match translate_gate().lock() {
-            Ok(g) => g,
-            Err(_) => return Vec::new(),
-        };
+        let _gate = translate_gate();
         if let Err(e) = ensure_server(&app2, &model2) {
             return vec![ProbeItem {
                 src: "加载模型".to_string(),

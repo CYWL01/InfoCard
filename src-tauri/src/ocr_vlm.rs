@@ -11,7 +11,7 @@ use std::io::{Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -35,6 +35,47 @@ static IN_FLIGHT: AtomicBool = AtomicBool::new(false);
 static CANCEL: AtomicBool = AtomicBool::new(false);
 /// 自定义模型启动失败后已回退内置（设置页据此提示「已回退内置」）
 static CUSTOM_FALLBACK: AtomicBool = AtomicBool::new(false);
+
+/// 空闲自动卸载：最近一次引擎使用时间 + 在途请求计数。
+/// 识别引擎（llama-server + 0.8B 模型）加载后常驻数百 MB；空闲超时后主动回收。
+static LAST_ACTIVE: Mutex<Option<Instant>> = Mutex::new(None);
+static ACTIVE_USERS: AtomicUsize = AtomicUsize::new(0);
+const IDLE_UNLOAD_AFTER: Duration = Duration::from_secs(300);
+
+fn touch_active() {
+    if let Ok(mut g) = LAST_ACTIVE.lock() {
+        *g = Some(Instant::now());
+    }
+}
+
+/// 作用域内标记「引擎正在被使用」，Drop 时刷新活动时间并减少在途计数。
+struct EngineActivity;
+impl EngineActivity {
+    fn enter() -> Self {
+        ACTIVE_USERS.fetch_add(1, Ordering::SeqCst);
+        touch_active();
+        EngineActivity
+    }
+}
+impl Drop for EngineActivity {
+    fn drop(&mut self) {
+        touch_active();
+        ACTIVE_USERS.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// 引擎是否空闲超时且没有请求在途（供后台看门狗判断能否卸载）。
+pub fn idle_expired() -> bool {
+    if ACTIVE_USERS.load(Ordering::SeqCst) != 0 {
+        return false;
+    }
+    LAST_ACTIVE
+        .lock()
+        .ok()
+        .and_then(|g| *g)
+        .map(|t| t.elapsed() >= IDLE_UNLOAD_AFTER)
+        .unwrap_or(false)
+}
 
 /// 内置模型文件名（随包分发）
 const BUNDLED_MODEL: &str = "Xiaomi-OCR-0.Q4_K_M.gguf";
@@ -196,6 +237,7 @@ fn health() -> bool {
 /// 确保 server 就绪：健康则复用，否则（重）启动并轮询端口。
 /// 自定义模型启动失败时自动回退内置模型，保证功能始终可用。
 fn ensure_server(app: &tauri::AppHandle) -> Result<(), String> {
+    let _activity = EngineActivity::enter();
     if health() {
         return Ok(());
     }
@@ -223,6 +265,21 @@ fn ensure_server(app: &tauri::AppHandle) -> Result<(), String> {
     }
 }
 
+/// 启动互斥：并发 OCR 请求冷启动时只允许一个线程拉起引擎，其余线程等锁后复用。
+static STARTUP_LOCK: Mutex<()> = Mutex::new(());
+
+/// 取出并结束 slot 里的子进程；kill/wait 在锁外进行，避免持锁阻塞其它线程。
+fn stop_slot_child() {
+    let old = server_slot()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .take();
+    if let Some(mut child) = old {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+}
+
 fn spawn_and_wait(
     _app: &tauri::AppHandle,
     root: &PathBuf,
@@ -230,15 +287,13 @@ fn spawn_and_wait(
     model: &PathBuf,
     mmproj: &PathBuf,
 ) -> Result<(), String> {
-    let mut slot = server_slot()
-        .lock()
-        .map_err(|e| format!("OCR 引擎状态异常: {e}"))?;
-    // Port closed but a stale child may still exist: clean it first.
-    if let Some(child) = slot.as_mut() {
-        let _ = child.kill();
-        let _ = child.wait();
+    let _startup = STARTUP_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    // 等锁期间可能已被别的线程拉起并就绪，直接复用
+    if health() {
+        return Ok(());
     }
-    *slot = None;
+    // Port closed but a stale child may still exist: clean it first.
+    stop_slot_child();
 
     let force_cpu = crate::settings::load().engine_force_cpu;
     let model_bytes = std::fs::metadata(model).map(|m| m.len()).unwrap_or(0)
@@ -283,19 +338,19 @@ fn spawn_and_wait(
                 continue;
             }
         };
-        *slot = Some(child);
+        {
+            let mut g = server_slot().lock().unwrap_or_else(|e| e.into_inner());
+            *g = Some(child);
+        }
 
         let started = Instant::now();
         let mut ready = false;
         let mut exited_early = false;
+        // 轮询期间不持有 server_slot 锁：早期版本在持锁状态下二次加锁导致自死锁。
         while started.elapsed() < STARTUP_TIMEOUT {
             // Cancellation during startup should abort instead of trying fallbacks.
             if check_cancel().is_err() {
-                if let Some(child) = slot.as_mut() {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                }
-                *slot = None;
+                stop_slot_child();
                 return Err("OCR 识别已取消".to_string());
             }
             if health() {
@@ -305,14 +360,8 @@ fn spawn_and_wait(
             // Fail fast when the server exits early (bad backend/driver) so the
             // next fallback plan starts right away.
             let early = {
-                let mut guard = match server_slot().lock() {
-                    Ok(g) => g,
-                    Err(_) => break,
-                };
-                let status = match guard.as_mut() {
-                    Some(c) => c.try_wait().ok().flatten(),
-                    None => None,
-                };
+                let mut guard = server_slot().lock().unwrap_or_else(|e| e.into_inner());
+                let status = guard.as_mut().and_then(|c| c.try_wait().ok().flatten());
                 if status.is_some() {
                     *guard = None;
                 }
@@ -333,11 +382,7 @@ fn spawn_and_wait(
             return Ok(());
         }
         // Timeout: kill the process and try the next fallback plan.
-        if let Some(child) = slot.as_mut() {
-            let _ = child.kill();
-            let _ = child.wait();
-        }
-        *slot = None;
+        stop_slot_child();
         crate::log::log(&format!(
             "[vlm] plan {} failed to become ready; trying next fallback",
             plan.label
@@ -516,6 +561,7 @@ fn looks_like_table_description(text: &str) -> bool {
 
 /// 向本地 llama-server 发一次 chat/completions（非流式），返回 content 文本。
 fn chat(data_url: &str, prompt: &str) -> Result<String, String> {
+    let _activity = EngineActivity::enter();
     let payload = serde_json::json!({
         "model": "xiaomi-ocr",
         "messages": [{
@@ -584,13 +630,7 @@ fn chat(data_url: &str, prompt: &str) -> Result<String, String> {
 
 /// 关闭 server 进程（应用退出时调用）。
 pub fn shutdown() {
-    if let Ok(mut slot) = server_slot().lock() {
-        if let Some(child) = slot.as_mut() {
-            let _ = child.kill();
-            let _ = child.wait();
-        }
-        *slot = None;
-    }
+    stop_slot_child();
 }
 
 /// server 是否已在运行（设置面板显示状态）。
@@ -945,12 +985,10 @@ pub fn ocr_vlm_unload() -> Result<(), String> {
 }
 
 fn shutdown_server() -> Result<(), String> {
-    if let Ok(mut slot) = server_slot().lock() {
-        if let Some(child) = slot.as_mut() {
-            let _ = child.kill();
-            let _ = child.wait();
-        }
-        *slot = None;
+    stop_slot_child();
+    // 已卸载：清掉活动时间，避免看门狗反复触发空卸载
+    if let Ok(mut g) = LAST_ACTIVE.lock() {
+        *g = None;
     }
     Ok(())
 }
@@ -1026,7 +1064,7 @@ pub async fn ocr_vlm_recognize(
         let prompt = prompt_for(&mode_for_task);
         let mut text = String::new();
         let mut last_err = "OCR 引擎返回空结果".to_string();
-        for attempt in 0..15 {
+        for _attempt in 0..15 {
             match chat(&data_url, prompt) {
                 Ok(t) if !t.is_empty() => {
                     text = t;

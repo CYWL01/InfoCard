@@ -66,7 +66,9 @@ impl SearchIndex {
                 option: TokenizerOption::Default { hmm: false },
             },
         );
-        let writer = index.writer(50 * 1024 * 1024)?;
+        // 内存优化：写入器 arena 常驻堆内存。项目里每次写入后都会立刻 commit，
+        // 15MB（tantivy 单线程下限）足够缓冲；从 50MB 降到 15MB，常驻少约 35MB。
+        let writer = index.writer(15 * 1024 * 1024)?;
         let reader = index
             .reader_builder()
             .reload_policy(ReloadPolicy::OnCommitWithDelay)

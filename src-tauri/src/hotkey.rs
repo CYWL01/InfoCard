@@ -11,7 +11,6 @@ static TRIGGERED: AtomicBool = AtomicBool::new(false);
 static ALT_Q: AtomicBool = AtomicBool::new(false);
 /// Win+V 本轮组合已触发：用于吞掉 V 重复键与 Win 抬起，避免开始菜单被打开
 static WIN_V_FIRED: AtomicBool = AtomicBool::new(false);
-static mut WIN_DOWN_AT: Option<std::time::Instant> = None;
 /// 诊断计数：V 键 down 次数（轮询线程定期打印，无 IO 于 hook 内）
 static VKEY_SEEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 /// 诊断：最近 8 次 key-down 的 vkCode（每 8bit 一段，高位在前）
@@ -163,6 +162,183 @@ fn is_fullscreen_foreground() -> bool {
     }
 }
 
+/// 系统级热键通道（RegisterHotKey）。
+/// 低层键盘钩子收不到「高完整性级别前台窗口」（任务管理器等以管理员身份运行的窗口）
+/// 的按键输入（UIPI 限制），这里给所有可系统注册的快捷键（不含 Win 修饰的组合，
+/// Win 组合被系统占用且依赖钩子吞键压制开始菜单/系统面板）额外注册同一组合作为
+/// 系统级通道——无论前台窗口权限多高都能收到。注册成功时钩子不再匹配/吞该组合，
+/// 避免同一次按键触发两次；注册失败（被其他软件占用等）则退回低层钩子，普通前台窗口仍可用。
+const RH_SHOT: i32 = 0x9B00;
+const RH_STASH: i32 = 0x9B01;
+const RH_CARD0: i32 = 0x9B02;
+const RH_CARD1: i32 = 0x9B03;
+const RH_PIN: i32 = 0x9B04;
+const RH_SHOW: i32 = 0x9B05;
+
+static SHOT_RH_ACTIVE: AtomicBool = AtomicBool::new(false);
+static STASH_RH_ACTIVE: AtomicBool = AtomicBool::new(false);
+static CARD_RH_ACTIVE: [AtomicBool; 2] = [AtomicBool::new(false), AtomicBool::new(false)];
+static PIN_RH_ACTIVE: AtomicBool = AtomicBool::new(false);
+static SHOW_RH_ACTIVE: AtomicBool = AtomicBool::new(false);
+
+/// 外部提权助手（infocard-hotkey.exe）是否已连接并接管：连接后含 Win 修饰的组合
+/// （Win+V / Win+W 等）由助手的最高权限钩子处理，主进程钩子跳过这些组合避免双触发。
+/// 未连接（开发版 / 任务被删 / 程序退出）时自动回退现有钩子逻辑。
+static EXT_ACTIVE: AtomicBool = AtomicBool::new(false);
+
+/// 快捷键槽位序号：与助手协议、snapshot() 顺序一致
+pub const EXT_SLOT_SHOT: usize = 0;
+pub const EXT_SLOT_SHOW: usize = 1;
+pub const EXT_SLOT_STASH: usize = 2;
+pub const EXT_SLOT_CARD0: usize = 3;
+pub const EXT_SLOT_CARD1: usize = 4;
+pub const EXT_SLOT_PIN: usize = 5;
+
+pub fn set_external_active(v: bool) {
+    EXT_ACTIVE.store(v, Ordering::SeqCst);
+}
+
+/// 当前全部快捷键快照 (enabled, mods, vk)，供发给提权助手
+pub fn snapshot() -> [(bool, u32, u32); 6] {
+    let susp = SUSPENDED.load(Ordering::SeqCst);
+    [
+        (
+            SHOT_ENABLED.load(Ordering::SeqCst) && !susp,
+            SHOT_MODS.load(Ordering::SeqCst),
+            SHOT_VK.load(Ordering::SeqCst),
+        ),
+        (
+            WINV_TAKEOVER.load(Ordering::SeqCst) && !susp,
+            SHOW_MODS.load(Ordering::SeqCst),
+            SHOW_VK.load(Ordering::SeqCst),
+        ),
+        (
+            STASH_ENABLED.load(Ordering::SeqCst) && !susp,
+            STASH_MODS.load(Ordering::SeqCst),
+            STASH_VK.load(Ordering::SeqCst),
+        ),
+        (
+            CARD_ENABLED[CARD_NARROW].load(Ordering::SeqCst) && !susp,
+            CARD_MODS[CARD_NARROW].load(Ordering::SeqCst),
+            CARD_VK[CARD_NARROW].load(Ordering::SeqCst),
+        ),
+        (
+            CARD_ENABLED[CARD_WIDE].load(Ordering::SeqCst) && !susp,
+            CARD_MODS[CARD_WIDE].load(Ordering::SeqCst),
+            CARD_VK[CARD_WIDE].load(Ordering::SeqCst),
+        ),
+        (
+            PIN_ENABLED.load(Ordering::SeqCst) && !susp,
+            PIN_MODS.load(Ordering::SeqCst),
+            PIN_VK.load(Ordering::SeqCst),
+        ),
+    ]
+}
+
+/// 提权助手发来的触发事件：写入现有触发标志，由 start_polling 统一消费
+pub fn trigger_external_slot(slot: usize) {
+    match slot {
+        EXT_SLOT_SHOT => {
+            ALT_Q.store(true, Ordering::SeqCst);
+        }
+        EXT_SLOT_SHOW => {
+            TRIGGERED.store(true, Ordering::SeqCst);
+        }
+        EXT_SLOT_STASH => {
+            STASH_TRIGGERED.store(true, Ordering::SeqCst);
+        }
+        EXT_SLOT_CARD0 => {
+            CARD_TRIGGERED[CARD_NARROW].store(true, Ordering::SeqCst);
+        }
+        EXT_SLOT_CARD1 => {
+            CARD_TRIGGERED[CARD_WIDE].store(true, Ordering::SeqCst);
+        }
+        EXT_SLOT_PIN => {
+            PIN_TRIGGERED.store(true, Ordering::SeqCst);
+        }
+        _ => {}
+    }
+}
+
+/// 单条系统级热键的注册状态机：配置（开关 / 键位 / 录制暂停）变化时重建注册。
+struct RhReg {
+    id: i32,
+    label: &'static str,
+    registered: bool,
+    last_state: (bool, u32, u32),
+    last_err: Option<String>,
+}
+
+impl RhReg {
+    fn new(id: i32, label: &'static str) -> Self {
+        Self {
+            id,
+            label,
+            registered: false,
+            last_state: (false, u32::MAX, u32::MAX),
+            last_err: None,
+        }
+    }
+
+    /// 同步注册状态。Win 组合（mods & 8）不注册系统热键：Win+V / Win+W 被系统占用，
+    /// 且依赖低层钩子吞键压制开始菜单/系统面板，继续走钩子。
+    fn sync(&mut self, enabled: bool, mods: u32, vk: u32, active: &AtomicBool) {
+        let want = enabled && mods != 0 && mods & 8 == 0 && vk != 0;
+        let state = (
+            want,
+            if want { mods } else { 0 },
+            if want { vk } else { 0 },
+        );
+        if state == self.last_state {
+            return;
+        }
+        if self.registered {
+            unsafe {
+                let _ = UnregisterHotKey(None, self.id);
+            }
+            self.registered = false;
+        }
+        active.store(false, Ordering::SeqCst);
+        if want {
+            let flags = HOT_KEY_MODIFIERS(mods) | MOD_NOREPEAT;
+            match unsafe { RegisterHotKey(None, self.id, flags, vk) } {
+                Ok(_) => {
+                    self.registered = true;
+                    active.store(true, Ordering::SeqCst);
+                    self.last_err = None;
+                    crate::log::log(&format!(
+                        "[hotkey] {}热键已走系统级注册: {}",
+                        self.label,
+                        shortcut_string(mods, vk)
+                    ));
+                }
+                Err(e) => {
+                    let desc = format!("{e:?}");
+                    if self.last_err.as_deref() != Some(desc.as_str()) {
+                        crate::log::log(&format!(
+                            "[hotkey] {}热键系统注册失败，退回低层钩子({}): {desc}",
+                            self.label,
+                            shortcut_string(mods, vk)
+                        ));
+                        self.last_err = Some(desc);
+                    }
+                }
+            }
+        }
+        self.last_state = state;
+    }
+
+    fn clear(&mut self, active: &AtomicBool) {
+        if self.registered {
+            unsafe {
+                let _ = UnregisterHotKey(None, self.id);
+            }
+            self.registered = false;
+        }
+        active.store(false, Ordering::SeqCst);
+    }
+}
+
 /// Alt+1~Alt+0 热键线程：独占一个消息循环，按「开关 + 是否全屏」动态注册/注销。
 /// 注册失败（被别的软件占用）会通过 `app` 发事件给前端——只写日志的时候用户看到的现象就是「按了没反应」。
 pub fn spawn_alt_paste_thread(running: Arc<AtomicBool>, app: Option<tauri::AppHandle>) {
@@ -170,6 +346,14 @@ pub fn spawn_alt_paste_thread(running: Arc<AtomicBool>, app: Option<tauri::AppHa
         const WM_HOTKEY_MSG: u32 = 0x0312;
         let mut registered = false;
         let mut last_rev = u32::MAX;
+        let mut rh_shot = RhReg::new(RH_SHOT, "截图");
+        let mut rh_stash = RhReg::new(RH_STASH, "资料夹");
+        let mut rh_card = [
+            RhReg::new(RH_CARD0, "信息卡片（窄版）"),
+            RhReg::new(RH_CARD1, "信息卡片（宽版）"),
+        ];
+        let mut rh_pin = RhReg::new(RH_PIN, "贴图显隐");
+        let mut rh_show = RhReg::new(RH_SHOW, "主窗唤出");
         let mut tick: u32 = 0;
         let mut fullscreen = false;
         let mut msg = MSG::default();
@@ -179,6 +363,38 @@ pub fn spawn_alt_paste_thread(running: Arc<AtomicBool>, app: Option<tauri::AppHa
                     let id = msg.wParam.0 as i32;
                     if (ALT_PASTE_BASE_ID..ALT_PASTE_BASE_ID + 10).contains(&id) && !fullscreen {
                         ALT_PASTE_FIRED.store((id - ALT_PASTE_BASE_ID) as usize, Ordering::SeqCst);
+                    } else if id == RH_SHOT
+                        && SHOT_ENABLED.load(Ordering::Relaxed)
+                        && !SUSPENDED.load(Ordering::Relaxed)
+                    {
+                        // 系统级热键命中：直接触发截图（对任务管理器等高权限前台窗口同样有效）
+                        if let Some(app) = app.as_ref() {
+                            crate::shot::start_region_from_hotkey(app.clone());
+                        } else {
+                            ALT_Q.store(true, Ordering::SeqCst);
+                        }
+                    } else if id == RH_STASH
+                        && STASH_ENABLED.load(Ordering::Relaxed)
+                        && !SUSPENDED.load(Ordering::Relaxed)
+                    {
+                        STASH_TRIGGERED.store(true, Ordering::SeqCst);
+                    } else if id == RH_CARD0 || id == RH_CARD1 {
+                        let kind = if id == RH_CARD0 { CARD_NARROW } else { CARD_WIDE };
+                        if CARD_ENABLED[kind].load(Ordering::Relaxed)
+                            && !SUSPENDED.load(Ordering::Relaxed)
+                        {
+                            CARD_TRIGGERED[kind].store(true, Ordering::SeqCst);
+                        }
+                    } else if id == RH_PIN
+                        && PIN_ENABLED.load(Ordering::Relaxed)
+                        && !SUSPENDED.load(Ordering::Relaxed)
+                    {
+                        PIN_TRIGGERED.store(true, Ordering::SeqCst);
+                    } else if id == RH_SHOW
+                        && WINV_TAKEOVER.load(Ordering::Relaxed)
+                        && !SUSPENDED.load(Ordering::Relaxed)
+                    {
+                        TRIGGERED.store(true, Ordering::SeqCst);
                     }
                 }
             }
@@ -226,6 +442,42 @@ pub fn spawn_alt_paste_thread(running: Arc<AtomicBool>, app: Option<tauri::AppHa
                 registered = want;
                 last_rev = rev;
             }
+            // 所有非 Win 修饰的快捷键同步系统级注册（开关 / 键位 / 录制暂停变化时重建）。
+            // 注册成功 → 对应 RH_ACTIVE=true，低层钩子不再处理该组合（避免双触发）；
+            // 注册失败（被别的程序占用等）→ 退回低层钩子，普通前台窗口仍可用。
+            let susp = SUSPENDED.load(Ordering::Relaxed);
+            rh_shot.sync(
+                SHOT_ENABLED.load(Ordering::Relaxed) && !susp,
+                SHOT_MODS.load(Ordering::SeqCst),
+                SHOT_VK.load(Ordering::SeqCst),
+                &SHOT_RH_ACTIVE,
+            );
+            rh_stash.sync(
+                STASH_ENABLED.load(Ordering::Relaxed) && !susp,
+                STASH_MODS.load(Ordering::SeqCst),
+                STASH_VK.load(Ordering::SeqCst),
+                &STASH_RH_ACTIVE,
+            );
+            for kind in 0..2 {
+                rh_card[kind].sync(
+                    CARD_ENABLED[kind].load(Ordering::Relaxed) && !susp,
+                    CARD_MODS[kind].load(Ordering::SeqCst),
+                    CARD_VK[kind].load(Ordering::SeqCst),
+                    &CARD_RH_ACTIVE[kind],
+                );
+            }
+            rh_pin.sync(
+                PIN_ENABLED.load(Ordering::Relaxed) && !susp,
+                PIN_MODS.load(Ordering::SeqCst),
+                PIN_VK.load(Ordering::SeqCst),
+                &PIN_RH_ACTIVE,
+            );
+            rh_show.sync(
+                WINV_TAKEOVER.load(Ordering::Relaxed) && !susp,
+                SHOW_MODS.load(Ordering::SeqCst),
+                SHOW_VK.load(Ordering::SeqCst),
+                &SHOW_RH_ACTIVE,
+            );
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
         if registered {
@@ -233,6 +485,13 @@ pub fn spawn_alt_paste_thread(running: Arc<AtomicBool>, app: Option<tauri::AppHa
                 let _ = UnregisterHotKey(None, ALT_PASTE_BASE_ID + i);
             }
         }
+        rh_shot.clear(&SHOT_RH_ACTIVE);
+        rh_stash.clear(&STASH_RH_ACTIVE);
+        for kind in 0..2 {
+            rh_card[kind].clear(&CARD_RH_ACTIVE[kind]);
+        }
+        rh_pin.clear(&PIN_RH_ACTIVE);
+        rh_show.clear(&SHOW_RH_ACTIVE);
     });
 }
 
@@ -520,6 +779,8 @@ unsafe extern "system" fn hook_proc(n_code: i32, w_param: WPARAM, l_param: LPARA
                 let show_vk = SHOW_VK.load(Ordering::SeqCst);
                 let show_mods = SHOW_MODS.load(Ordering::SeqCst);
                 if WINV_TAKEOVER.load(Ordering::Relaxed)
+                    && !SHOW_RH_ACTIVE.load(Ordering::Relaxed)
+                    && !(EXT_ACTIVE.load(Ordering::Relaxed) && show_mods & 8 != 0)
                     && mods_match(show_mods) && vk == show_vk
                 {
                     if !TRIGGERED.swap(true, Ordering::SeqCst) {
@@ -527,16 +788,23 @@ unsafe extern "system" fn hook_proc(n_code: i32, w_param: WPARAM, l_param: LPARA
                     }
                     return LRESULT(1);
                 }
+                let shot_mods = SHOT_MODS.load(Ordering::SeqCst);
                 if SHOT_ENABLED.load(Ordering::Relaxed)
-                    && mods_match(SHOT_MODS.load(Ordering::SeqCst)) && vk == SHOT_VK.load(Ordering::SeqCst)
+                    && !SHOT_RH_ACTIVE.load(Ordering::Relaxed)
+                    && !(EXT_ACTIVE.load(Ordering::Relaxed) && shot_mods & 8 != 0)
+                    && mods_match(shot_mods)
+                    && vk == SHOT_VK.load(Ordering::SeqCst)
                 {
                     ALT_Q.store(true, Ordering::SeqCst);
                     return LRESULT(1);
                 }
 
                 // 隐藏/显示所有贴图（默认 Ctrl+O）：匹配即吞键，否则被前台程序先吃掉
+                let pin_mods = PIN_MODS.load(Ordering::SeqCst);
                 if PIN_ENABLED.load(Ordering::Relaxed)
-                    && mods_match(PIN_MODS.load(Ordering::SeqCst))
+                    && !PIN_RH_ACTIVE.load(Ordering::Relaxed)
+                    && !(EXT_ACTIVE.load(Ordering::Relaxed) && pin_mods & 8 != 0)
+                    && mods_match(pin_mods)
                     && vk == PIN_VK.load(Ordering::SeqCst)
                 {
                     PIN_TRIGGERED.swap(true, Ordering::SeqCst);
@@ -547,7 +815,11 @@ unsafe extern "system" fn hook_proc(n_code: i32, w_param: WPARAM, l_param: LPARA
                 {
                     let svk = STASH_VK.load(Ordering::SeqCst);
                     let smods = STASH_MODS.load(Ordering::SeqCst);
-                    if STASH_ENABLED.load(Ordering::Relaxed) && mods_match(smods) && vk == svk {
+                    if STASH_ENABLED.load(Ordering::Relaxed)
+                        && !STASH_RH_ACTIVE.load(Ordering::Relaxed)
+                        && !(EXT_ACTIVE.load(Ordering::Relaxed) && smods & 8 != 0)
+                        && mods_match(smods) && vk == svk
+                    {
                         STASH_TRIGGERED.swap(true, Ordering::SeqCst);
                         if smods & 8 != 0 {
                             STASH_WIN_FIRED.store(true, Ordering::SeqCst);
@@ -560,7 +832,11 @@ unsafe extern "system" fn hook_proc(n_code: i32, w_param: WPARAM, l_param: LPARA
                 for kind in 0..2 {
                     let cvk = CARD_VK[kind].load(Ordering::SeqCst);
                     let cmods = CARD_MODS[kind].load(Ordering::SeqCst);
-                    if CARD_ENABLED[kind].load(Ordering::Relaxed) && mods_match(cmods) && vk == cvk {
+                    if CARD_ENABLED[kind].load(Ordering::Relaxed)
+                        && !CARD_RH_ACTIVE[kind].load(Ordering::Relaxed)
+                        && !(EXT_ACTIVE.load(Ordering::Relaxed) && cmods & 8 != 0)
+                        && mods_match(cmods) && vk == cvk
+                    {
                         CARD_TRIGGERED[kind].swap(true, Ordering::SeqCst);
                         CARD_FIRED[kind].store(true, Ordering::SeqCst);
                         if cmods & 8 != 0 {
@@ -570,9 +846,9 @@ unsafe extern "system" fn hook_proc(n_code: i32, w_param: WPARAM, l_param: LPARA
                     }
                 }
 
-                // 反向顺序：先按 V 再按 Win。吞掉 Win down 并触发，避免开始菜单
-                if vk == VK_LWIN.0 as u32 || vk == VK_RWIN.0 as u32 {
-                    WIN_DOWN_AT = Some(std::time::Instant::now());
+                // 反向顺序：先按 V 再按 Win。吞掉 Win down 并触发，避免开始菜单。
+                // 提权助手接管期间（EXT_ACTIVE）整段跳过，由助手的高权限钩子处理。
+                if !EXT_ACTIVE.load(Ordering::Relaxed) && (vk == VK_LWIN.0 as u32 || vk == VK_RWIN.0 as u32) {
                     // 资料夹热键的反向顺序（用户热键恰为基础键 + Win 时同理处理）
                     let svk = STASH_VK.load(Ordering::SeqCst);
                     if STASH_ENABLED.load(Ordering::Relaxed)
@@ -613,7 +889,6 @@ unsafe extern "system" fn hook_proc(n_code: i32, w_param: WPARAM, l_param: LPARA
                 let vk = kb.vkCode;
                 // Win 抬起：本轮 Win+V 已触发时吞掉，避免 Windows 把“只按了 Win”解释成开始菜单
                 if vk == VK_LWIN.0 as u32 || vk == VK_RWIN.0 as u32 {
-                    WIN_DOWN_AT = None;
                     if WIN_V_FIRED.load(Ordering::SeqCst)
                         || STASH_WIN_FIRED.load(Ordering::SeqCst)
                         || CARD_WIN_FIRED[0].load(Ordering::SeqCst)

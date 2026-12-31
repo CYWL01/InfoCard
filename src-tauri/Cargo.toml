@@ -6,6 +6,16 @@ authors = ["InfoCard"]
 edition = "2021"
 # 与 README「版本下限」保持一致：低于此版本的 stable 不保证能编译
 rust-version = "1.77"
+# 多二进制包：默认运行主程序（tauri dev/build 依赖）；另一个是提权热键助手
+default-run = "infocard"
+
+[[bin]]
+name = "infocard"
+path = "src/main.rs"
+
+[[bin]]
+name = "infocard-hotkey"
+path = "src/bin/infocard-hotkey.rs"
 
 [lib]
 name = "infocard_lib"
@@ -44,6 +54,8 @@ windows = { version = "0.62", features = [
   "Win32_System_Memory",
   "Win32_System_SystemInformation",
   "Win32_System_Registry",
+  "Win32_System_Pipes",
+  "Win32_System_IO",
   "Win32_Security",
   # Windows Graphics Capture：覆盖层可见时抓真实桌面（WDA 排除覆盖层）
   "Foundation",
@@ -66,9 +78,15 @@ tempfile = "3"
 
 [profile.release]
 codegen-units = 16
-lto = "off"
+# thin LTO：跨 crate 内联与去虚拟化，体积更小、热路径更快；构建耗时增加有限
+lto = "thin"
 debug = 0
 
 # 模型下载校验（SHA-256）在开发构建下也要足够快：仅对 sha2 开启优化，release 不受影响
 [profile.dev.package.sha2]
+opt-level = 3
+
+# 开发构建只优化依赖（image 的 JPEG 编码、base64、xcap 截屏等），自己的 crate 保持
+# opt-level 0 以保留增量编译速度。dev 版截图/贴图慢的主因就是这些依赖以前没优化。
+[profile.dev.package."*"]
 opt-level = 3

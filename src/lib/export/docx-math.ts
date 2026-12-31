@@ -12,6 +12,7 @@
  */
 import { mml2omml } from "mathml2omml";
 import type { ExportWarning } from "./types";
+import { ensureMathJax } from "./mathjax-loader";
 
 type MathComponent = unknown;
 
@@ -69,6 +70,8 @@ export async function buildMath(
   _warning?: (w: ExportWarning) => void,
 ): Promise<MathBuildResult> {
   // 主路径：开源 MathJax + mathml2omml → 完整 OMML（含 align/matrix/cases，均可编辑）
+  // MathJax 已改为懒加载（首次导出公式时注入脚本），这里先确保就绪。
+  await ensureMathJax();
   const omml = ommlViaMathml(latex);
   if (omml) return { kind: "omml", omml };
 

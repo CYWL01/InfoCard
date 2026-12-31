@@ -862,21 +862,6 @@ fn sha256_file(path: &Path) -> Result<String, String> {
         .collect())
 }
 
-fn dir_size(path: &Path) -> u64 {
-    let mut total = 0u64;
-    if let Ok(rd) = std::fs::read_dir(path) {
-        for e in rd.flatten() {
-            let p = e.path();
-            if p.is_dir() {
-                total += dir_size(&p);
-            } else {
-                total += e.metadata().map(|m| m.len()).unwrap_or(0);
-            }
-        }
-    }
-    total
-}
-
 /// 目录 rename 重试：解压刚结束时杀软/索引器可能短暂占用新文件，Windows 上直接 rename 会报拒绝访问。
 fn rename_retry(src: &Path, dst: &Path, tries: u32) -> std::io::Result<()> {
     let mut last: Option<std::io::Error> = None;

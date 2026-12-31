@@ -683,7 +683,7 @@ fn long_poll_loop(app: AppHandle, init: ShotInit) {
         let y = ry.min(init.height.saturating_sub(1));
         let w = rw.max(1).min(init.width - x);
         let h = rh.max(1).min(init.height - y);
-        let t0 = std::time::Instant::now();
+        let _t0 = std::time::Instant::now();
         let frame = match capture_long_rect(&init, x, y, w, h) {
             Ok(f) => f,
             Err(e) => {
@@ -913,7 +913,7 @@ fn start_region(app: &AppHandle) -> Result<(), String> {
     // 否则 BUSY 永久为 true，之后所有截图都报“截图进行中”。
     suspend_main_topmost(app);
     let result = catch_result("start_region", || {
-        let t0 = std::time::Instant::now();
+        let _t0 = std::time::Instant::now();
         let (cx, cy) = cursor_point();
         // 识别所有显示器：把每块屏幕按虚拟桌面坐标拼成一张冻结帧。
         // 这样窗口枚举不再受“当前屏幕”限制，也为后续多屏覆盖层做准备。
@@ -940,25 +940,40 @@ fn start_region(app: &AppHandle) -> Result<(), String> {
         }
         let vw = (max_x - min_x).max(1) as u32;
         let vh = (max_y - min_y).max(1) as u32;
-        let mut canvas = image::RgbaImage::new(vw, vh);
-        // 贴图是桌面可见内容，必须原样进入截图（用户要求截图时贴图不能隐藏）。
-        for m in &monitors {
-            let x = m.x().map_err(|e| e.to_string())?;
-            let y = m.y().map_err(|e| e.to_string())?;
-            let img = match m.capture_image() {
-                Ok(img) => img,
+        // 单显示器时直接复用采集结果，省掉一次整屏 RGBA 拷贝（2560x1440 约 15MB，
+        // 开发构建下这笔 memcpy 与后续 JPEG 编码曾是截图慢的主因之一）。
+        let canvas = if monitors.len() == 1 {
+            match monitors[0].capture_image() {
+                Ok(img) if img.width() == vw && img.height() == vh => img,
+                Ok(img) => {
+                    let mut c = image::RgbaImage::new(vw, vh);
+                    let ox = monitors[0].x().unwrap_or(0) - min_x;
+                    let oy = monitors[0].y().unwrap_or(0) - min_y;
+                    image::imageops::overlay(&mut c, &img, ox as i64, oy as i64);
+                    c
+                }
                 Err(e) => {
                     crate::log::log(&format!("[shot] monitor capture skipped: {e}"));
-                    continue;
+                    image::RgbaImage::new(vw, vh)
                 }
-            };
-            image::imageops::overlay(
-                &mut canvas,
-                &img,
-                (x - min_x) as i64,
-                (y - min_y) as i64,
-            );
-        }
+            }
+        } else {
+            let mut c = image::RgbaImage::new(vw, vh);
+            // 贴图是桌面可见内容，必须原样进入截图（用户要求截图时贴图不能隐藏）。
+            for m in &monitors {
+                let x = m.x().map_err(|e| e.to_string())?;
+                let y = m.y().map_err(|e| e.to_string())?;
+                let img = match m.capture_image() {
+                    Ok(img) => img,
+                    Err(e) => {
+                        crate::log::log(&format!("[shot] monitor capture skipped: {e}"));
+                        continue;
+                    }
+                };
+                image::imageops::overlay(&mut c, &img, (x - min_x) as i64, (y - min_y) as i64);
+            }
+            c
+        };
         let frame = std::sync::Arc::new(canvas);
         // 冻结帧不再落盘：编码成 JPEG data URL 随事件送前端，避免每次新文件触发
         // 系统扫描造成 2–4 秒停顿。path 仍保留唯一键，供会话身份/缓存命中使用。
@@ -986,24 +1001,18 @@ fn start_region(app: &AppHandle) -> Result<(), String> {
         };
 
         *lock_pending() = Some(init.clone());
-        // 冻结帧已在内存、data_url 随 prepare 同步送达：后端直接显示覆盖层，
-        // 不再等前端 shotReady。隐藏窗口里的 WebView2 会被节流，shotReady 经常
-        // 迟到数百毫秒甚至触发 800ms 兜底；前端收到 prepare 后异步解码图片即可，
-        // 不该让"等解码完成"卡住窗口可见性。这是激活截图慢的根因。
-        if let Err(e) = show_overlay(&app, false) {
-            crate::log::log(&format!("[shot] show after prepare fail: {e}"));
-        }
+        // 先把冻结帧发给前端，等前端解码完成（shotReady）再由后端显示覆盖窗：
+        // 窗口出现时图已在屏幕上，不再出现“先弹窗、转圈等图”的加载态。
         let _ = app.emit_to(
             "shot",
             "shot-prepare",
             &ShotPrepareEvent { init: init.clone() },
         );
 
-        // 兜底：分段重发 prepare，防止早期事件丢失导致空白覆盖层。不再做 force show
-        // ——窗口已经由上面同步显示，重复 show 只会覆盖用户已经开始的操作。
+        // 兜底：400ms 内前端仍未 ready（事件丢失/渲染器挂起）就强制显示，绝不能出现“按了不出窗”；
+        // 期间每 200ms 重发一次 prepare 防止早期事件丢失，前端已 ready 会立即退出。
         let app2 = app.clone();
         std::thread::spawn(move || {
-            // 相对间隔：累计 200 / 400ms，仅两次；前端已 ready 会立即退出。
             for delay in [200u64, 200] {
                 std::thread::sleep(std::time::Duration::from_millis(delay));
                 if !BUSY.load(Ordering::SeqCst) || SHOWN.load(Ordering::SeqCst) {
@@ -1015,6 +1024,11 @@ fn start_region(app: &AppHandle) -> Result<(), String> {
                         "shot-prepare",
                         &ShotPrepareEvent { init },
                     );
+                }
+            }
+            if BUSY.load(Ordering::SeqCst) && !SHOWN.load(Ordering::SeqCst) {
+                if let Err(e) = show_overlay(&app2, true) {
+                    crate::log::log(&format!("[shot] fallback show fail: {e}"));
                 }
             }
         });
@@ -1135,7 +1149,7 @@ pub async fn finish_shot(
             }
         };
         let png_bytes = encode_png_fast(&cropped)?;
-        let crop_ms = tp.elapsed().as_millis();
+        let _crop_ms = tp.elapsed().as_millis();
         if !crate::clipboard::write_rgba_to_clipboard(&cropped, &png_bytes) {
             return Err("写入剪贴板失败".into());
         }
@@ -1221,11 +1235,11 @@ fn capture_full(app: &AppHandle) -> Result<(), String> {
 }
 
 fn capture_full_inner(app: &AppHandle) -> Result<(), String> {
-    let t0 = std::time::Instant::now();
+    let _t0 = std::time::Instant::now();
     let (cx, cy) = cursor_point();
     let monitor = xcap::Monitor::from_point(cx, cy).map_err(|e| format!("获取显示器失败: {e}"))?;
     let img = monitor.capture_image().map_err(|e| format!("截屏失败: {e}"))?;
-    let (w, h) = (img.width(), img.height());
+    let (_w, _h) = (img.width(), img.height());
     let path = save_temp_png(app, &img)?;
     let path_str = path.to_string_lossy().to_string();
     let ok = crate::clipboard::write_image_to_clipboard(&path_str);
@@ -1703,7 +1717,7 @@ pub async fn capture_shot_window(app: AppHandle, id: u32) -> Result<(), String> 
 }
 
 fn capture_shot_window_inner(app: &AppHandle, id: u32) -> Result<(), String> {
-    let t0 = std::time::Instant::now();
+    let _t0 = std::time::Instant::now();
     let wins = xcap::Window::all().map_err(|e| format!("枚举窗口失败: {e}"))?;
     let win = wins
         .into_iter()
@@ -1712,7 +1726,7 @@ fn capture_shot_window_inner(app: &AppHandle, id: u32) -> Result<(), String> {
     let img = win
         .capture_image()
         .map_err(|e| format!("窗口截图失败: {e}"))?;
-    let (w, h) = (img.width(), img.height());
+    let (_w, _h) = (img.width(), img.height());
     let path = save_temp_png(app, &img)?;
     let path_str = path.to_string_lossy().to_string();
     let ok = crate::clipboard::write_image_to_clipboard(&path_str);

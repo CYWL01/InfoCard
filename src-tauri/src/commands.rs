@@ -1022,6 +1022,8 @@ pub fn delete_entry(state: State<AppState>, id: i64) -> Result<(), String> {
         img
     };
     state.search.delete(id).ok();
+    // 立即 commit：让删除在索引里也落盘（否则崩溃后未提交的 delete 丢失，索引会残留已删条目）
+    let _ = state.search.commit();
     if let Some(p) = image_path {
         let _ = std::fs::remove_file(&p);
     }
@@ -2964,7 +2966,7 @@ pub fn set_main_size(app: tauri::AppHandle, width: f64, height: f64) -> Result<(
 /// 剪贴板页：恢复窄窗口，并把窗口放回之前(切去信息卡片前)的位置
 #[tauri::command]
 pub fn set_narrow(state: State<AppState>, width: f64, height: f64) -> Result<(), String> {
-    let app = state.app_handle.lock().map_err(|e| e.to_string())?;
+    let app = state.app_handle.lock().ok().and_then(|g| g.clone());
     if let Some(h) = app.as_ref() {
         use tauri::Manager;
         if let Some(win) = h.get_webview_window("main") {
@@ -2981,7 +2983,7 @@ pub fn set_narrow(state: State<AppState>, width: f64, height: f64) -> Result<(),
 /// 信息卡片页：记住剪贴板位置 → 放大 → 屏幕居中
 #[tauri::command]
 pub fn set_wide(state: State<AppState>, width: f64, height: f64) -> Result<(), String> {
-    let app = state.app_handle.lock().map_err(|e| e.to_string())?;
+    let app = state.app_handle.lock().ok().and_then(|g| g.clone());
     if let Some(h) = app.as_ref() {
         use tauri::Manager;
         if let Some(win) = h.get_webview_window("main") {
@@ -3041,7 +3043,7 @@ pub fn show_settings_window(h: &tauri::AppHandle) -> Result<(), String> {
 
 #[tauri::command]
 pub fn open_settings(state: State<AppState>) -> Result<(), String> {
-    let app = state.app_handle.lock().map_err(|e| e.to_string())?;
+    let app = state.app_handle.lock().ok().and_then(|g| g.clone());
     if let Some(h) = app.as_ref() {
         show_settings_window(h)?;
     }
@@ -3051,7 +3053,7 @@ pub fn open_settings(state: State<AppState>) -> Result<(), String> {
 /// 隐藏设置窗口（保留 webview 状态，再次打开秒显）
 #[tauri::command]
 pub fn hide_settings(state: State<AppState>) -> Result<(), String> {
-    let app = state.app_handle.lock().map_err(|e| e.to_string())?;
+    let app = state.app_handle.lock().ok().and_then(|g| g.clone());
     if let Some(h) = app.as_ref() {
         use tauri::Manager;
         if let Some(win) = h.get_webview_window("settings") {
@@ -3078,7 +3080,7 @@ pub(crate) static OVERLAY_VISIBLE: std::sync::atomic::AtomicBool = std::sync::at
 pub fn open_entry_editor(state: State<AppState>, id: i64) -> Result<(), String> {
     EDITOR_TARGET.store(id, std::sync::atomic::Ordering::SeqCst);
     OVERLAY_VISIBLE.store(true, std::sync::atomic::Ordering::SeqCst);
-    let app = state.app_handle.lock().map_err(|e| e.to_string())?;
+    let app = state.app_handle.lock().ok().and_then(|g| g.clone());
     if let Some(h) = app.as_ref() {
         use tauri::Manager;
         if let Some(win) = h.get_webview_window("entry-editor") {
@@ -3126,7 +3128,7 @@ pub fn editor_translate_text(
     // 翻译载荷自带正文，不再按条目 id 加载，避免旧目标把内容覆盖掉
     EDITOR_TARGET.store(0, std::sync::atomic::Ordering::SeqCst);
     OVERLAY_VISIBLE.store(true, std::sync::atomic::Ordering::SeqCst);
-    let app = state.app_handle.lock().map_err(|e| e.to_string())?;
+    let app = state.app_handle.lock().ok().and_then(|g| g.clone());
     if let Some(h) = app.as_ref() {
         use tauri::Manager;
         if let Some(win) = h.get_webview_window("entry-editor") {
@@ -3151,7 +3153,7 @@ pub fn editor_take_translate() -> Option<String> {
 #[tauri::command]
 pub fn open_stash_new(state: State<AppState>) -> Result<(), String> {
     OVERLAY_VISIBLE.store(true, std::sync::atomic::Ordering::SeqCst);
-    let app = state.app_handle.lock().map_err(|e| e.to_string())?;
+    let app = state.app_handle.lock().ok().and_then(|g| g.clone());
     if let Some(h) = app.as_ref() {
         use tauri::Manager;
         if let Some(win) = h.get_webview_window("stash-new") {
@@ -3192,7 +3194,7 @@ pub fn close_stash_new(state: State<AppState>) -> Result<(), String> {
     // 必须复位：这个标记是「主窗失焦自动隐藏」的豁免开关，
     // 之前只置位不复位，导致用过一次「新建资料」后主窗永不自动收起。
     OVERLAY_VISIBLE.store(false, std::sync::atomic::Ordering::SeqCst);
-    let app = state.app_handle.lock().map_err(|e| e.to_string())?;
+    let app = state.app_handle.lock().ok().and_then(|g| g.clone());
     if let Some(h) = app.as_ref() {
         use tauri::Manager;
         if let Some(win) = h.get_webview_window("stash-new") {
@@ -3208,7 +3210,7 @@ pub fn close_stash_new(state: State<AppState>) -> Result<(), String> {
 pub fn open_stash_editor(state: State<AppState>, id: i64) -> Result<(), String> {
     EDITOR_TARGET.store(-id, std::sync::atomic::Ordering::SeqCst);
     OVERLAY_VISIBLE.store(true, std::sync::atomic::Ordering::SeqCst);
-    let app = state.app_handle.lock().map_err(|e| e.to_string())?;
+    let app = state.app_handle.lock().ok().and_then(|g| g.clone());
     if let Some(h) = app.as_ref() {
         use tauri::Manager;
         if let Some(win) = h.get_webview_window("entry-editor") {
@@ -3228,7 +3230,7 @@ pub fn close_entry_editor(state: State<AppState>) -> Result<(), String> {
     EDITOR_TARGET.store(0, std::sync::atomic::Ordering::SeqCst);
     OVERLAY_VISIBLE.store(false, std::sync::atomic::Ordering::SeqCst);
     use tauri::Manager;
-    let app = state.app_handle.lock().map_err(|e| e.to_string())?;
+    let app = state.app_handle.lock().ok().and_then(|g| g.clone());
     if let Some(h) = app.as_ref() {
         if let Some(win) = h.get_webview_window("entry-editor") {
             let _ = win.hide();
@@ -3354,7 +3356,7 @@ pub fn seed_test_entries(state: State<AppState>) -> Result<i64, String> {
 
 #[tauri::command]
 pub fn show_main_window(state: State<AppState>) -> Result<(), String> {
-    let app = state.app_handle.lock().map_err(|e| e.to_string())?;
+    let app = state.app_handle.lock().ok().and_then(|g| g.clone());
     if let Some(h) = app.as_ref() {
         use tauri::Manager;
         if let Some(win) = h.get_webview_window("main") {
@@ -3368,7 +3370,7 @@ pub fn show_main_window(state: State<AppState>) -> Result<(), String> {
 
 #[tauri::command]
 pub fn hide_main_window(state: State<AppState>, force: Option<bool>) -> Result<(), String> {
-    let app = state.app_handle.lock().map_err(|e| e.to_string())?;
+    let app = state.app_handle.lock().ok().and_then(|g| g.clone());
     if let Some(h) = app.as_ref() {
         use tauri::Manager;
         if let Some(win) = h.get_webview_window("main") {
@@ -3379,15 +3381,15 @@ pub fn hide_main_window(state: State<AppState>, force: Option<bool>) -> Result<(
                 .lock()
                 .ok()
                 .and_then(|t| *t)
-                .map(|t| t.elapsed().as_millis() < 1200)
+                .map(|t| t.elapsed().as_millis() < 600)
                 .unwrap_or(false);
-            // 唤出后 1000ms 内豁免失焦自动隐藏：后台激活可能尚未完成，
+            // 唤出后 400ms 内豁免失焦自动隐藏：后台激活可能尚未完成，
             // 此时 webview 易误判 blur，短窗口内收起会表现为「唤出一闪即没」。
             let recently_brought = crate::LAST_BRING
                 .lock()
                 .ok()
                 .and_then(|t| *t)
-                .map(|t| t.elapsed().as_millis() < 1000)
+                .map(|t| t.elapsed().as_millis() < 400)
                 .unwrap_or(false);
             // 下列场景无论是否 force 都不收起：设置/编辑器/提示/截图仍在进行。
             // 弹层窗口（编辑器 / 新建资料）以「窗口实际可见」为准而不是静态标记：
@@ -3417,7 +3419,7 @@ pub fn hide_main_window(state: State<AppState>, force: Option<bool>) -> Result<(
 
 #[tauri::command]
 pub fn position_near_cursor(state: State<AppState>) -> Result<(), String> {
-    let app = state.app_handle.lock().map_err(|e| e.to_string())?;
+    let app = state.app_handle.lock().ok().and_then(|g| g.clone());
     if let Some(h) = app.as_ref() {
         crate::place_main_near_cursor(h);
     }
@@ -3426,7 +3428,7 @@ pub fn position_near_cursor(state: State<AppState>) -> Result<(), String> {
 
 #[tauri::command]
 pub fn toggle_topmost(state: State<AppState>) -> Result<bool, String> {
-    let app = state.app_handle.lock().map_err(|e| e.to_string())?;
+    let app = state.app_handle.lock().ok().and_then(|g| g.clone());
     if let Some(h) = app.as_ref() {
         use tauri::Manager;
         if let Some(win) = h.get_webview_window("main") {
@@ -3440,7 +3442,7 @@ pub fn toggle_topmost(state: State<AppState>) -> Result<bool, String> {
 
 #[tauri::command]
 pub fn get_topmost(state: State<AppState>) -> Result<bool, String> {
-    let app = state.app_handle.lock().map_err(|e| e.to_string())?;
+    let app = state.app_handle.lock().ok().and_then(|g| g.clone());
     if let Some(h) = app.as_ref() {
         use tauri::Manager;
         if let Some(win) = h.get_webview_window("main") {
@@ -4460,8 +4462,9 @@ fn is_pin_label(label: &str) -> bool {
     label == "pin" || (label.starts_with("pin-") && label != "pin-menu")
 }
 
-/// 预热池大小：常驻 2 个隐藏 WebView2，贴图直接复用（贴图快的关键）
-pub const PIN_POOL_SIZE: usize = 2;
+/// 预热池大小：常驻 1 个隐藏 WebView2，贴图直接复用（贴图快的关键）。
+/// 2 → 1：每减少一个常驻页面省约 30–60MB，首个贴图仍可秒开，连续多贴图按需补建。
+pub const PIN_POOL_SIZE: usize = 1;
 const PIN_POOL_PREFIX: &str = "pin-pool-";
 /// 当前是否处于截图会话（仅诊断用，池本身常驻不再随会话销毁）
 static PIN_POOL_ACTIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -5239,12 +5242,10 @@ pub fn pins_hidden() -> bool {
 pub fn hide_all_pins(app: tauri::AppHandle) {
     use tauri::Manager;
     hide_pin_menu(&app);
-    let mut n = 0;
     for (label, win) in app.webview_windows() {
         // 只动真正承载图片的贴图；预热池里空闲的隐藏窗口不能算，否则会闪出空白贴图
         if is_pin_label(&label) && pin_store().lock().map(|s| s.contains_key(&label)).unwrap_or(false) {
             let _ = win.hide();
-            n += 1;
         }
     }
     PINS_HIDDEN.store(true, std::sync::atomic::Ordering::SeqCst);
@@ -5255,7 +5256,6 @@ pub fn hide_all_pins(app: tauri::AppHandle) {
 pub fn show_all_pins(app: tauri::AppHandle) {
     use tauri::Manager;
     hide_pin_menu(&app);
-    let mut n = 0;
     for (label, win) in app.webview_windows() {
         if !is_pin_label(&label) || !pin_store().lock().map(|s| s.contains_key(&label)).unwrap_or(false) {
             continue;
@@ -5267,7 +5267,6 @@ pub fn show_all_pins(app: tauri::AppHandle) {
         let _ = win.show();
         let _ = win.set_always_on_top(true);
         crate::nudge_repaint(&win);
-        n += 1;
     }
     PINS_HIDDEN.store(false, std::sync::atomic::Ordering::SeqCst);
 }

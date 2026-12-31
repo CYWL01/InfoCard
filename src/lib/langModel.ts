@@ -73,6 +73,30 @@ function adjust(id: string, conf: number): number {
 
 let modelPromise: Promise<GraphModel | null> | null = null;
 const cache = new Map<string, string | null>();
+/** 缓存上限：key 含文本片段，条目多了白占内存；按插入顺序淘汰最旧的 */
+const CACHE_LIMIT = 512;
+/** 空闲这么久后释放 tfjs 模型（权重 + CPU 后端里的张量）；下次检测按需重载 */
+const IDLE_UNLOAD_MS = 120_000;
+let activeDetects = 0;
+let lastUseAt = 0;
+let idleTimer: ReturnType<typeof setTimeout> | null = null;
+
+function scheduleIdleUnload() {
+  if (idleTimer) clearTimeout(idleTimer);
+  idleTimer = setTimeout(() => {
+    idleTimer = null;
+    if (activeDetects > 0 || Date.now() - lastUseAt < IDLE_UNLOAD_MS - 1000) return;
+    const p = modelPromise;
+    modelPromise = null;
+    cache.clear();
+    void p
+      ?.then((m) => {
+        // GraphModel 继承 tfjs-core 的 dispose，释放模型权重
+        (m as unknown as { dispose?: () => void } | null)?.dispose?.();
+      })
+      .catch(() => {});
+  }, IDLE_UNLOAD_MS);
+}
 
 async function fetchModel() {
   const [jsonRes, binRes] = await Promise.all([fetch(MODEL_JSON), fetch(WEIGHTS)]);
@@ -123,53 +147,65 @@ export async function detectLang(raw: string): Promise<string | null> {
   const key = `${text.length}:${text.slice(0, 200)}`;
   if (cache.has(key)) return cache.get(key) ?? null;
 
-  const model = await getModel();
-  if (!model) return null;
-
-  let lang: string | null = null;
-  let input: tf.Tensor | undefined;
-  let out: tf.Tensor | tf.Tensor[] | undefined;
+  lastUseAt = Date.now();
+  activeDetects += 1;
   try {
-    input = tf.tensor([text]);
-    out = await model.executeAsync([input]);
-    const results = Array.isArray(out) ? out : [out];
-    const scores = results[0];
-    const classes = results[1];
+    const model = await getModel();
+    if (!model) return null;
 
-    const scoreArr = (await scores.data()) as Float32Array;
-    const classArr = (await classes.data()) as unknown as string[];
+    let lang: string | null = null;
+    let input: tf.Tensor | undefined;
+    let out: tf.Tensor | tf.Tensor[] | undefined;
+    try {
+      input = tf.tensor([text]);
+      out = await model.executeAsync([input]);
+      const results = Array.isArray(out) ? out : [out];
+      const scores = results[0];
+      const classes = results[1];
 
-    const rows: { id: string; conf: number }[] = [];
-    const n = Math.min(scoreArr.length, classArr.length);
-    for (let i = 0; i < n; i++) {
-      const id = classArr[i];
-      if (MODEL_TO_LANG[id]) {
-        rows.push({ id, conf: adjust(id, scoreArr[i]) });
+      const scoreArr = (await scores.data()) as Float32Array;
+      const classArr = (await classes.data()) as unknown as string[];
+
+      const rows: { id: string; conf: number }[] = [];
+      const n = Math.min(scoreArr.length, classArr.length);
+      for (let i = 0; i < n; i++) {
+        const id = classArr[i];
+        if (MODEL_TO_LANG[id]) {
+          rows.push({ id, conf: adjust(id, scoreArr[i]) });
+        }
+      }
+      rows.sort((a, b) => b.conf - a.conf);
+      if (rows.length) {
+        const top = rows[0];
+        const second = rows[1]?.conf ?? -Infinity;
+        const longEnough = text.length >= SHORT_LENGTH;
+        // 长文本沿用 VS Code 的 0.2 阈值；短文本放宽(阈值 0.1)但要求领先第二名足够多，避免乱猜
+        const ok = longEnough
+          ? top.conf >= MIN_CONF
+          : top.conf >= RELAX_CONF && top.conf - second >= 0.05;
+        if (ok) lang = MODEL_TO_LANG[top.id] ?? null;
+      }
+    } catch (e) {
+      console.warn("[langModel] runModel 失败", e);
+    } finally {
+      input?.dispose();
+      if (out) {
+        const results = Array.isArray(out) ? out : [out];
+        results.forEach((r) => r.dispose());
       }
     }
-    rows.sort((a, b) => b.conf - a.conf);
-    if (rows.length) {
-      const top = rows[0];
-      const second = rows[1]?.conf ?? -Infinity;
-      const longEnough = text.length >= SHORT_LENGTH;
-      // 长文本沿用 VS Code 的 0.2 阈值；短文本放宽(阈值 0.1)但要求领先第二名足够多，避免乱猜
-      const ok = longEnough
-        ? top.conf >= MIN_CONF
-        : top.conf >= RELAX_CONF && top.conf - second >= 0.05;
-      if (ok) lang = MODEL_TO_LANG[top.id] ?? null;
-    }
-  } catch (e) {
-    console.warn("[langModel] runModel 失败", e);
-  } finally {
-    input?.dispose();
-    if (out) {
-      const results = Array.isArray(out) ? out : [out];
-      results.forEach((r) => r.dispose());
-    }
-  }
 
-  cache.set(key, lang);
-  return lang;
+    cache.set(key, lang);
+    if (cache.size > CACHE_LIMIT) {
+      const first = cache.keys().next().value;
+      if (first !== undefined) cache.delete(first);
+    }
+    return lang;
+  } finally {
+    lastUseAt = Date.now();
+    activeDetects -= 1;
+    if (activeDetects === 0) scheduleIdleUnload();
+  }
 }
 
 const inflight = new Map<number, Promise<void>>();

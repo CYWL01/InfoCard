@@ -6,9 +6,10 @@
 ;   极简版（/DMinimal=1）：仅本体 + 使用说明，不含任何模型与推理运行时（约几十 MB）；
 ;               OCR / 翻译模型由用户在「设置 → 模型 → 下载与管理模型」补齐，或手动放 vlm.zip / textai.zip
 ;
-; 构建：
+; 构建（推荐直接 npm run installer，会自动构建主程序与提权热键助手并注册计划任务）：
 ;   1) node node_modules\@tauri-apps\cli\tauri.js build --no-bundle
-;   2) ISCC.exe /DMinimal=1 /DAppVer=2.2.0 installer\infocard.iss
+;   2) 在 src-tauri 目录执行 cargo build --release --bin infocard-hotkey（产出 infocard-hotkey.exe）
+;   3) ISCC.exe /DMinimal=1 /DAppVer=2.2.0 installer\infocard.iss
 ; 版本号由 scripts/inno.mjs 从 package.json 读出后以 /DAppVer 传入，这里只是兜底默认值。
 ; 产物：dist-installer\InfoCard_<版本>_x64_setup[_lite|_minimal].exe
 
@@ -19,6 +20,8 @@
 #define AppPublisher "InfoCard"
 #define AppExe "infocard.exe"
 #define SrcExe "..\src-tauri\target\release\infocard.exe"
+; 提权热键助手：计划任务随登录以最高权限启动，负责管理员前台窗口下的 Win 组合快捷键
+#define SrcHelper "..\src-tauri\target\release\infocard-hotkey.exe"
 #define SrcRes "..\src-tauri\resources"
 
 #ifdef MINIMAL
@@ -68,6 +71,7 @@ Name: "zh"; MessagesFile: "compiler:Languages\ChineseSimplified.isl"
 
 [Files]
 Source: "{#SrcExe}"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#SrcHelper}"; DestDir: "{app}"; Flags: ignoreversion
 #ifndef MINIMAL
 Source: "{#SrcRes}\vlm\*"; DestDir: "{app}\vlm"; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist
 #ifndef LITE
@@ -198,6 +202,9 @@ begin
        SW_HIDE, ewWaitUntilTerminated, RC);
   Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /T /IM llama-server.exe', '',
        SW_HIDE, ewWaitUntilTerminated, RC);
+  { 提权热键助手也先结束，避免覆盖安装时文件被占用 }
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /T /IM infocard-hotkey.exe', '',
+       SW_HIDE, ewWaitUntilTerminated, RC);
 end;
 
 function InitializeSetup: Boolean;
@@ -211,9 +218,18 @@ begin
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
+var
+  RC: Integer;
 begin
   if CurStep = ssPostInstall then
   begin
+    { 注册提权热键助手计划任务：登录时自动以最高权限启动，不弹 UAC。
+      任务创建失败也不影响安装，主程序会自动回退普通钩子。 }
+    Exec(ExpandConstant('{sys}\schtasks.exe'),
+         '/Create /TN "InfoCardHotkey" /TR "\"' + ExpandConstant('{app}\infocard-hotkey.exe') + '\"" /SC ONLOGON /RL HIGHEST /F',
+         '', SW_HIDE, ewWaitUntilTerminated, RC);
+    Exec(ExpandConstant('{sys}\schtasks.exe'),
+         '/Run /TN "InfoCardHotkey"', '', SW_HIDE, ewWaitUntilTerminated, RC);
     { 旧 NSIS 的卸载登记还挂在应用列表里，而 uninstall.exe 已被删掉，留着是条死链 }
     RegDeleteKeyIncludingSubkeys(HKLM, 'SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{#AppName}');
 #ifdef MINIMAL
@@ -266,9 +282,15 @@ var
   DataDir: String;
   CustomRoot: String;
   DesktopLnk: String;
+  RC: Integer;
 begin
   if CurUninstallStep = usUninstall then
   begin
+    { 移除提权热键助手：先删计划任务，再结束进程 }
+    Exec(ExpandConstant('{sys}\schtasks.exe'),
+         '/Delete /TN "InfoCardHotkey" /F', '', SW_HIDE, ewWaitUntilTerminated, RC);
+    Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /T /IM infocard-hotkey.exe', '',
+         SW_HIDE, ewWaitUntilTerminated, RC);
     { 桌面快捷方式在覆盖安装时被跳过创建，这次安装的日志里没有它，
       卸载时要自己收掉，否则会留下一个指向已删除程序的死链 }
     DesktopLnk := ExpandConstant('{autodesktop}\{#AppName}.lnk');

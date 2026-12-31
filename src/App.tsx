@@ -367,23 +367,28 @@ export default function App() {
   // 不触发 blur，因此不会误藏。原先该逻辑只绑在剪贴板页，切到资料夹/卡片页即失效。
   useEffect(() => {
     if (!isMainWindow) return;
-    const win = getCurrentWindow();
     let blurTimer: ReturnType<typeof setTimeout> | null = null;
     let lastMouseDown = 0;
     const onPointerDown = () => {
       lastMouseDown = Date.now();
     };
-    const onBlur = () => {
-      if (!useClipboardStore.getState().settings.autohide) return;
-      // 刚在窗内点击的 300ms 内不收起，避免把窗内交互误判成失焦
-      if (Date.now() - lastMouseDown < 300) return;
+    const hideSoon = (delay: number) => {
       if (blurTimer) clearTimeout(blurTimer);
       blurTimer = setTimeout(() => {
-        void win.isAlwaysOnTop().then((pinned) => {
-          if (pinned) return;
-          void api.hideWindow();
-        });
-      }, 220);
+        // 后端 hide_main_window 已统一处理置顶/豁免判断，这里不再重复查 isAlwaysOnTop
+        void api.hideWindow();
+      }, delay);
+    };
+    const onBlur = () => {
+      if (!useClipboardStore.getState().settings.autohide) return;
+      // 刚在窗内点击的 300ms 内不收起，避免把窗内交互误判成失焦；
+      // 但不能直接丢弃这次失焦——等到保护窗结束再补一次收起，避免漏藏。
+      const since = Date.now() - lastMouseDown;
+      if (since < 300) {
+        hideSoon(300 - since + 30);
+        return;
+      }
+      hideSoon(60);
     };
     const onFocus = () => {
       if (blurTimer) {

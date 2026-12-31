@@ -1,0 +1,25 @@
+name: check
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  frontend-and-rust:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - name: Install npm dependencies
+        run: npm ci
+        env:
+          npm_config_registry: https://registry.npmjs.org
+      - name: Frontend check (tsc + export verify + vitest)
+        run: npm run check
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Rust tests
+        working-directory: src-tauri
+        run: cargo test --lib

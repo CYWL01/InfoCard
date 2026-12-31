@@ -121,6 +121,14 @@ const b = spawnSync(
 );
 if (b.status !== 0) fail(`tauri build 退出码 ${b.status}`);
 
+log("构建提权热键助手（infocard-hotkey.exe）…");
+const h = spawnSync("cargo", ["build", "--release", "--bin", "infocard-hotkey"], {
+  cwd: path.join(root, "src-tauri"),
+  stdio: "inherit",
+  env: offline ? { ...process.env, CARGO_NET_OFFLINE: "true" } : process.env,
+});
+if (h.status !== 0) fail(`助手构建失败，退出码 ${h.status}`);
+
 log(`Inno Setup 打包${minimal ? "（极简版）" : lite ? "（轻量版）" : ""}…`);
 const s = spawnSync(
   iscc,

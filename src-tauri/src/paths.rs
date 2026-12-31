@@ -423,6 +423,38 @@ pub fn gc_orphan_images(dir: &Path, referenced: &std::collections::HashSet<Strin
     removed
 }
 
+/// 启动时清扫模型/资源下载失败残留的 `*.part` 临时文件（下载均不在应用启动前发生，
+/// 启动时存在的 `.part` 必为上次中断遗留）。递归深度上限 6，返回删除数量。
+pub fn sweep_part_files(root: &Path) -> usize {
+    fn walk(dir: &Path, depth: u8, removed: &mut usize) {
+        if depth > 6 {
+            return;
+        }
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let ft = entry.file_type();
+            if ft.as_ref().map(|t| t.is_dir()).unwrap_or(false) {
+                walk(&path, depth + 1, removed);
+                continue;
+            }
+            let is_part = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .map(|n| n.ends_with(".part"))
+                .unwrap_or(false);
+            if is_part && std::fs::remove_file(&path).is_ok() {
+                *removed += 1;
+            }
+        }
+    }
+    let mut removed = 0usize;
+    walk(root, 0, &mut removed);
+    removed
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -498,4 +530,19 @@ mod tests {
         );
         let _ = std::fs::remove_dir_all(&base);
     }
+    #[test]
+    fn sweep_part_files_removes_nested_parts() {
+        let base = std::env::temp_dir().join(format!("infocard_part_test_{}", std::process::id()));
+        let sub = base.join("models").join("vlm");
+        std::fs::create_dir_all(&sub).unwrap();
+        let _ = std::fs::write(base.join("a.bin"), b"keep");
+        let _ = std::fs::write(base.join("x.part"), b"1");
+        let _ = std::fs::write(sub.join("y.gguf.part"), b"2");
+        let removed = sweep_part_files(&base);
+        assert_eq!(removed, 2);
+        assert!(base.join("a.bin").exists());
+        assert!(!sub.join("y.gguf.part").exists());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
 }

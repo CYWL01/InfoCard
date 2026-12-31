@@ -6,6 +6,7 @@ mod model_store;
 mod models;
 mod autostart;
 mod clipboard;
+mod helper_bridge;
 mod hotkey;
 mod log;
 mod ocr_common;
@@ -638,10 +639,9 @@ pub fn run() {
                 }
             }
 
-            // 启动维护（审计 B2）：物理清掉已软删除的行，并 GC images 目录里的孤儿图片，
-            // 避免“删除”只在 DB 里打标记、磁盘无界增长。
-            // 注意：保留策略（apply_retention 的条数/天数上限）需要产品确认具体数值，
-            // 这里**不**静默套用，以免误删用户历史（见审计报告 B2 说明）。
+            // 启动维护（审计 B2）：剪贴板历史永久保留、不按条数/天数自动清理，
+            // 只有用户手动点击「清空」才会删除。这里只做垃圾回收：
+            // 物理清掉用户已删除（软删除）的行，并 GC images 目录里的孤儿图片。
             {
                 let db_guard = db.lock().unwrap_or_else(|e| e.into_inner());
                 if let Err(e) = db_guard.purge_deleted() {
@@ -653,6 +653,11 @@ pub fn run() {
                     .into_iter()
                     .collect();
                 let _ = crate::paths::gc_orphan_images(&paths.images_dir, &referenced);
+                // 清扫上次模型下载中断遗留的 .part 碎片
+                let parts = crate::paths::sweep_part_files(&paths.data_root);
+                if parts > 0 {
+                    crate::log::log(&format!("[maint] swept {parts} stale .part files"));
+                }
             }
 
             let search = Arc::new(search::SearchIndex::open(&index_path).map_err(|e| {
@@ -690,7 +695,28 @@ pub fn run() {
             // page calls get_entries immediately on mount, so an earlier build can
             // race setup and report "state not managed" against a populated DB.
             let window_configs = app.config().app.windows.clone();
-            for config in &window_configs {
+            let autostart_run = crate::autostart::started_by_autostart();
+            // 主窗最先建、建完立刻显示，再建其余 8 个辅助窗口：每个窗口都是一个 WebView2
+            // （dev 下还要各自从 Vite 拉整页模块），以前全部建完才 show 主窗，首次启动被拖很久。
+            for config in window_configs.iter().filter(|c| c.label == "main") {
+                tauri::WebviewWindowBuilder::from_config(app.handle(), config)?
+                    .data_directory(webview_data_dir.clone())
+                    .build()?;
+            }
+            if let Some(main_win) = app.get_webview_window("main") {
+                if autostart_run {
+                    let _ = main_win.hide();
+                } else {
+                    let _ = main_win.show();
+                    nudge_repaint(&main_win);
+                    let w = main_win.clone();
+                    std::thread::spawn(move || {
+                        std::thread::sleep(std::time::Duration::from_millis(900));
+                        nudge_repaint(&w);
+                    });
+                }
+            }
+            for config in window_configs.iter().filter(|c| c.label != "main") {
                 tauri::WebviewWindowBuilder::from_config(app.handle(), config)?
                     .data_directory(webview_data_dir.clone())
                     .build()?;
@@ -717,33 +743,31 @@ pub fn run() {
                 });
             }
 
-            // 主窗原生 resize：记录时间，供失焦隐藏逻辑跳过“拖边框被误判失焦”。
+            // 主窗原生窗口事件：
+            // - Resized：记录时间，供失焦隐藏逻辑跳过“拖边框被误判失焦”。
+            // - Focused(false)：系统级失焦兜底，直接由后端触发收起。WebView2 的 JS blur 在点击桌面/
+            //   任务栏时可能延迟数百毫秒甚至不派发，这里不依赖前端两跳 IPC 与重复的置顶查询。
             if let Some(main_win) = app.get_webview_window("main") {
-                main_win.clone().on_window_event(move |event| {
-                    if let tauri::WindowEvent::Resized(_) = event {
+                let focus_app = app.handle().clone();
+                main_win.clone().on_window_event(move |event| match event {
+                    tauri::WindowEvent::Resized(_) => {
                         if let Ok(mut t) = crate::LAST_RESIZE.lock() {
                             *t = Some(std::time::Instant::now());
                         }
                     }
+                    tauri::WindowEvent::Focused(false) => {
+                        if crate::settings::load().autohide {
+                            if let Some(st) = focus_app.try_state::<crate::state::AppState>() {
+                                let _ = crate::commands::hide_main_window(st, None);
+                            }
+                        }
+                    }
+                    _ => {}
                 });
             }
 
-            // 开机自启（--autostart）→ 静默驻留托盘；正常启动显示主窗
-            let autostart_run = crate::autostart::started_by_autostart();
-            if let Some(main_win) = app.get_webview_window("main") {
-                if autostart_run {
-                    let _ = main_win.hide();
-                } else {
-                    let _ = main_win.show();
-                    nudge_repaint(&main_win);
-                    let w = main_win.clone();
-                    std::thread::spawn(move || {
-                        std::thread::sleep(std::time::Duration::from_millis(900));
-                        nudge_repaint(&w);
-                    });
-                }
-            }
-
+            // 开机自启（--autostart）→ 静默驻留托盘；主窗正常显示已在建窗后立即执行（见上面
+            // 「主窗最先建、建完立刻显示」），这里不再重复 show。
             // 主窗首次导航偶发挂起：JS 从未挂载（页面空白）。
             // 用 `log_line("App mounted label=main")` 作为「已挂载」信号，
             // 若迟迟未挂载则 reload 自愈（最多 4 次）。
@@ -987,6 +1011,18 @@ pub fn run() {
                 });
             }
 
+            // 引擎空闲回收：OCR / 智能整理使用的 llama-server 加载后常驻（数百 MB～数 GB）。
+            // 空闲 5 分钟且无请求在途时自动卸载；下次使用时按需重新拉起。
+            std::thread::spawn(|| loop {
+                std::thread::sleep(std::time::Duration::from_secs(30));
+                if crate::text_ai::idle_expired() {
+                    let _ = crate::text_ai::unload_engine();
+                }
+                if crate::ocr_vlm::idle_expired() {
+                    let _ = crate::ocr_vlm::ocr_vlm_unload();
+                }
+            });
+
             // 截图模块预热 + 清理遗留临时文件 + 关闭覆盖窗 DWM 过渡
             shot::warmup(app.handle());
             shot::init_window(app.handle());
@@ -1056,6 +1092,8 @@ pub fn run() {
             hotkey::spawn_hook(running_hook.clone()).ok();
             // Alt+数字走独立热键线程（注册/注销由开关与全屏状态驱动）
             hotkey::spawn_alt_paste_thread(running_hook.clone(), Some(app.handle().clone()));
+            // 提权助手桥接：负责管理员前台窗口下的 Win 组合快捷键（未安装助手时自动静默重试）
+            helper_bridge::spawn();
             // 审计 D11：覆盖层可能抢不到焦点，轮询全局 Esc 做取消兜底
             {
                 let app_handle = app.handle().clone();

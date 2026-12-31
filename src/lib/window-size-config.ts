@@ -142,6 +142,53 @@ export function migrateLegacyLocalStorage(): boolean {
   return migrated;
 }
 
+/** 程序自己改窗口尺寸时的保护标记（跨窗口共享：设置窗/主窗写，主窗 resize 监听读）。
+ *  在保护窗口内到达的 resize 事件一律视为程序触发，不记为“用户手动调整”。 */
+export const LS_PROGRAM_GUARD = "ic_size_program_guard";
+
+/** 标记接下来的 resize 是程序触发的（调用 setMainSize / setNarrow / setWide 前先调用） */
+export function markProgrammaticSize(ms = 800) {
+  try {
+    localStorage.setItem(LS_PROGRAM_GUARD, String(Date.now() + ms));
+  } catch {
+    /* ignore */
+  }
+}
+
+/** 当前是否处于程序改尺寸保护窗口内 */
+export function isProgrammaticSizeActive(): boolean {
+  try {
+    const raw = localStorage.getItem(LS_PROGRAM_GUARD);
+    if (!raw) return false;
+    const until = Number(raw);
+    if (!Number.isFinite(until) || Date.now() > until) {
+      localStorage.removeItem(LS_PROGRAM_GUARD);
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** 清掉所有历史遗留的 localStorage 尺寸记忆（旧版把“拖拽微调”存在这里，且优先级高于设置）。
+ *  尺寸唯一权威来源改为 settings.json 后，启动时统一清扫，防止旧值在升级/重装后被重新读出来。 */
+export function clearAllTunedSizes() {
+  const keys = [
+    ...ALL_SIZE_STATES.map((s) => LS_KEY[s]),
+    LS_KEY_LEGACY_INFOCARD,
+    "ic_win_size_infocard_wide",
+    "ic_win_size_stash",
+  ];
+  for (const k of keys) {
+    try {
+      localStorage.removeItem(k);
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
 /** 把某状态的显式配置写进 patch（用于 api.setSettings），恢复默认时传写死默认值 */
 export function sizeToPatch(
   state: SizeState,

@@ -11,13 +11,14 @@ import { applyBackgroundVars, useBackgroundStore, type BgSettings } from "./stor
 import { useWindowState } from "./store/window";
 import { useClipboardStore } from "./store/clipboard";
 import { api } from "./lib/api";
-import { loadWindowSize, saveWindowSize, loadSizeState, saveSizeState } from "./lib/windowSize";
 import {
   type SizeState,
   type WinSize,
   explicitSizeFromSettings,
   DEFAULT_SIZE,
-  migrateLegacyLocalStorage,
+  clearAllTunedSizes,
+  markProgrammaticSize,
+  isProgrammaticSizeActive,
   saveCurrentState,
   sizeToPatch,
   validateSize,
@@ -90,6 +91,20 @@ const LEGACY_GLASS_VARS = [
 function clearLegacyGlassVars() {
   const root = document.documentElement;
   for (const key of LEGACY_GLASS_VARS) root.style.removeProperty(key);
+}
+
+/** 主窗当前所处的尺寸状态（页面 + 信息卡片布局）。 */
+function sizeStateOf(page: string, layout: string): SizeState {
+  if (page !== "infocard") return "clipboard";
+  return layout === "wide" ? "infocard_wide" : "infocard_narrow";
+}
+
+/** 程序主动设置主窗尺寸：先打保护标记，主窗的 resize 监听不会把这次变动记成“用户手动调整”。 */
+function applyMainSize(state: SizeState, w: number, h: number): Promise<void> {
+  markProgrammaticSize();
+  if (state === "clipboard") return api.setMainSize(w, h);
+  if (state === "infocard_wide") return api.setWide(w, h);
+  return api.setNarrow(w, h);
 }
 
 export default function App() {
@@ -507,37 +522,21 @@ export default function App() {
 
   // 每个页面记住用户调整后的物理尺寸；没有记录时才用默认窄版。
   // 信息卡片是例外：严格"默认窄"——每次切入都重置窄列，不恢复上次手动切到的宽版。
-  // V4：尺寸来源优先级 = 设置页显式配置(settings.json) > localStorage 拖拽微调 > 写死默认。
+  // 尺寸唯一权威来源 = settings.json 三态字段（缺省用默认值）；localStorage 旧“拖拽微调”不再参与。
+  // 启动/切页只应用配置值，并先打程序改尺寸保护标记。
   useEffect(() => {
     if (!isMainWindow) return;
     sizeReadyRef.current = false;
-    migrateLegacyLocalStorage();
     const apply = async () => {
       let cfg: import("./types").Settings | null = null;
       try {
         cfg = await api.getSettings();
       } catch {
-        /* 设置读取失败时退回微调/默认 */
+        /* 设置读取失败时退回默认 */
       }
-      if (page === "infocard") {
-        // 信息卡片：布局由 infoLayout 决定（Alt+W 进窄列 / Alt+E 进宽版 / 从剪贴板按钮进入默认窄列）
-        const layout = useWindowState.getState().infoLayout;
-        const state: SizeState = layout === "wide" ? "infocard_wide" : "infocard_narrow";
-        const explicit = explicitSizeFromSettings(cfg, state);
-        const tuned = loadSizeState(state);
-        // 拖动过的尺寸优先：用户手动调过窗口就按他调的来，预设只在没拖过时兜底
-        const size: WinSize = tuned ?? explicit ?? DEFAULT_SIZE[state];
-        if (layout === "wide") void api.setWide(size.w, size.h);
-        else void api.setNarrow(size.w, size.h);
-      } else {
-        const explicit = explicitSizeFromSettings(cfg, "clipboard");
-        const saved = loadWindowSize("clipboard");
-        // 旧默认窄列（400×660 / 400×560）视为"没有自定义"
-        const stale = saved && saved.w === 400 && (saved.h === 660 || saved.h === 560);
-        const tuned = saved && !stale ? saved : null;
-        const size: WinSize = tuned ?? explicit ?? DEFAULT_SIZE.clipboard;
-        void api.setMainSize(size.w, size.h);
-      }
+      const state = sizeStateOf(page, useWindowState.getState().infoLayout);
+      const size: WinSize = explicitSizeFromSettings(cfg, state) ?? DEFAULT_SIZE[state];
+      await applyMainSize(state, size.w, size.h);
     };
     void apply();
     const timer = window.setTimeout(() => {
@@ -546,22 +545,41 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [page, isMainWindow]);
 
-  // 原生 resize：按 state 细分记忆（剪贴板 / 信息卡片窄列 / 宽版）。
-  // - 拖拽记忆（localStorage）即时写；
-  // - 实时广播给设置窗刷新数字（短节流防高频抖动）；
-  // - 落盘 settings.json 用短节流，避免拖动过程中反复写文件。
-  // 隐藏/再次唤出不会重置。
+  // 启动清扫：旧版存在 localStorage 的尺寸记忆（曾压过 settings.json）一次性删除，
+  // 避免升级/重装后旧值再被读出来。
+  useEffect(() => {
+    if (!isMainWindow) return;
+    clearAllTunedSizes();
+  }, [isMainWindow]);
+
+  // 设置窗“保存 / 恢复默认 / 清空”后经后端事件通知主窗：当前正处于该状态才立即应用。
+  useEffect(() => {
+    if (!isMainWindow) return;
+    let un: (() => void) | undefined;
+    let disposed = false;
+    void listen<{ state: SizeState; w: number; h: number }>("wm-apply-size", (e) => {
+      const cur = sizeStateOf(pageRef.current, useWindowState.getState().infoLayout);
+      if (cur !== e.payload.state) return;
+      void applyMainSize(cur, e.payload.w, e.payload.h);
+    }).then((fn) => {
+      if (disposed) fn();
+      else un = fn;
+    });
+    return () => {
+      disposed = true;
+      un?.();
+    };
+  }, [isMainWindow]);
+
+  // 原生 resize：只有“用户手动拖边框”才记账。
+  // - 程序改尺寸保护窗口内到达的 resize 一律忽略，并撤销挂起的写回（防旧防抖在恢复默认之后覆盖）；
+  // - 窗口隐藏期间的 resize 忽略；
+  // - 手动调整：防抖写 settings.json + 实时广播设置窗；不写 localStorage。
   useEffect(() => {
     if (!isMainWindow) return;
     let un: (() => void) | undefined;
     let emitTimer: number | undefined;
     let saveTimer: number | undefined;
-    const currentState = (): SizeState =>
-      pageRef.current === "clipboard"
-        ? "clipboard"
-        : useWindowState.getState().infoLayout === "wide"
-          ? "infocard_wide"
-          : "infocard_narrow";
     void getCurrentWindow()
       .onResized(({ payload }) => {
         if (!sizeReadyRef.current) return;
@@ -569,9 +587,13 @@ export default function App() {
         const h = payload.height / (window.devicePixelRatio || 1);
         const size = validateSize(w, h);
         if (!size) return;
-        const state = currentState();
-        // 拖拽记忆即时写
-        saveSizeState(state, size.w, size.h);
+        if (isProgrammaticSizeActive()) {
+          window.clearTimeout(emitTimer);
+          window.clearTimeout(saveTimer);
+          return;
+        }
+        if (document.visibilityState === "hidden") return;
+        const state = sizeStateOf(pageRef.current, useWindowState.getState().infoLayout);
         // 实时广播给设置窗（短节流）
         window.clearTimeout(emitTimer);
         emitTimer = window.setTimeout(() => {

@@ -46,7 +46,14 @@ export default function TitleBar({ onCards, onClipboard, onSettings, mode }: Pro
   const onBarMouseDown = (e: React.MouseEvent) => {
     if (e.button !== 0) return;
     if ((e.target as Element).closest("button, .titlebar-brand")) return;
-    void getCurrentWindow().startDragging();
+    // 先向后端登记“正在拖动”保护（拖动期间系统焦点会短暂离开主窗，不能触发失焦隐藏），
+    // 登记完成后再启动原生拖动；后端在鼠标左键松开后自动解除保护。
+    void api
+      .beginMainDrag()
+      .catch(() => {})
+      .finally(() => {
+        void getCurrentWindow().startDragging();
+      });
   };
 
   return (

@@ -47,6 +47,11 @@ pub(crate) static LAST_RESIZE: std::sync::Mutex<Option<std::time::Instant>> = st
 pub(crate) static LAST_BRING: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
 /// 打开设置前主窗是否本来就是置顶（关闭设置时恢复原状态）。
 pub(crate) static MAIN_TOPMOST_BEFORE_SETTINGS: AtomicBool = AtomicBool::new(false);
+/// 主窗标题栏拖动保护：拖动期间系统焦点会短暂离开主窗，不得触发失焦自动隐藏。
+/// begin_main_drag 置位；鼠标左键松开（或窗口重新获得焦点）后清除。
+pub(crate) static DRAG_GUARD: AtomicBool = AtomicBool::new(false);
+/// 拖动保护代号：连续拖动时防止上一次的“等松手”线程误清新的保护。
+pub(crate) static DRAG_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// Shared WebView2 profile. All product windows must use the same directory so
 /// localStorage preferences remain synchronized across windows.
@@ -762,6 +767,11 @@ pub fn run() {
                             }
                         }
                     }
+                    // 标题栏拖动结束通常会把焦点还给主窗：立即解除拖动保护，
+                    // 之后点窗外照常自动隐藏（鼠标松开轮询是另一重兜底）。
+                    tauri::WindowEvent::Focused(true) => {
+                        crate::DRAG_GUARD.store(false, std::sync::atomic::Ordering::SeqCst);
+                    }
                     _ => {}
                 });
             }
@@ -1392,6 +1402,8 @@ pub fn run() {
             commands::set_main_size,
             commands::set_narrow,
             commands::set_wide,
+            commands::apply_main_size_for_state,
+            commands::begin_main_drag,
             commands::report_win_size,
             commands::get_entry,
             commands::open_settings,

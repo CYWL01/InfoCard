@@ -14,8 +14,8 @@ import {
   type WinSize,
   explicitSizeFromSettings,
   DEFAULT_SIZE,
+  markProgrammaticSize,
 } from "../../lib/window-size-config";
-import { loadSizeState } from "../../lib/windowSize";
 import { useI18nStore } from "../../store/i18n";
 import { useToastStore } from "../../store/toast";
 import { emptyCard } from "../../types";
@@ -49,9 +49,9 @@ export default function InfoCardPage({ onBack }: { onBack: () => void }) {
     const state: SizeState = layout === "wide" ? "infocard_wide" : "infocard_narrow";
     const cfg = useClipboardStore.getState().settings;
     const explicit = explicitSizeFromSettings(cfg, state);
-    const tuned = loadSizeState(state);
-    // 拖动过的尺寸优先，没拖过才用设置里的预设
-    const size: WinSize = tuned ?? explicit ?? DEFAULT_SIZE[state];
+    // 尺寸唯一权威来源 = settings.json（缺省用默认值）；程序切布局改尺寸不算手动调整
+    const size: WinSize = explicit ?? DEFAULT_SIZE[state];
+    markProgrammaticSize();
     void (layout === "wide" ? api.setWide(size.w, size.h) : api.setNarrow(size.w, size.h));
   }, [layout]);
 

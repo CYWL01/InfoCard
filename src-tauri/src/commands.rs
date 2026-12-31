@@ -2998,6 +2998,47 @@ pub fn set_wide(state: State<AppState>, width: f64, height: f64) -> Result<(), S
     Ok(())
 }
 
+/// 设置窗保存预设 / 恢复默认后：经后端事件通知主窗在对应状态立即应用尺寸。
+/// 由主窗自己判断当前是否处于该状态（不依赖 localStorage 当前状态，避免状态过期失效）。
+#[tauri::command]
+pub fn apply_main_size_for_state(
+    app: tauri::AppHandle,
+    state: String,
+    width: f64,
+    height: f64,
+) -> Result<(), String> {
+    let _ = app.emit_to(
+        "main",
+        "wm-apply-size",
+        serde_json::json!({ "state": state, "w": width, "h": height }),
+    );
+    Ok(())
+}
+
+/// 标题栏按下：登记“正在拖动主窗”保护，拖动期间失焦不隐藏。
+/// 原生拖动是模态循环，前端收不到 mouseup，这里轮询左键状态：松开后再兜底清除保护。
+#[tauri::command]
+pub fn begin_main_drag() {
+    use std::sync::atomic::Ordering;
+    crate::DRAG_GUARD.store(true, Ordering::SeqCst);
+    let gen = crate::DRAG_GEN.fetch_add(1, Ordering::SeqCst) + 1;
+    std::thread::spawn(move || {
+        use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON};
+        // 最多等 30 秒；轮询到左键松开（或超时）后稍等一帧再清保护
+        for _ in 0..600 {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            let down = unsafe { (GetAsyncKeyState(VK_LBUTTON.0 as i32) as u16 & 0x8000) != 0 };
+            if !down {
+                std::thread::sleep(std::time::Duration::from_millis(200));
+                break;
+            }
+        }
+        if crate::DRAG_GEN.load(Ordering::SeqCst) == gen {
+            crate::DRAG_GUARD.store(false, Ordering::SeqCst);
+        }
+    });
+}
+
 /// 主窗口拖动尺寸 → 实时投递给设置窗口刷新数字。
 /// WebView2 下前端跨窗 emit 不可靠，由后端 emit_to 精确投递到 settings 窗。
 #[tauri::command]
@@ -3377,6 +3418,22 @@ pub fn hide_main_window(state: State<AppState>, force: Option<bool>) -> Result<(
             // force：粘贴完成后的强制收起，跳过“置顶 / 刚刚改过尺寸”等软性豁免，
             // 保证“粘完就消失”的约定不会被常驻置顶状态破坏。
             let force = force.unwrap_or(false);
+            // 标题栏拖动保护：拖动期间焦点会短暂离开主窗，此时绝不能收起。
+            // 拖动结束后窗口保持可见（本次失焦直接作废），保护由后端事件/左键松开轮询清除。
+            if !force && crate::DRAG_GUARD.load(std::sync::atomic::Ordering::SeqCst) {
+                // 左键已松开说明拖动结束：顺手解除保护，避免下次点窗外仍被豁免
+                #[cfg(windows)]
+                {
+                    use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON};
+                    let down = unsafe {
+                        (GetAsyncKeyState(VK_LBUTTON.0 as i32) as u16 & 0x8000) != 0
+                    };
+                    if !down {
+                        crate::DRAG_GUARD.store(false, std::sync::atomic::Ordering::SeqCst);
+                    }
+                }
+                return Ok(());
+            }
             let recently_resized = crate::LAST_RESIZE
                 .lock()
                 .ok()

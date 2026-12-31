@@ -254,6 +254,11 @@ export const api = {
   setMainSize: (w: number, h: number) => invoke<void>("set_main_size", { width: w, height: h }),
   setNarrow: (w = 431, h = 808) => invoke<void>("set_narrow", { width: w, height: h }),
   setWide: (w = 1180, h = 800) => invoke<void>("set_wide", { width: w, height: h }),
+  /** 设置窗保存/恢复默认后：通知主窗在该状态时立即应用尺寸（不依赖 localStorage 当前状态） */
+  applyMainSizeForState: (state: string, w: number, h: number) =>
+    invoke<void>("apply_main_size_for_state", { state, width: w, height: h }),
+  /** 标题栏拖动开始：拖动期间禁止失焦自动隐藏（鼠标松开后后端自动解除） */
+  beginMainDrag: () => invoke<void>("begin_main_drag"),
   /** 主窗口拖动后实时把当前尺寸广播给设置窗（state: clipboard / infocard_narrow / infocard_wide） */
   reportWinSize: (state: string, w: number, h: number) =>
     invoke<void>("report_win_size", { state, width: w, height: h }),

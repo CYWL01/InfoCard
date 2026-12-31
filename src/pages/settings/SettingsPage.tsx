@@ -62,7 +62,6 @@ import {
   effectiveSize,
   validateSize,
   sizeToPatch,
-  loadCurrentState,
   clearTunedSize,
 } from "../../lib/window-size-config";
 
@@ -1788,7 +1787,7 @@ export default function SettingsPage() {
     [hkOn, patch, push],
   );
 
-  /** V4 保存某状态的窗口尺寸：校验 → 写 settings.json → 当前状态立即生效 */
+  /** 保存某状态的窗口尺寸：校验 → 写 settings.json → 通知主窗（若正处于该状态立即生效） */
   const saveWindowSizeFor = async (state: SizeState) => {
     const draft = sizeDraft[state];
     const size = validateSize(parseInt(draft.w, 10), parseInt(draft.h, 10));
@@ -1800,22 +1799,18 @@ export default function SettingsPage() {
     setSizeDraft((d) => ({ ...d, [state]: { w: String(size.w), h: String(size.h) } }));
     try {
       await patch(next, next);
-      // 保存是明确动作：清掉该状态此前的拖拽记忆，否则下次启动又被拖动值压回去
+      // 保存是明确动作：清掉该状态历史遗留的 localStorage 拖拽记忆
       clearTunedSize(state);
       setSizeStatus((s) => ({ ...s, [state]: "saved" }));
-      // 该状态正是 main 当前显示状态时立即生效
-      if (loadCurrentState() === state) {
-        if (state === "clipboard") await api.setMainSize(size.w, size.h);
-        else if (state === "infocard_narrow") await api.setNarrow(size.w, size.h);
-        else await api.setWide(size.w, size.h);
-      }
-      push(`${SIZE_STATE_LABEL[state]}尺寸已保存${loadCurrentState() === state ? "并生效" : "，下次进入生效"}`);
+      // 主窗当前处于该状态则立即应用（由主窗自己判断状态并打程序改尺寸保护）
+      await api.applyMainSizeForState(state, size.w, size.h).catch(() => {});
+      push(`${SIZE_STATE_LABEL[state]}尺寸已保存`);
     } catch (e) {
       push(String(e), "err");
     }
   };
 
-  /** V4 恢复某状态尺寸为写死默认 */
+  /** 恢复某状态尺寸为写死默认：写默认 → 清旧记忆 → 通知主窗应用 */
   const resetWindowSizeFor = async (state: SizeState) => {
     const next = sizeToPatch(state, null); // null → 默认值
     try {
@@ -1825,11 +1820,7 @@ export default function SettingsPage() {
       setSizeStatus((s) => ({ ...s, [state]: "default" }));
       const size = DEFAULT_SIZE[state];
       setSizeDraft((d) => ({ ...d, [state]: { w: String(size.w), h: String(size.h) } }));
-      if (loadCurrentState() === state) {
-        if (state === "clipboard") await api.setMainSize(size.w, size.h);
-        else if (state === "infocard_narrow") await api.setNarrow(size.w, size.h);
-        else await api.setWide(size.w, size.h);
-      }
+      await api.applyMainSizeForState(state, size.w, size.h).catch(() => {});
       push(`${SIZE_STATE_LABEL[state]}尺寸已恢复默认（${size.w} × ${size.h}）`);
     } catch (e) {
       push(String(e), "err");
